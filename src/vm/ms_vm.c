@@ -843,6 +843,52 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         co->stackTop = sourceIndex + count;
         break;
       }
+      case MS_OP_MAKE_FUNCTION:
+      case MS_OP_MAKE_LAMBDA: {
+        const struct MsProto* proto = msProtoConstProto(frame->proto, msOpDecodeBx(instr));
+        if (proto == NULL) {
+          result = msVmErrorAt(L, frame, "invalid function constant");
+          break;
+        }
+        int defaultCount = proto->defaultCount;
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        if (defaultCount < 0 || defaultCount > proto->paramCount) {
+          result = msVmErrorAt(L, frame, "invalid function default count");
+          break;
+        }
+        if (co->stackTop < evaluationBase || co->stackTop - evaluationBase < defaultCount) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
+          break;
+        }
+        int defaultsBase = co->stackTop - defaultCount;
+        if (defaultsBase >= windowEnd) {
+          result = msVmErrorAt(L, frame, "evaluation stack overflow");
+          break;
+        }
+        struct MsObject** defaults = NULL;
+        if (defaultCount > 0) {
+          if ((size_t)defaultCount > SIZE_MAX / sizeof(*defaults)) {
+            result = msVmOom(L);
+            break;
+          }
+          defaults = msAlloc((size_t)defaultCount * sizeof(*defaults));
+          if (defaults == NULL) {
+            result = msVmOom(L);
+            break;
+          }
+          memcpy(defaults, co->stack + defaultsBase, (size_t)defaultCount * sizeof(*defaults));
+        }
+        struct MsObject* function = msNewFunction(L, (struct MsProto*)proto);
+        if (function == NULL) {
+          msFree(defaults);
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stackTop = defaultsBase;
+        co->stack[co->stackTop++] = function;
+        msFunctionAttachDefaults((struct MsFunction*)function, defaults, defaultCount);
+        break;
+      }
       case MS_OP_CALL: {
         // safepoint: scheduler preemption and GC handshake.
         int argc = msOpDecodeA(instr);
@@ -856,7 +902,8 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           struct MsFunction* function = (struct MsFunction*)callable;
           struct MsProto* proto = function->proto;
           if (proto->isAsync) {
-            result = msVmErrorAt(L, frame, "async call requires the scheduler");
+            msRaiseRuntimeError(L, "RuntimeError: async call requires the scheduler (v0.3)");
+            result = msVmPropagatedErrorAt(L, frame);
             break;
           }
           result = msVmPushFrameAt(L, co, proto, argc, NULL, true, base,
@@ -878,7 +925,9 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           co->stack[co->stackTop++] = value;
           break;
         }
-        result = msVmErrorAt(L, frame, "object is not callable");
+        const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
+        msRaiseTypeError(L, "'%s' object is not callable", msStringData(typeName));
+        result = msVmPropagatedErrorAt(L, frame);
         break;
       }
       case MS_OP_RETURN: {

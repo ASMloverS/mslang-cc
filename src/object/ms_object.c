@@ -6,6 +6,7 @@
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
+#include "vm/ms_function.h"
 
 static const char* const msTypeTagNames[MS_TYPE_COUNT] = {
   "MS_TYPE_NIL", "MS_TYPE_BOOL", "MS_TYPE_INT", "MS_TYPE_FLOAT",
@@ -57,6 +58,9 @@ static void msObjectReleaseStorage(struct MsObject* obj) {
       break;
     case MS_TYPE_DICT:
       msDictReleaseStorage((struct MsDict*)obj);
+      break;
+    case MS_TYPE_FUNCTION:
+      msFunctionReleaseStorage((struct MsFunction*)obj);
       break;
     default:
       break;

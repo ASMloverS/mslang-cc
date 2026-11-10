@@ -111,7 +111,11 @@ MS_TEST(vm, functionObjects) {
   MS_ASSERT_TRUE(msFunctionProto(function) == proto);
   MS_ASSERT_TRUE(((struct MsFunction*)function)->upvalues == NULL);
   MS_ASSERT_EQ(0, ((struct MsFunction*)function)->upvalueCount);
+  MS_ASSERT_TRUE(((struct MsFunction*)function)->defaults == NULL);
+  MS_ASSERT_EQ(0, ((struct MsFunction*)function)->defaultsLen);
   MS_ASSERT_TRUE(msAsCFunction(function) == NULL);
+  MS_ASSERT_TRUE(msFunctionIsCallable(function));
+  MS_ASSERT_TRUE(!msFunctionIsCallable(NULL));
 
   struct MsString* name = msStringFromCStr(&L->heap, "addOne");
   struct MsObject* cFunction = msNewCFunction(L, name, msVmTestCAddOne);
@@ -121,8 +125,19 @@ MS_TEST(vm, functionObjects) {
   MS_ASSERT_TRUE(msFunctionProto(cFunction) == NULL);
   MS_ASSERT_TRUE(msFunctionProto(NULL) == NULL);
   MS_ASSERT_TRUE(msAsCFunction(NULL) == NULL);
+  MS_ASSERT_TRUE(msFunctionIsCallable(cFunction));
   struct MsObject* args[] = {msNewInt(L, 41)};
+  MS_ASSERT_TRUE(!msFunctionIsCallable(args[0]));
   MS_ASSERT_EQ(42, msIntWordValue(msAsCFunction(cFunction)(L, 1, args)));
+
+  struct MsObject** defaults = msAlloc(sizeof(*defaults));
+  MS_ASSERT_TRUE(defaults != NULL);
+  defaults[0] = args[0];
+  proto->defaultCount = 1;
+  msFunctionAttachDefaults((struct MsFunction*)function, defaults, 1);
+  MS_ASSERT_TRUE(((struct MsFunction*)function)->defaults == defaults);
+  MS_ASSERT_EQ(1, ((struct MsFunction*)function)->defaultsLen);
+  MS_ASSERT_TRUE(((struct MsFunction*)function)->defaults[0] == args[0]);
 
   msProtoFree(proto);
   msVmTestCloseState(L);
@@ -1146,6 +1161,116 @@ static void msVmTestCallProtoBuilderInit(MsState* L, struct MsProtoBuilder* buil
   builder->proto.stackSize = stackSize;
 }
 
+static void msVmFixtureInitMakeFunction(struct MsVmFixture* fixture, MsOpCode op,
+    int paramCount, int defaultCount, int suppliedCount) {
+  msVmFixtureInit(fixture);
+  struct MsProtoBuilder childBuilder;
+  msVmTestCallProtoBuilderInit(fixture->L, &childBuilder, 1);
+  childBuilder.proto.paramCount = paramCount;
+  childBuilder.proto.localCount = paramCount;
+  childBuilder.proto.defaultCount = defaultCount;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&childBuilder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&childBuilder, MS_OP_RETURN, 0, 0));
+  struct MsProto* childProto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&childBuilder, &childProto));
+  MS_ASSERT_EQ(0, msProtoAddProto(&fixture->builder, childProto));
+  for (int i = 0; i < suppliedCount; ++i) {
+    MS_ASSERT_EQ(i + 1, msProtoAddConst(&fixture->builder, msVmFixtureTestInt(fixture, 41 + i)));
+    MS_ASSERT_EQ(i, msProtoEmitABC(&fixture->builder, MS_OP_LOAD_CONST, 0, (uint16_t)(i + 1)));
+  }
+  MS_ASSERT_EQ(suppliedCount, msProtoEmitABC(&fixture->builder, op, 0, 0));
+  MS_ASSERT_EQ(suppliedCount + 1, msProtoEmitABC(&fixture->builder, MS_OP_RETURN, 0, 0));
+}
+
+MS_TEST(vm, makeFunctionWithDefaultsOwnsValues) {
+  const MsOpCode ops[] = {MS_OP_MAKE_FUNCTION, MS_OP_MAKE_LAMBDA};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInitMakeFunction(&fixture, ops[i], 3, 2, 2);
+    msVmFixtureRun(&fixture);
+
+    MS_ASSERT_EQ(MS_OK, fixture.status);
+    MS_ASSERT_EQ(MS_TYPE_FUNCTION, msObjectTag(fixture.result));
+    struct MsFunction* function = (struct MsFunction*)fixture.result;
+    MS_ASSERT_EQ(2, function->defaultsLen);
+    MS_ASSERT_TRUE(function->defaults != NULL);
+    MS_ASSERT_TRUE(function->defaults[0] == fixture.proto->consts[1]);
+    MS_ASSERT_TRUE(function->defaults[1] == fixture.proto->consts[2]);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(1, fixture.co.stackTop);
+    MS_ASSERT_TRUE(fixture.co.stack[0] == fixture.result);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, makeFunctionAllocationOomRestores) {
+  const MsOpCode ops[] = {MS_OP_MAKE_FUNCTION, MS_OP_MAKE_LAMBDA};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+    for (int64_t failAfter = 0; failAfter <= 1; ++failAfter) {
+      struct MsVmFixture fixture;
+      msVmFixtureInitMakeFunction(&fixture, ops[i], 3, 2, 2);
+      msVmFixtureRun(&fixture);
+      MS_ASSERT_EQ(MS_OK, fixture.status);
+      fixture.co.stackTop = 0;
+      fixture.result = NULL;
+
+      msMemSetFailAfter(failAfter);
+      fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 0, NULL, &fixture.result);
+      msMemSetFailAfter(-1);
+      MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
+      MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(fixture.L));
+      MS_ASSERT_TRUE(fixture.result == NULL);
+      MS_ASSERT_EQ(0, fixture.co.frameCount);
+      MS_ASSERT_EQ(0, fixture.co.stackTop);
+      msVmFixtureDestroy(&fixture);
+    }
+  }
+}
+
+MS_TEST(vm, makeFunctionRejectsInvalidDefaultCounts) {
+  const MsOpCode ops[] = {MS_OP_MAKE_FUNCTION, MS_OP_MAKE_LAMBDA};
+  const int defaultCounts[] = {-1, 2};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+    for (size_t j = 0; j < sizeof(defaultCounts) / sizeof(defaultCounts[0]); ++j) {
+      struct MsVmFixture fixture;
+      msVmFixtureInitMakeFunction(&fixture, ops[i], 1, defaultCounts[j], 0);
+      msVmFixtureRun(&fixture);
+
+      MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+      MS_ASSERT_TRUE(fixture.result == NULL);
+      MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "invalid function default count") != NULL);
+      MS_ASSERT_EQ(0, fixture.co.frameCount);
+      MS_ASSERT_EQ(0, fixture.co.stackTop);
+      msVmFixtureDestroy(&fixture);
+    }
+  }
+}
+
+MS_TEST(vm, makeFunctionValidatesEvaluationStack) {
+  const MsOpCode ops[] = {MS_OP_MAKE_FUNCTION, MS_OP_MAKE_LAMBDA};
+  for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInitMakeFunction(&fixture, ops[i], 1, 1, 0);
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack underflow") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+
+    msVmFixtureInitMakeFunction(&fixture, ops[i], 0, 0, 0);
+    fixture.builder.proto.stackSize = 0;
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack overflow") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
 MS_TEST(vm, scriptFunctionCallReturns42) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -1315,7 +1440,7 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
   msVmFixtureRun(&fixture);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "test.ms:29: object is not callable"));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "test.ms:29: TypeError: 'int' object is not callable"));
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
   msVmFixtureDestroy(&fixture);
@@ -1352,7 +1477,8 @@ MS_TEST(vm, callRejectsUnsupportedFunctionKinds) {
     MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
     msVmFixtureRun(&fixture);
 
-    const char* message = kind == 2 ? "async call requires the scheduler" : "variadic calls not supported";
+    const char* message = kind == 2
+        ? "RuntimeError: async call requires the scheduler (v0.3)" : "variadic calls not supported";
     char expected[128];
     snprintf(expected, sizeof(expected), "test.ms:%d: %s", 13 + kind, message);
     MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
@@ -1733,7 +1859,7 @@ MS_TEST(vm, instructionPointerOutsideCodeRestores) {
 
 #ifdef NDEBUG
 MS_TEST(vm, unsupportedOpcodeRestores) {
-  const MsOpCode ops[] = {MS_OP_MAKE_FUNCTION, MS_OP_GET_ITER};
+  const MsOpCode ops[] = {MS_OP_GET_ITER};
   for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
     struct MsVmFixture fixture;
     msVmFixtureInit(&fixture);
@@ -1788,6 +1914,10 @@ static const MsTestCase msTestCases[] = {
   {"Vm.ComparisonChainsJumpToSharedReturn", testvmcomparisonChainsJumpToSharedReturn},
   {"Vm.ComparisonChainShortCircuitsErrorTail", testvmcomparisonChainShortCircuitsErrorTail},
   {"Vm.InvalidComparisonChainOpcodeRestoresCoroutine", testvminvalidComparisonChainOpcodeRestoresCoroutine},
+  {"Vm.MakeFunctionWithDefaultsOwnsValues", testvmmakeFunctionWithDefaultsOwnsValues},
+  {"Vm.MakeFunctionAllocationOomRestores", testvmmakeFunctionAllocationOomRestores},
+  {"Vm.MakeFunctionRejectsInvalidDefaultCounts", testvmmakeFunctionRejectsInvalidDefaultCounts},
+  {"Vm.MakeFunctionValidatesEvaluationStack", testvmmakeFunctionValidatesEvaluationStack},
   {"Vm.ScriptFunctionCallReturns42", testvmscriptFunctionCallReturns42},
   {"Vm.NestedScriptCallsGrowFrameArray", testvmnestedScriptCallsGrowFrameArray},
   {"Vm.CFunctionCallReturnsAndPropagatesErrors", testvmcFunctionCallReturnsAndPropagatesErrors},

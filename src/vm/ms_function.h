@@ -1,6 +1,7 @@
 #ifndef MSLANG_SRC_VM_MS_FUNCTION_H_
 #define MSLANG_SRC_VM_MS_FUNCTION_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <mslang/state.h>
@@ -15,6 +16,8 @@ struct MsFunction {
   struct MsProto* proto;
   struct MsUpvalue** upvalues;
   int upvalueCount;
+  struct MsObject** defaults;
+  int defaultsLen;
 };
 
 struct MsCFunctionObject {
@@ -27,5 +30,9 @@ struct MsObject* msNewFunction(MsState* L, struct MsProto* proto);
 struct MsObject* msNewCFunction(MsState* L, struct MsString* name, MsCFunction func);
 struct MsProto* msFunctionProto(const struct MsObject* fn);
 MsCFunction msAsCFunction(const struct MsObject* fn);
+// Transfers ownership of the defaults array to fn; heap objects remain borrowed.
+void msFunctionAttachDefaults(struct MsFunction* fn, struct MsObject** defaults, int defaultsLen);
+bool msFunctionIsCallable(const struct MsObject* obj);
+void msFunctionReleaseStorage(struct MsFunction* fn);
 
 #endif  // MSLANG_SRC_VM_MS_FUNCTION_H_

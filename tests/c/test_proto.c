@@ -162,6 +162,8 @@ MS_TEST(proto, builderInitZeroed) {
   MS_ASSERT_EQ(0, b.proto.paramCount);
   MS_ASSERT_EQ(0, b.proto.localCount);
   MS_ASSERT_EQ(0, b.proto.stackSize);
+  MS_ASSERT_TRUE(b.proto.paramNames == NULL);
+  MS_ASSERT_EQ(0, b.proto.defaultCount);
   MS_ASSERT_TRUE(b.proto.name == NULL);
   MS_ASSERT_TRUE(b.proto.sourceFile == NULL);
   MS_ASSERT_TRUE(!b.proto.isAsync);
@@ -174,6 +176,76 @@ MS_TEST(proto, builderInitZeroed) {
   MS_ASSERT_TRUE(!b.hasPendingLine);
   MS_ASSERT_EQ(MS_OK, b.error);
   msProtoBuilderDestroy(&b);
+}
+
+MS_TEST(proto, paramNamesTransferAndFree) {
+  msMemResetStats();
+  struct MsProtoBuilder b;
+  msProtoBuilderInit(&b);
+  struct MsString** names = msAlloc(sizeof(*names));
+  MS_ASSERT_TRUE(names != NULL);
+  char fakeName;
+  names[0] = (struct MsString*)&fakeName;
+  b.proto.paramNames = names;
+  b.proto.paramCount = 1;
+  b.proto.defaultCount = 1;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&b, MS_OP_RETURN, 0, 0));
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&b, &proto));
+  MS_ASSERT_TRUE(proto->paramNames != NULL);
+  MS_ASSERT_TRUE(proto->paramNames[0] == (struct MsString*)&fakeName);
+  MS_ASSERT_EQ(1, proto->defaultCount);
+  MS_ASSERT_TRUE(b.proto.paramNames == NULL);
+  MS_ASSERT_EQ(0, b.proto.defaultCount);
+  msProtoFree(proto);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
+MS_TEST(proto, buildShrinksParamNamesToParamCount) {
+  msMemResetStats();
+  struct MsProtoBuilder b;
+  msProtoBuilderInit(&b);
+  struct MsString** names = msAlloc(2 * sizeof(*names));
+  MS_ASSERT_TRUE(names != NULL);
+  char fakeName;
+  names[0] = (struct MsString*)&fakeName;
+  names[1] = NULL;
+  b.proto.paramNames = names;
+  b.proto.paramCount = 1;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&b, MS_OP_RETURN, 0, 0));
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&b, &proto));
+  MS_ASSERT_TRUE(proto->paramNames != NULL);
+  MS_ASSERT_TRUE(proto->paramNames[0] == (struct MsString*)&fakeName);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ((long long)(sizeof(struct MsProto) + sizeof(uint32_t) + sizeof(struct MsString*)),
+      (long long)stats.currentBytes);
+  msProtoFree(proto);
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
+MS_TEST(proto, buildWithoutParamNamesDoesNotAllocateThem) {
+  msMemResetStats();
+  struct MsProtoBuilder b;
+  msProtoBuilderInit(&b);
+  b.proto.paramCount = 2;
+  MS_ASSERT_TRUE(b.proto.paramNames == NULL);
+  MS_ASSERT_EQ(0, msProtoEmitABC(&b, MS_OP_RETURN, 0, 0));
+  struct MsMemStats beforeBuild;
+  msMemGetStats(&beforeBuild);
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&b, &proto));
+  MS_ASSERT_TRUE(proto->paramNames == NULL);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ((long long)beforeBuild.allocCount + 1, (long long)stats.allocCount);
+  msProtoFree(proto);
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
 MS_TEST(proto, builderDestroyEmptyNoLeaks) {
@@ -856,6 +928,9 @@ MS_TEST(proto, addConstPreservesSignedZero) {
 
 static const MsTestCase msTestCases[] = {
   {"Proto.BuilderInitZeroed", testprotobuilderInitZeroed},
+  {"Proto.ParamNamesTransferAndFree", testprotoparamNamesTransferAndFree},
+  {"Proto.BuildShrinksParamNamesToParamCount", testprotobuildShrinksParamNamesToParamCount},
+  {"Proto.BuildWithoutParamNamesDoesNotAllocateThem", testprotobuildWithoutParamNamesDoesNotAllocateThem},
   {"Proto.BuilderDestroyEmptyNoLeaks", testprotobuilderDestroyEmptyNoLeaks},
   {"Proto.EmitReturnsSequentialPc", testprotoemitReturnsSequentialPc},
   {"Proto.EmitGrowthPreservesContents", testprotoemitGrowthPreservesContents},

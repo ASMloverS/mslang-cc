@@ -116,6 +116,7 @@ static void msProtoReleaseContents(struct MsProto* proto) {
   msFree(proto->consts);
   msFree(proto->tryBlocks);
   msFree(proto->lines);
+  msFree(proto->paramNames);
 }
 
 int msProtoAddConst(struct MsProtoBuilder* b, struct MsObject* value) {
@@ -242,6 +243,11 @@ MsResult msProtoBuild(struct MsProtoBuilder* b, struct MsProto** out) {
       || !msProtoShrinkArray((void**)&b->proto.consts, b->proto.constsLen, sizeof(struct MsObject*))
       || !msProtoShrinkArray((void**)&b->proto.tryBlocks, b->proto.tryBlocksLen, sizeof(struct MsTryBlock))
       || !msProtoShrinkArray((void**)&b->proto.lines, b->proto.linesLen, sizeof(struct MsLineEntry))) {
+    b->error = MS_ERROR_OOM;
+    return MS_ERROR_OOM;
+  }
+  if (b->proto.paramNames != NULL
+      && !msProtoShrinkArray((void**)&b->proto.paramNames, b->proto.paramCount, sizeof(struct MsString*))) {
     b->error = MS_ERROR_OOM;
     return MS_ERROR_OOM;
   }

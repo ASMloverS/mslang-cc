@@ -45,6 +45,8 @@ struct MsProto {
   bool isAsync;
   bool hasVarArgs;
   bool hasKwArgs;
+  struct MsString** paramNames;
+  int defaultCount;
 };
 
 struct MsProtoBuilder {
