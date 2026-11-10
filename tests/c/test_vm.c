@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_operator.h"
 #include "object/ms_string.h"
@@ -160,6 +161,7 @@ MS_TEST(vm, functionBindArgsUsesDefaultsAndReportsPositionals) {
   proto.name = msStringFromCStr(&L->heap, "add");
   proto.paramNames = names;
   proto.paramCount = 3;
+  proto.localCount = 3;
   proto.defaultCount = 1;
   struct MsObject* sharedDefault = msNewInt(L, 99);
   struct MsObject* defaults[] = {sharedDefault};
@@ -220,14 +222,116 @@ MS_TEST(vm, functionBindArgsRejectsUnsupportedCalls) {
   MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "RuntimeError: keyword calls not supported"));
   msStateClearError(L);
   memset(&args, 0, sizeof(args));
-  proto.hasVarArgs = true;
-  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "variadic calls not supported"));
-  msStateClearError(L);
-  proto.hasVarArgs = false;
+  proto.localCount = 1;
   proto.hasKwArgs = true;
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
   MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "variadic calls not supported"));
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, functionBindArgsPacksFreshVarArgLists) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "collect");
+  proto.localCount = 1;
+  proto.hasVarArgs = true;
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  struct MsObject* slots[2] = {NULL, NULL};
+  struct MsCallArgs args = {0};
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] != NULL);
+  if (slots[0] == NULL) {
+    msVmTestCloseState(L);
+    return;
+  }
+  MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(slots[0]));
+  struct MsObject* firstEmpty = slots[0];
+  MS_ASSERT_EQ(0, msListLen((struct MsList*)slots[0]));
+  slots[0] = NULL;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] != NULL && slots[0] != firstEmpty);
+  if (slots[0] == NULL) {
+    msVmTestCloseState(L);
+    return;
+  }
+  MS_ASSERT_EQ(0, msListLen((struct MsList*)slots[0]));
+
+  struct MsObject* positional[] = {msNewInt(L, 10), msNewInt(L, 20), msNewInt(L, 30)};
+  args.pos = positional;
+  args.posLen = 3;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] != NULL);
+  if (slots[0] == NULL) {
+    msVmTestCloseState(L);
+    return;
+  }
+  struct MsList* packed = (struct MsList*)slots[0];
+  MS_ASSERT_EQ(3, msListLen(packed));
+  for (int i = 0; i < 3; ++i) {
+    MS_ASSERT_TRUE(packed->items[i] == positional[i]);
+  }
+
+  proto.paramCount = 1;
+  proto.localCount = 2;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] == positional[0]);
+  MS_ASSERT_TRUE(slots[1] != NULL);
+  if (slots[1] == NULL) {
+    msVmTestCloseState(L);
+    return;
+  }
+  packed = (struct MsList*)slots[1];
+  MS_ASSERT_EQ(2, msListLen(packed));
+  MS_ASSERT_TRUE(packed->items[0] == positional[1]);
+  MS_ASSERT_TRUE(packed->items[1] == positional[2]);
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, functionBindArgsVarArgAllocationFailuresPropagate) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "collect");
+  proto.localCount = 1;
+  proto.hasVarArgs = true;
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  struct MsObject* positional[] = {msNewInt(L, 10), msNewInt(L, 20)};
+  struct MsCallArgs args = {.pos = positional, .posLen = 2};
+  for (int64_t failAfter = 0; failAfter <= 2; ++failAfter) {
+    struct MsObject* slots[1] = {NULL};
+    msMemSetFailAfter(failAfter);
+    MsResult result = msFunctionBindArgs(L, &function, &args, slots);
+    msMemSetFailAfter(-1);
+    if (failAfter < 2) {
+      MS_ASSERT_EQ(MS_ERROR_OOM, result);
+      MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+    } else {
+      MS_ASSERT_EQ(MS_OK, result);
+      MS_ASSERT_TRUE(slots[0] != NULL);
+      if (slots[0] != NULL) {
+        struct MsList* packed = (struct MsList*)slots[0];
+        MS_ASSERT_EQ(2, msListLen(packed));
+        MS_ASSERT_TRUE(packed->items[0] == positional[0]);
+        MS_ASSERT_TRUE(packed->items[1] == positional[1]);
+      }
+    }
+    msStateClearError(L);
+  }
   msVmTestCloseState(L);
 }
 
@@ -1558,12 +1662,12 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
 }
 
 MS_TEST(vm, callRejectsUnsupportedFunctionKinds) {
-  for (int kind = 0; kind < 3; ++kind) {
+  for (int kind = 1; kind < 3; ++kind) {
     struct MsVmFixture fixture;
     msVmFixtureInit(&fixture);
     struct MsProtoBuilder childBuilder;
     msVmTestCallProtoBuilderInit(fixture.L, &childBuilder, 1);
-    childBuilder.proto.hasVarArgs = kind == 0;
+    childBuilder.proto.localCount = kind == 1 ? 2 : 1;
     childBuilder.proto.hasKwArgs = kind == 1;
     childBuilder.proto.isAsync = kind == 2;
     MS_ASSERT_EQ(0, msProtoEmitABC(&childBuilder, MS_OP_LOAD_NIL, 0, 0));
@@ -1611,7 +1715,8 @@ MS_TEST(vm, recursiveCallOverflowRestoresCoroutine) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(fixture.L));
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "test.ms:37: call stack overflow"));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
+      "test.ms:37: RecursionError: maximum recursion depth exceeded"));
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
   msVmFixtureDestroy(&fixture);
@@ -1993,6 +2098,8 @@ static const MsTestCase msTestCases[] = {
   {"Vm.FunctionObjects", testvmfunctionObjects},
   {"Vm.FunctionBindArgsUsesDefaultsAndReportsPositionals", testvmfunctionBindArgsUsesDefaultsAndReportsPositionals},
   {"Vm.FunctionBindArgsRejectsUnsupportedCalls", testvmfunctionBindArgsRejectsUnsupportedCalls},
+  {"Vm.FunctionBindArgsPacksFreshVarArgLists", testvmfunctionBindArgsPacksFreshVarArgLists},
+  {"Vm.FunctionBindArgsVarArgAllocationFailuresPropagate", testvmfunctionBindArgsVarArgAllocationFailuresPropagate},
   {"Vm.SlowOperatorSemantics", testvmslowOperatorSemantics},
   {"Vm.CoroutineLifecycleAndNilReturn", testvmcoroutineLifecycleAndNilReturn},
   {"Vm.BooleanConstantsLoad", testvmbooleanConstantsLoad},

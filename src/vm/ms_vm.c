@@ -187,8 +187,11 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   if (proto == NULL || argc < 0 || (argc > 0 && argv == NULL && !argsInPlace)) {
     return msVmRuntimeError(L, "invalid frame arguments");
   }
-  if (proto->paramCount < 0 || proto->paramCount > 256 || proto->localCount < proto->paramCount
-      || proto->stackSize < 0 || base < 1) {
+  if (proto->paramCount < 0 || proto->paramCount > 256 || proto->stackSize < 0 || base < 1) {
+    return msVmRuntimeError(L, "invalid frame layout");
+  }
+  int boundCount = proto->paramCount + (proto->hasVarArgs ? 1 : 0) + (proto->hasKwArgs ? 1 : 0);
+  if (proto->localCount < boundCount) {
     return msVmRuntimeError(L, "invalid frame layout");
   }
 
@@ -196,8 +199,11 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   if (windowEnd > MS_VM_STACK_MAX_CAP || windowEnd > INT_MAX) {
     return msVmRuntimeError(L, "stack overflow");
   }
-  if (co->frameCount < 0 || co->frameCount >= MS_VM_FRAMES_MAX) {
+  if (co->frameCount < 0) {
     return msVmRuntimeError(L, "call stack overflow");
+  }
+  if (co->frameCount >= MS_VM_FRAMES_MAX) {
+    return msVmRuntimeError(L, "RecursionError: maximum recursion depth exceeded");
   }
   int64_t argsEnd = (int64_t)base + argc;
   if (argsInPlace) {
@@ -207,7 +213,7 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
     argv = co->stack + base;
   }
 
-  MsResult result = msVmEnsureScratch(L, co, proto->paramCount);
+  MsResult result = msVmEnsureScratch(L, co, boundCount);
   if (result != MS_OK) {
     return result;
   }
@@ -228,10 +234,10 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   if (!argsInPlace) {
     co->stack[base - 1] = msNewNil(L);
   }
-  if (proto->paramCount > 0) {
-    memcpy(co->stack + base, co->scratch, (size_t)proto->paramCount * sizeof(*co->scratch));
+  if (boundCount > 0) {
+    memcpy(co->stack + base, co->scratch, (size_t)boundCount * sizeof(*co->scratch));
   }
-  for (int i = proto->paramCount; i < proto->localCount; ++i) {
+  for (int i = boundCount; i < proto->localCount; ++i) {
     co->stack[base + i] = msNewNil(L);
   }
   co->stackTop = base + proto->localCount;

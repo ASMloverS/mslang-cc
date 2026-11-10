@@ -2,6 +2,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
@@ -88,31 +89,35 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
   }
   struct MsProto* proto = fn->proto;
   if (proto->paramCount < 0 || proto->paramCount > MS_FUNCTION_MAX_PARAMS
-      || proto->defaultCount < 0 || proto->defaultCount > proto->paramCount
-      || (proto->paramCount > 0 && slots == NULL)) {
+      || proto->defaultCount < 0 || proto->defaultCount > proto->paramCount) {
+    return msFunctionRuntimeError(L, "invalid function parameter metadata");
+  }
+  int boundCount = proto->paramCount + (proto->hasVarArgs ? 1 : 0) + (proto->hasKwArgs ? 1 : 0);
+  if (proto->localCount < boundCount || (boundCount > 0 && slots == NULL)) {
     return msFunctionRuntimeError(L, "invalid function parameter metadata");
   }
   if (args->kwLen != 0) {
     return msFunctionRuntimeError(L, "keyword calls not supported");
   }
-  if (proto->hasVarArgs || proto->hasKwArgs) {
+  if (proto->hasKwArgs) {
     msRaiseRuntimeError(L, "variadic calls not supported");
     return msFunctionErrorResult(L);
   }
   const char* functionName = proto->name != NULL ? msStringData(proto->name) : "<function>";
-  if (args->posLen > proto->paramCount) {
+  if (!proto->hasVarArgs && args->posLen > proto->paramCount) {
     msRaiseTypeError(L, "%s() takes at most %d positional argument(s) (%d given)",
         functionName, proto->paramCount, args->posLen);
     return msFunctionErrorResult(L);
   }
 
+  int positionalCount = args->posLen < proto->paramCount ? args->posLen : proto->paramCount;
   bool filled[MS_FUNCTION_MAX_PARAMS] = {false};
-  for (int i = 0; i < args->posLen; ++i) {
+  for (int i = 0; i < positionalCount; ++i) {
     slots[i] = args->pos[i];
     filled[i] = true;
   }
   int requiredCount = proto->paramCount - proto->defaultCount;
-  for (int i = args->posLen; i < requiredCount; ++i) {
+  for (int i = positionalCount; i < requiredCount; ++i) {
     if (filled[i]) {
       continue;
     }
@@ -134,6 +139,21 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
     }
     slots[i] = fn->defaults[defaultIndex];
     filled[i] = true;
+  }
+  if (proto->hasVarArgs) {
+    int surplus = args->posLen - positionalCount;
+    struct MsObject* packed = msNewList(L, surplus);
+    if (packed == NULL) {
+      return msFunctionErrorResult(L);
+    }
+    slots[proto->paramCount] = packed;
+    struct MsList* list = (struct MsList*)packed;
+    for (int i = positionalCount; i < args->posLen; ++i) {
+      MsResult result = msListAppend(L, list, args->pos[i]);
+      if (result != MS_OK) {
+        return result;
+      }
+    }
   }
   return MS_OK;
 }
