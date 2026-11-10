@@ -2,6 +2,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
 struct MsObject* msNewFunction(MsState* L, struct MsProto* proto) {
@@ -63,6 +64,78 @@ void msFunctionAttachDefaults(struct MsFunction* fn, struct MsObject** defaults,
   MS_ASSERT(fn->defaultsLen == 0);
   fn->defaults = defaults;
   fn->defaultsLen = defaultsLen;
+}
+
+#define MS_FUNCTION_MAX_PARAMS 256
+
+static MsResult msFunctionErrorResult(MsState* L) {
+  return msStateErrorResult(L) == MS_ERROR_OOM ? MS_ERROR_OOM : MS_ERROR_RUNTIME;
+}
+
+static MsResult msFunctionRuntimeError(MsState* L, const char* message) {
+  msRaiseRuntimeError(L, "RuntimeError: %s", message);
+  return msFunctionErrorResult(L);
+}
+
+MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
+    const struct MsCallArgs* args, struct MsObject** slots) {
+  if (L == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (fn == NULL || fn->proto == NULL || args == NULL || args->posLen < 0 || args->kwLen < 0
+      || (args->posLen > 0 && args->pos == NULL)) {
+    return msFunctionRuntimeError(L, "invalid function binding arguments");
+  }
+  struct MsProto* proto = fn->proto;
+  if (proto->paramCount < 0 || proto->paramCount > MS_FUNCTION_MAX_PARAMS
+      || proto->defaultCount < 0 || proto->defaultCount > proto->paramCount
+      || (proto->paramCount > 0 && slots == NULL)) {
+    return msFunctionRuntimeError(L, "invalid function parameter metadata");
+  }
+  if (args->kwLen != 0) {
+    return msFunctionRuntimeError(L, "keyword calls not supported");
+  }
+  if (proto->hasVarArgs || proto->hasKwArgs) {
+    msRaiseRuntimeError(L, "variadic calls not supported");
+    return msFunctionErrorResult(L);
+  }
+  const char* functionName = proto->name != NULL ? msStringData(proto->name) : "<function>";
+  if (args->posLen > proto->paramCount) {
+    msRaiseTypeError(L, "%s() takes at most %d positional argument(s) (%d given)",
+        functionName, proto->paramCount, args->posLen);
+    return msFunctionErrorResult(L);
+  }
+
+  bool filled[MS_FUNCTION_MAX_PARAMS] = {false};
+  for (int i = 0; i < args->posLen; ++i) {
+    slots[i] = args->pos[i];
+    filled[i] = true;
+  }
+  int requiredCount = proto->paramCount - proto->defaultCount;
+  for (int i = args->posLen; i < requiredCount; ++i) {
+    if (filled[i]) {
+      continue;
+    }
+    if (proto->paramNames == NULL || proto->paramNames[i] == NULL) {
+      return msFunctionRuntimeError(L, "invalid function parameter names");
+    }
+    msRaiseTypeError(L, "%s() missing required positional argument '%s'",
+        functionName, msStringData(proto->paramNames[i]));
+    return msFunctionErrorResult(L);
+  }
+  for (int i = requiredCount; i < proto->paramCount; ++i) {
+    if (filled[i]) {
+      continue;
+    }
+    int defaultIndex = i - requiredCount;
+    if (fn->defaultsLen < 0 || defaultIndex >= fn->defaultsLen || fn->defaults == NULL
+        || fn->defaults[defaultIndex] == NULL) {
+      return msFunctionRuntimeError(L, "invalid function default metadata");
+    }
+    slots[i] = fn->defaults[defaultIndex];
+    filled[i] = true;
+  }
+  return MS_OK;
 }
 
 bool msFunctionIsCallable(const struct MsObject* obj) {

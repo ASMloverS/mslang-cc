@@ -26,12 +26,22 @@ struct MsCFunctionObject {
   MsCFunction func;
 };
 
+struct MsCallArgs {
+  struct MsObject** pos;
+  int posLen;
+  struct MsString** kwNames;
+  struct MsObject** kwValues;
+  int kwLen;
+};
+
 struct MsObject* msNewFunction(MsState* L, struct MsProto* proto);
 struct MsObject* msNewCFunction(MsState* L, struct MsString* name, MsCFunction func);
 struct MsProto* msFunctionProto(const struct MsObject* fn);
 MsCFunction msAsCFunction(const struct MsObject* fn);
 // Transfers ownership of the defaults array to fn; heap objects remain borrowed.
 void msFunctionAttachDefaults(struct MsFunction* fn, struct MsObject** defaults, int defaultsLen);
+MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
+    const struct MsCallArgs* args, struct MsObject** slots);
 bool msFunctionIsCallable(const struct MsObject* obj);
 void msFunctionReleaseStorage(struct MsFunction* fn);
 

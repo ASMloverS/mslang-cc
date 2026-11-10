@@ -1678,7 +1678,8 @@ static struct MsAst* parseImport(struct MsParser* p) {
 // Parameter list of a func declaration: ident ["=" default] | "*" ident |
 // "**" ident, comma-separated with an optional trailing comma. Enforces the
 // fixed order normal (defaults only after defaults) -> *varargs -> **kwargs
-// (E207) and rejects duplicate names (E208). Returns false on OOM.
+// (E207, or E313 for required-after-default) and rejects duplicate names
+// (E208). Returns false on OOM.
 static bool parseParams(struct MsParser* p, struct MsAst* func) {
   bool seenDefault = false;
   bool seenVarargs = false;
@@ -1730,7 +1731,11 @@ static bool parseParams(struct MsParser* p, struct MsAst* func) {
       orderOk = !seenVarargs;
     }
     if (!orderOk) {
-      parserErrorAt(p, &name, 207, "parameters out of order (want normal, *varargs, **kwargs)");
+      if (seenDefault && paramKind == MS_PARAM_NORMAL && param->as.param.defaultValue == NULL) {
+        parserErrorAt(p, &name, 313, "non-default parameter follows default parameter");
+      } else {
+        parserErrorAt(p, &name, 207, "parameters out of order (want normal, *varargs, **kwargs)");
+      }
     }
     seenDefault = seenDefault || param->as.param.defaultValue != NULL;
     seenVarargs = seenVarargs || paramKind == MS_PARAM_VARARGS;

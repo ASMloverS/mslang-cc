@@ -1664,18 +1664,57 @@ static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
   return result;
 }
 
-static bool msCompilerValidateParams(struct MsCompiler* c, const struct MsAst* node) {
+struct MsParamCounts {
+  int ordinary;
+  int defaults;
+  int varArgs;
+  int kwArgs;
+};
+
+static bool msCompilerValidateParams(struct MsCompiler* c, const struct MsAst* node,
+    struct MsParamCounts* counts) {
+  memset(counts, 0, sizeof(*counts));
   if (node->as.func.params.count > MS_SCOPE_MAX_LOCALS) {
     msCompilerFail(c, node, MS_ERROR_SYNTAX, 306, "too many parameter slots");
     return false;
   }
+  bool seenDefault = false;
   for (size_t i = 0; i < node->as.func.params.count; ++i) {
     const struct MsAst* param = node->as.func.params.items[i];
-    if (param->kind != MS_AST_PARAM || param->as.param.paramKind != MS_PARAM_NORMAL
-        || param->as.param.defaultValue != NULL) {
-      msCompilerReport(c, param, 307, "default and variadic parameters belong to task 13");
+    if (param->kind != MS_AST_PARAM) {
+      msCompilerFail(c, param, MS_ERROR_SYNTAX, 307, "invalid parameter node");
       return false;
     }
+    switch (param->as.param.paramKind) {
+      case MS_PARAM_NORMAL:
+        ++counts->ordinary;
+        if (param->as.param.defaultValue != NULL) {
+          ++counts->defaults;
+          seenDefault = true;
+        } else if (seenDefault) {
+          msCompilerFail(c, param, MS_ERROR_SYNTAX, 313,
+              "non-default parameter follows default parameter");
+          return false;
+        }
+        break;
+      case MS_PARAM_VARARGS:
+        ++counts->varArgs;
+        break;
+      case MS_PARAM_KWARGS:
+        ++counts->kwArgs;
+        break;
+      default:
+        msCompilerFail(c, param, MS_ERROR_SYNTAX, 307, "invalid parameter kind");
+        return false;
+    }
+    if (param->as.param.paramKind != MS_PARAM_NORMAL && param->as.param.defaultValue != NULL) {
+      msCompilerFail(c, param, MS_ERROR_SYNTAX, 307, "variadic parameter cannot have a default");
+      return false;
+    }
+  }
+  if (counts->varArgs > 1 || counts->kwArgs > 1) {
+    msCompilerFail(c, node, MS_ERROR_SYNTAX, 307, "duplicate variadic parameter");
+    return false;
   }
   return true;
 }
@@ -1696,23 +1735,45 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
 static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAst* node,
     struct MsProto** out) {
   *out = NULL;
-  if (node->as.func.isStatic || !msCompilerValidateParams(c, node)) {
+  struct MsParamCounts counts = {0};
+  if (node->as.func.isStatic || !msCompilerValidateParams(c, node, &counts)) {
     if (node->as.func.isStatic) {
       msCompilerReport(c, node, 307, "static methods belong to task 15");
     }
     return false;
   }
+  if (node->kind == MS_AST_LAMBDA && counts.defaults != 0) {
+    msCompilerFail(c, node, MS_ERROR_SYNTAX, 307, "lambda parameters cannot have defaults");
+    return false;
+  }
   if (msCompilerPushFunc(c, node) == NULL) {
     return false;
   }
-  for (size_t i = 0; i < node->as.func.params.count; ++i) {
-    const struct MsAst* param = node->as.func.params.items[i];
-    struct MsString* name = msCompilerNameFromSlice(c, param->as.param.name, param->as.param.nameLen);
-    if (name != NULL) {
-      msCompilerDeclareLocal(c, name);
+  struct MsProto* proto = &c->fn->builder.proto;
+  proto->paramCount = counts.ordinary;
+  proto->defaultCount = counts.defaults;
+  proto->hasVarArgs = counts.varArgs != 0;
+  proto->hasKwArgs = counts.kwArgs != 0;
+  if (counts.ordinary > 0) {
+    proto->paramNames = msAlloc((size_t)counts.ordinary * sizeof(*proto->paramNames));
+    if (proto->paramNames == NULL) {
+      msCompilerFail(c, node, MS_ERROR_OOM, 0, "out of memory");
+    } else {
+      memset(proto->paramNames, 0, (size_t)counts.ordinary * sizeof(*proto->paramNames));
     }
   }
-  c->fn->builder.proto.paramCount = (int)node->as.func.params.count;
+  int ordinaryIndex = 0;
+  for (size_t i = 0; i < node->as.func.params.count && c->sticky == MS_OK; ++i) {
+    const struct MsAst* param = node->as.func.params.items[i];
+    struct MsString* name = msCompilerNameFromSlice(c, param->as.param.name, param->as.param.nameLen);
+    if (name == NULL) {
+      break;
+    }
+    if (param->as.param.paramKind == MS_PARAM_NORMAL) {
+      proto->paramNames[ordinaryIndex++] = name;
+    }
+    msCompilerDeclareLocal(c, name);
+  }
   if (node->kind == MS_AST_LAMBDA) {
     msCompilerCompileExpr(c, node->as.func.body);
     msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
@@ -1775,9 +1836,15 @@ static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* 
     msCompilerSyncBuilder(c);
     return;
   }
+  for (size_t i = 0; i < node->as.func.params.count && c->sticky == MS_OK; ++i) {
+    const struct MsAst* param = node->as.func.params.items[i];
+    if (param->as.param.defaultValue != NULL) {
+      msCompilerCompileExpr(c, param->as.param.defaultValue);
+    }
+  }
   MsOpCode op = node->kind == MS_AST_LAMBDA ? MS_OP_MAKE_LAMBDA : MS_OP_MAKE_FUNCTION;
-  msCompilerEmitABC(c, op, 0, (uint16_t)index, 1);
-  if (node->kind == MS_AST_FUNC_DECL) {
+  msCompilerEmitABC(c, op, 0, (uint16_t)index, 1 - child->defaultCount);
+  if (node->kind == MS_AST_FUNC_DECL && c->sticky == MS_OK) {
     msCompilerBindFunctionName(c, node);
   }
 }

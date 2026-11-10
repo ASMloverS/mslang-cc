@@ -143,6 +143,94 @@ MS_TEST(vm, functionObjects) {
   msVmTestCloseState(L);
 }
 
+MS_TEST(vm, functionBindArgsUsesDefaultsAndReportsPositionals) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsString* names[] = {
+    msStringFromCStr(&L->heap, "first"),
+    msStringFromCStr(&L->heap, "second"),
+    msStringFromCStr(&L->heap, "third")
+  };
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "add");
+  proto.paramNames = names;
+  proto.paramCount = 3;
+  proto.defaultCount = 1;
+  struct MsObject* sharedDefault = msNewInt(L, 99);
+  struct MsObject* defaults[] = {sharedDefault};
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  function.defaults = defaults;
+  function.defaultsLen = 1;
+  struct MsObject* positional[] = {msNewInt(L, 1), msNewInt(L, 2)};
+  struct MsObject* slots[3] = {NULL, NULL, NULL};
+  struct MsCallArgs args = {.pos = positional, .posLen = 2};
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] == positional[0]);
+  MS_ASSERT_TRUE(slots[1] == positional[1]);
+  MS_ASSERT_TRUE(slots[2] == sharedDefault);
+  slots[2] = NULL;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[2] == sharedDefault);
+
+  args.posLen = 1;
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L),
+      "TypeError: add() missing required positional argument 'second'"));
+  msStateClearError(L);
+  struct MsObject* tooMany[] = {
+    positional[0], positional[1], sharedDefault, msNewInt(L, 4)
+  };
+  args.pos = tooMany;
+  args.posLen = 4;
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L),
+      "TypeError: add() takes at most 3 positional argument(s) (4 given)"));
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, functionBindArgsRejectsUnsupportedCalls) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "unsupported");
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  struct MsString* kwNames[] = {msStringFromCStr(&L->heap, "value")};
+  struct MsObject* kwValues[] = {msNewInt(L, 1)};
+  struct MsObject* slots[1] = {NULL};
+  struct MsCallArgs args = {
+    .kwNames = kwNames,
+    .kwValues = kwValues,
+    .kwLen = 1
+  };
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "RuntimeError: keyword calls not supported"));
+  msStateClearError(L);
+  memset(&args, 0, sizeof(args));
+  proto.hasVarArgs = true;
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "variadic calls not supported"));
+  msStateClearError(L);
+  proto.hasVarArgs = false;
+  proto.hasKwArgs = true;
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "variadic calls not supported"));
+  msVmTestCloseState(L);
+}
+
 MS_TEST(vm, slowOperatorSemantics) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -373,6 +461,12 @@ MS_TEST(vm, pushFrameRelocatesAliasedArguments) {
   fixture.status = msVmPushFrame(fixture.L, &fixture.co, &fixture.builder.proto, 2, args);
   MS_ASSERT_EQ(MS_OK, fixture.status);
   MS_ASSERT_EQ(64, fixture.co.stackCap);
+  MS_ASSERT_TRUE(fixture.co.scratch != NULL);
+  MS_ASSERT_TRUE(fixture.co.scratchCap >= 2);
+  if (fixture.co.scratch != NULL) {
+    MS_ASSERT_TRUE(fixture.co.scratch[0] == args[0]);
+    MS_ASSERT_TRUE(fixture.co.scratch[1] == args[1]);
+  }
   struct MsObject** oldStack = fixture.co.stack;
   struct MsCallFrame* oldFrames = fixture.co.frames;
   struct MsCallFrame* newFrames = msAlloc((size_t)fixture.co.framesCap * sizeof(*newFrames));
@@ -1401,8 +1495,12 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
   msVmFixtureInit(&fixture);
   struct MsProtoBuilder identityBuilder;
   msVmTestCallProtoBuilderInit(fixture.L, &identityBuilder, 1);
+  identityBuilder.proto.name = msStringFromCStr(&fixture.L->heap, "add");
   identityBuilder.proto.paramCount = 1;
   identityBuilder.proto.localCount = 1;
+  identityBuilder.proto.paramNames = msAlloc(sizeof(*identityBuilder.proto.paramNames));
+  MS_ASSERT_TRUE(identityBuilder.proto.paramNames != NULL);
+  identityBuilder.proto.paramNames[0] = msStringFromCStr(&fixture.L->heap, "first");
   MS_ASSERT_EQ(0, msProtoEmitABC(&identityBuilder, MS_OP_LOAD_LOCAL, 0, 0));
   MS_ASSERT_EQ(1, msProtoEmitABC(&identityBuilder, MS_OP_RETURN, 0, 0));
   struct MsProto* identityProto = NULL;
@@ -1415,7 +1513,8 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
   msVmFixtureRun(&fixture);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "test.ms:19: argument count mismatch"));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
+      "test.ms:19: TypeError: add() missing required positional argument 'first'"));
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
 
@@ -1425,7 +1524,8 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
   fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 1, args, &fixture.result);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "argument count mismatch"));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
+      "TypeError: <test>() takes at most 0 positional argument(s) (1 given)"));
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
   msProtoFree(identityProto);
@@ -1891,6 +1991,8 @@ MS_TEST(vm, unsupportedOpcodeRestores) {
 static const MsTestCase msTestCases[] = {
   {"Vm.StateLifecycleGlobalsAndErrors", testvmstateLifecycleGlobalsAndErrors},
   {"Vm.FunctionObjects", testvmfunctionObjects},
+  {"Vm.FunctionBindArgsUsesDefaultsAndReportsPositionals", testvmfunctionBindArgsUsesDefaultsAndReportsPositionals},
+  {"Vm.FunctionBindArgsRejectsUnsupportedCalls", testvmfunctionBindArgsRejectsUnsupportedCalls},
   {"Vm.SlowOperatorSemantics", testvmslowOperatorSemantics},
   {"Vm.CoroutineLifecycleAndNilReturn", testvmcoroutineLifecycleAndNilReturn},
   {"Vm.BooleanConstantsLoad", testvmbooleanConstantsLoad},

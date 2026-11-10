@@ -154,19 +154,41 @@ static MsResult msVmEnsureFrames(MsState* L, struct MsCoroutine* co, int needed)
   return MS_OK;
 }
 
-static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
-    int argc, struct MsObject** argv, bool argsInPlace, int base, struct MsUpvalue** upvalues,
-    int upvalueCount) {
+static MsResult msVmEnsureScratch(MsState* L, struct MsCoroutine* co, int needed) {
+  if (needed < 0) {
+    return msVmRuntimeError(L, "invalid scratch size");
+  }
+  if (needed <= co->scratchCap) {
+    return MS_OK;
+  }
+  int newCap = co->scratchCap == 0 ? 8 : co->scratchCap;
+  while (newCap < needed) {
+    if (newCap > INT_MAX / 2) {
+      newCap = needed;
+      break;
+    }
+    newCap *= 2;
+  }
+  if ((size_t)newCap > SIZE_MAX / sizeof(*co->scratch)) {
+    return msVmOom(L);
+  }
+  struct MsObject** scratch = msRealloc(co->scratch, (size_t)newCap * sizeof(*scratch));
+  if (scratch == NULL) {
+    return msVmOom(L);
+  }
+  co->scratch = scratch;
+  co->scratchCap = newCap;
+  return MS_OK;
+}
+
+static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFunction* function,
+    int argc, struct MsObject** argv, bool argsInPlace, int base) {
+  struct MsProto* proto = function != NULL ? function->proto : NULL;
   if (proto == NULL || argc < 0 || (argc > 0 && argv == NULL && !argsInPlace)) {
     return msVmRuntimeError(L, "invalid frame arguments");
   }
-  if (proto->paramCount < 0 || argc != proto->paramCount) {
-    return msVmRuntimeError(L, "argument count mismatch");
-  }
-  if (proto->hasVarArgs || proto->hasKwArgs) {
-    return msVmRuntimeError(L, "variadic calls not supported");
-  }
-  if (proto->localCount < proto->paramCount || proto->stackSize < 0 || base < 1) {
+  if (proto->paramCount < 0 || proto->paramCount > 256 || proto->localCount < proto->paramCount
+      || proto->stackSize < 0 || base < 1) {
     return msVmRuntimeError(L, "invalid frame layout");
   }
 
@@ -178,25 +200,23 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsPro
     return msVmRuntimeError(L, "call stack overflow");
   }
   int64_t argsEnd = (int64_t)base + argc;
-  if (argsInPlace && co->stackTop < argsEnd) {
-    return msVmRuntimeError(L, "invalid in-place arguments");
-  }
-
-  int argvIndex = -1;
-  if (!argsInPlace && argc > 0 && co->stack != NULL) {
-    uintptr_t stackAddress = (uintptr_t)(void*)co->stack;
-    uintptr_t argvAddress = (uintptr_t)(void*)argv;
-    size_t stackBytes = (size_t)co->stackTop * sizeof(*co->stack);
-    if (argvAddress >= stackAddress && argvAddress - stackAddress < stackBytes) {
-      size_t byteOffset = argvAddress - stackAddress;
-      size_t index = byteOffset / sizeof(*co->stack);
-      if (byteOffset % sizeof(*co->stack) == 0 && (int64_t)index + argc <= co->stackTop) {
-        argvIndex = (int)index;
-      }
+  if (argsInPlace) {
+    if (co->stack == NULL || co->stackTop < argsEnd) {
+      return msVmRuntimeError(L, "invalid in-place arguments");
     }
+    argv = co->stack + base;
   }
 
-  MsResult result = msVmEnsureStack(L, co, (int)windowEnd);
+  MsResult result = msVmEnsureScratch(L, co, proto->paramCount);
+  if (result != MS_OK) {
+    return result;
+  }
+  struct MsCallArgs args = {.pos = argv, .posLen = argc};
+  result = msFunctionBindArgs(L, function, &args, co->scratch);
+  if (result != MS_OK) {
+    return result;
+  }
+  result = msVmEnsureStack(L, co, (int)windowEnd);
   if (result != MS_OK) {
     return result;
   }
@@ -207,14 +227,11 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsPro
 
   if (!argsInPlace) {
     co->stack[base - 1] = msNewNil(L);
-    if (argc > 0) {
-      if (argvIndex >= 0) {
-        argv = co->stack + argvIndex;
-      }
-      memcpy(co->stack + base, argv, (size_t)argc * sizeof(*argv));
-    }
   }
-  for (int i = argc; i < proto->localCount; ++i) {
+  if (proto->paramCount > 0) {
+    memcpy(co->stack + base, co->scratch, (size_t)proto->paramCount * sizeof(*co->scratch));
+  }
+  for (int i = proto->paramCount; i < proto->localCount; ++i) {
     co->stack[base + i] = msNewNil(L);
   }
   co->stackTop = base + proto->localCount;
@@ -223,8 +240,8 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsPro
   frame->proto = proto;
   frame->pc = 0;
   frame->baseIndex = base;
-  frame->upvalues = upvalues;
-  frame->upvalueCount = upvalueCount;
+  frame->upvalues = function->upvalues;
+  frame->upvalueCount = function->upvalueCount;
   return MS_OK;
 }
 
@@ -235,6 +252,7 @@ void msCoroutineInit(struct MsCoroutine* co) {
 void msCoroutineDestroy(struct MsCoroutine* co) {
   msFree(co->frames);
   msFree(co->stack);
+  msFree(co->scratch);
   memset(co, 0, sizeof(*co));
 }
 
@@ -243,7 +261,10 @@ MsResult msVmPushFrame(MsState* L, struct MsCoroutine* co, struct MsProto* proto
   if (co->stackTop < 0 || co->stackTop == INT_MAX) {
     return msVmRuntimeError(L, "stack overflow");
   }
-  return msVmPushFrameAt(L, co, proto, argc, argv, false, co->stackTop + 1, NULL, 0);
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = proto;
+  return msVmPushFrameAt(L, co, &function, argc, argv, false, co->stackTop + 1);
 }
 
 static bool msVmCanPush(const struct MsCoroutine* co, const struct MsCallFrame* frame, int windowEnd) {
@@ -906,8 +927,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }
-          result = msVmPushFrameAt(L, co, proto, argc, NULL, true, base,
-              function->upvalues, function->upvalueCount);
+          result = msVmPushFrameAt(L, co, function, argc, NULL, true, base);
           if (result == MS_OK) {
             frame = &co->frames[co->frameCount - 1];
           }

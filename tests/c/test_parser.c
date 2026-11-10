@@ -1051,9 +1051,10 @@ MS_TEST(parser, asyncFunc) {
 }
 
 MS_TEST(parser, paramOrderViolation) {
-  static const uint32_t codes[] = { 207 };
-  msTestExpectDiags("func f(*rest, a) { }", codes, 1);       // normal after varargs
-  msTestExpectDiags("func f(a = 1, b) { }", codes, 1);       // non-default after default
+  static const uint32_t orderCodes[] = { 207 };
+  static const uint32_t defaultCodes[] = { 313 };
+  msTestExpectDiags("func f(*rest, a) { }", orderCodes, 1);   // normal after varargs
+  msTestExpectDiags("func f(a = 1, b) { }", defaultCodes, 1); // non-default after default
 }
 
 MS_TEST(parser, paramDuplicate) {

@@ -682,29 +682,65 @@ MS_TEST(compiler, asyncFlagIsPreserved) {
   msTestFixtureDestroy(&fix);
 }
 
-MS_TEST(compiler, defaultParamReportsE307) {
-  static const char* const sources[] = {
-    "func f(a = 1) { return a; }",
-    "func f(*args) { pass }",
-    "func f(**kwargs) { pass }"
+MS_TEST(compiler, defaultAndVariadicParamMetadata) {
+  MsTestFixture fix;
+  msTestCompile(&fix,
+      "func combined(first = 1, second = 2, *rest, **options) { return second; }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_CONST, MS_OP_LOAD_CONST, MS_OP_MAKE_FUNCTION, MS_OP_STORE_GLOBAL,
+    MS_OP_LOAD_NIL, MS_OP_RETURN
   };
-  for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i) {
-    MsTestFixture fix;
-    msTestCompile(&fix, sources[i], MS_COMPILE_DEFAULT);
-    MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
-    MS_ASSERT_TRUE(fix.proto == NULL);
-    const struct MsDiag* diag = NULL;
-    if (msDiagListCount(&fix.diags) > 0) {
-      diag = msDiagListAt(&fix.diags, 0);
+  msTestAssertOps(fix.proto, expected, sizeof(expected) / sizeof(expected[0]));
+  MS_ASSERT_EQ(1, msOpDecodeBx(msTestCodeAt(fix.proto, 0)));
+  MS_ASSERT_EQ(2, msOpDecodeBx(msTestCodeAt(fix.proto, 1)));
+  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(child != NULL);
+  if (child != NULL) {
+    MS_ASSERT_EQ(2, child->paramCount);
+    MS_ASSERT_EQ(2, child->defaultCount);
+    MS_ASSERT_EQ(4, child->localCount);
+    MS_ASSERT_TRUE(child->hasVarArgs);
+    MS_ASSERT_TRUE(child->hasKwArgs);
+    MS_ASSERT_TRUE(child->paramNames != NULL);
+    if (child->paramNames != NULL) {
+      MS_ASSERT_EQ(0, strcmp(msStringData(child->paramNames[0]), "first"));
+      MS_ASSERT_EQ(0, strcmp(msStringData(child->paramNames[1]), "second"));
     }
-    MS_ASSERT_TRUE(diag != NULL);
-    if (diag != NULL) {
-      MS_ASSERT_EQ(307, (long long)diag->code);
-      MS_ASSERT_EQ(1, (long long)diag->line);
-      MS_ASSERT_EQ(8, (long long)diag->column);
-    }
-    msTestFixtureDestroy(&fix);
   }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, requiredParamAfterDefaultIsRejected) {
+  MsTestFixture fix;
+  memset(&fix, 0, sizeof(fix));
+  msMemResetStats();
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.heap));
+  MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
+  msAstArenaInit(&fix.arena);
+  const char* source = "func invalid(first = 1, second = 2) { pass }";
+  msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
+  msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
+  msCompilerInit(&fix.compiler, &fix.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
+  fix.result = msParserParse(&fix.parser, &fix.root);
+  msLexerDestroy(&fix.lexer);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  struct MsAst* function = fix.root->as.block.items[0];
+  function->as.func.params.items[1]->as.param.defaultValue = NULL;
+  fix.result = msCompilerCompile(&fix.compiler, fix.root, &fix.proto);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
+  const struct MsDiag* diag = NULL;
+  if (msDiagListCount(&fix.diags) > 0) {
+    diag = msDiagListAt(&fix.diags, 0);
+  }
+  MS_ASSERT_TRUE(diag != NULL);
+  if (diag != NULL) {
+    MS_ASSERT_EQ(313, (long long)diag->code);
+    MS_ASSERT_TRUE(strstr(diag->message, "non-default parameter follows default parameter") != NULL);
+  }
+  msTestFixtureDestroy(&fix);
 }
 
 MS_TEST(compiler, outerLocalReportsE310) {
@@ -945,7 +981,7 @@ MS_TEST(compiler, nestedProtoOomPathsHaveNoLeaks) {
       "if true { continue; } if true { continue; } if true { continue; } "
       "if true { continue; } if true { continue; } if true { continue; } "
       "} } } } } } } } } } "
-      "func outer() { x := 1; func inner(a) { return a + 2; while false { break; continue; } } }";
+      "func outer() { x := 1; func inner(a, b = 2) { return a + b; while false { break; continue; } } }";
   bool sawSuccess = false;
   for (int64_t failAfter = 0; failAfter < 512 && !sawSuccess; ++failAfter) {
     MsTestFixture fix;
@@ -1067,7 +1103,8 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.LambdaAndImplicitReturn", testcompilerlambdaAndImplicitReturn},
   {"Compiler.NestedFunctionProtoTree", testcompilernestedFunctionProtoTree},
   {"Compiler.AsyncFlagIsPreserved", testcompilerasyncFlagIsPreserved},
-  {"Compiler.DefaultParamReportsE307", testcompilerdefaultParamReportsE307},
+  {"Compiler.DefaultAndVariadicParamMetadata", testcompilerdefaultAndVariadicParamMetadata},
+  {"Compiler.RequiredParamAfterDefaultIsRejected", testcompilerrequiredParamAfterDefaultIsRejected},
   {"Compiler.OuterLocalReportsE310", testcompilerouterLocalReportsE310},
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},

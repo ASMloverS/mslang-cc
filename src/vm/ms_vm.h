@@ -29,6 +29,8 @@ struct MsCoroutine {
   struct MsObject** stack;
   int stackTop;
   int stackCap;
+  struct MsObject** scratch;
+  int scratchCap;
 };
 
 void msCoroutineInit(struct MsCoroutine* co);
