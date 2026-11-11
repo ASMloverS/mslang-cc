@@ -219,6 +219,109 @@ static MsResult msVmInvokeCFunction(MsState* L, MsCFunction function,
   return MS_OK;
 }
 
+static MsResult msVmDecodeCallArgs(MsState* L, struct MsCoroutine* co, const struct MsCallFrame* frame,
+    uint32_t instr, struct MsCallArgs* args, int* outBase) {
+  MsOpCode op = msOpDecodeOp(instr);
+  int positionalCount = msOpDecodeA(instr);
+  int keywordCount = 0;
+  struct MsString** keywordNames = NULL;
+  // TAIL_CALL uses Bx == 0 for positional calls and keyword table index + 1 otherwise.
+  bool hasKeywords = op == MS_OP_CALL_KW || (op == MS_OP_TAIL_CALL && msOpDecodeBx(instr) != 0);
+  MsResult result = MS_OK;
+  if (hasKeywords) {
+    int namesIndex = op == MS_OP_TAIL_CALL ? msOpDecodeBx(instr) - 1 : msOpDecodeBx(instr);
+    struct MsObject* namesObject = msVmConstAt(L, frame, namesIndex, &result);
+    if (namesObject == NULL) {
+      return result;
+    }
+    if (msObjectTag(namesObject) != MS_TYPE_LIST) {
+      return msVmErrorAt(L, frame, "invalid keyword name table");
+    }
+    struct MsList* names = (struct MsList*)namesObject;
+    if (names->len < 0 || names->len > INT_MAX || (names->len > 0 && names->items == NULL)) {
+      return msVmErrorAt(L, frame, "invalid keyword name table");
+    }
+    keywordCount = (int)names->len;
+    if (keywordCount > (INT_MAX - positionalCount) / 2) {
+      return msVmErrorAt(L, frame, "invalid call stack");
+    }
+    for (int i = 0; i < keywordCount; ++i) {
+      if (names->items[i] == NULL || msObjectTag(names->items[i]) != MS_TYPE_STRING) {
+        return msVmErrorAt(L, frame, "invalid keyword argument name");
+      }
+    }
+    keywordNames = (struct MsString**)names->items;
+  }
+  int base = co->stackTop - positionalCount - keywordCount;
+  int evaluationBase = frame->baseIndex + frame->proto->localCount;
+  if (base < 1 || base <= evaluationBase) {
+    return msVmErrorAt(L, frame, "invalid call stack");
+  }
+  args->pos = co->stack + base;
+  args->posLen = positionalCount;
+  args->kwNames = keywordNames;
+  args->kwValues = co->stack + base + positionalCount;
+  args->kwLen = keywordCount;
+  *outBase = base;
+  return MS_OK;
+}
+
+static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
+    struct MsFunction* function, const struct MsCallArgs* args) {
+  struct MsProto* proto = function != NULL ? function->proto : NULL;
+  if (proto == NULL || args == NULL || args->posLen < 0 || args->kwLen < 0 || co->frameCount <= 0) {
+    return msVmRuntimeError(L, "invalid frame arguments");
+  }
+  if (proto->paramCount < 0 || proto->paramCount > 256 || proto->stackSize < 0) {
+    return msVmRuntimeError(L, "invalid frame layout");
+  }
+  int boundCount = proto->paramCount + (proto->hasVarArgs ? 1 : 0) + (proto->hasKwArgs ? 1 : 0);
+  if (proto->localCount < boundCount) {
+    return msVmRuntimeError(L, "invalid frame layout");
+  }
+  struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+  int base = frame->baseIndex;
+  int64_t windowEnd = (int64_t)base + proto->localCount + proto->stackSize;
+  if (base < 1 || windowEnd > MS_VM_STACK_MAX_CAP || windowEnd > INT_MAX) {
+    return msVmRuntimeError(L, "stack overflow");
+  }
+
+  MsResult result = msVmEnsureScratch(L, co, boundCount);
+  if (result != MS_OK) {
+    return result;
+  }
+  result = msFunctionBindArgs(L, function, args, co->scratch);
+  if (result != MS_OK) {
+    return result;
+  }
+  result = msVmEnsureStack(L, co, (int)windowEnd);
+  if (result != MS_OK) {
+    return result;
+  }
+
+  if (boundCount > 0) {
+    memcpy(co->stack + base, co->scratch, (size_t)boundCount * sizeof(*co->scratch));
+  }
+  for (int i = boundCount; i < proto->localCount; ++i) {
+    co->stack[base + i] = msNewNil(L);
+  }
+  co->stackTop = base + proto->localCount;
+  frame->proto = proto;
+  frame->pc = 0;
+  frame->upvalues = function->upvalues;
+  frame->upvalueCount = function->upvalueCount;
+  return MS_OK;
+}
+
+static bool msVmReturnValue(struct MsCoroutine* co, const struct MsCallFrame* frame,
+    struct MsObject* value, int stopAt) {
+  int returnSlot = frame->baseIndex - 1;
+  co->stackTop = returnSlot;
+  --co->frameCount;
+  co->stack[co->stackTop++] = value;
+  return co->frameCount == stopAt;
+}
+
 static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFunction* function,
     const struct MsCallArgs* args, bool argsInPlace, int base) {
   struct MsProto* proto = function != NULL ? function->proto : NULL;
@@ -960,64 +1063,30 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         break;
       }
       case MS_OP_CALL:
-      case MS_OP_CALL_KW: {
+      case MS_OP_CALL_KW:
+      case MS_OP_TAIL_CALL: {
         // safepoint: scheduler preemption and GC handshake.
-        int argc = msOpDecodeA(instr);
-        int keywordCount = 0;
-        struct MsString** keywordNames = NULL;
-        if (msOpDecodeOp(instr) == MS_OP_CALL_KW) {
-          struct MsObject* namesObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
-          if (namesObject == NULL) {
-            break;
-          }
-          if (msObjectTag(namesObject) != MS_TYPE_LIST) {
-            result = msVmErrorAt(L, frame, "invalid keyword name table");
-            break;
-          }
-          struct MsList* names = (struct MsList*)namesObject;
-          if (names->len < 0 || names->len > INT_MAX || (names->len > 0 && names->items == NULL)) {
-            result = msVmErrorAt(L, frame, "invalid keyword name table");
-            break;
-          }
-          keywordCount = (int)names->len;
-          if (keywordCount > (INT_MAX - argc) / 2) {
-            result = msVmErrorAt(L, frame, "invalid call stack");
-            break;
-          }
-          for (int i = 0; i < keywordCount; ++i) {
-            if (names->items[i] == NULL || msObjectTag(names->items[i]) != MS_TYPE_STRING) {
-              result = msVmErrorAt(L, frame, "invalid keyword argument name");
-              break;
-            }
-          }
-          if (result != MS_OK) {
-            break;
-          }
-          keywordNames = (struct MsString**)names->items;
-        }
-        int base = co->stackTop - argc - keywordCount;
-        int evaluationBase = frame->baseIndex + frame->proto->localCount;
-        if (base < 1 || base <= evaluationBase) {
-          result = msVmErrorAt(L, frame, "invalid call stack");
+        bool tail = msOpDecodeOp(instr) == MS_OP_TAIL_CALL;
+        struct MsCallArgs args;
+        int base = 0;
+        result = msVmDecodeCallArgs(L, co, frame, instr, &args, &base);
+        if (result != MS_OK) {
           break;
         }
         struct MsObject* callable = co->stack[base - 1];
         if (msObjectTag(callable) == MS_TYPE_FUNCTION) {
           struct MsFunction* function = (struct MsFunction*)callable;
           struct MsProto* proto = function->proto;
-          if (proto->isAsync) {
+          if (proto != NULL && proto->isAsync) {
             msRaiseRuntimeError(L, "RuntimeError: async call requires the scheduler (v0.3)");
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }
-          struct MsCallArgs args = {
-            .pos = co->stack + base,
-            .posLen = argc,
-            .kwNames = keywordNames,
-            .kwValues = co->stack + base + argc,
-            .kwLen = keywordCount
-          };
-          result = msVmPushFrameAt(L, co, function, &args, true, base);
+          if (tail) {
+            result = msVmTailCallFunctionAt(L, co, function, &args);
+          } else {
+            result = msVmPushFrameAt(L, co, function, &args, true, base);
+          }
           if (result == MS_OK) {
             frame = &co->frames[co->frameCount - 1];
           }
@@ -1025,13 +1094,6 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
           MsCFunction function = msAsCFunction(callable);
-          struct MsCallArgs args = {
-            .pos = co->stack + base,
-            .posLen = argc,
-            .kwNames = keywordNames,
-            .kwValues = co->stack + base + argc,
-            .kwLen = keywordCount
-          };
           struct MsObject* value = NULL;
           result = msVmInvokeCFunction(L, function, &args, &value);
           if (result != MS_OK) {
@@ -1042,8 +1104,14 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }
-          co->stackTop = base - 1;
-          co->stack[co->stackTop++] = value;
+          if (tail) {
+            if (msVmReturnValue(co, frame, value, stopAt)) {
+              return MS_OK;
+            }
+          } else {
+            co->stackTop = base - 1;
+            co->stack[co->stackTop++] = value;
+          }
           break;
         }
         const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
@@ -1057,11 +1125,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         struct MsObject* returnValue = co->stack[--co->stackTop];
-        int returnSlot = frame->baseIndex - 1;
-        co->stackTop = returnSlot;
-        --co->frameCount;
-        co->stack[co->stackTop++] = returnValue;
-        if (co->frameCount == stopAt) {
+        if (msVmReturnValue(co, frame, returnValue, stopAt)) {
           return MS_OK;
         }
         break;

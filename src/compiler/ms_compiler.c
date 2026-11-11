@@ -936,7 +936,7 @@ static struct MsObject* msCompilerMakeKeywordNames(struct MsCompiler* c, const s
   return (struct MsObject*)list;
 }
 
-static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node) {
+static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node, bool tail) {
   size_t count = node->as.call.args.count;
   size_t positionalCount = 0;
   size_t keywordCount = 0;
@@ -984,8 +984,9 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
       return;
     }
   }
+  MsOpCode callOp = tail ? MS_OP_TAIL_CALL : MS_OP_CALL;
   if (keywordCount == 0) {
-    msCompilerEmitABC(c, MS_OP_CALL, (uint8_t)positionalCount, 0, -(int)positionalCount);
+    msCompilerEmitABC(c, callOp, (uint8_t)positionalCount, 0, -(int)positionalCount);
     return;
   }
   struct MsObject* names = msCompilerMakeKeywordNames(c, node, keywordCount);
@@ -997,7 +998,17 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
     msCompilerSyncBuilder(c);
     return;
   }
-  msCompilerEmitABC(c, MS_OP_CALL_KW, (uint8_t)positionalCount, (uint16_t)namesIndex, -(int)count);
+  int encodedNamesIndex = namesIndex;
+  callOp = tail ? MS_OP_TAIL_CALL : MS_OP_CALL_KW;
+  if (tail) {
+    // TAIL_CALL reserves Bx == 0 for positional calls and stores keyword table index + 1.
+    if (namesIndex == UINT16_MAX) {
+      msCompilerReport(c, node, 309, "proto size limit exceeded for tail keyword call");
+      return;
+    }
+    ++encodedNamesIndex;
+  }
+  msCompilerEmitABC(c, callOp, (uint8_t)positionalCount, (uint16_t)encodedNamesIndex, -(int)count);
 }
 
 static MsOpCode msCompilerBinaryOp(MsTokenType token) {
@@ -1475,7 +1486,7 @@ static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node
       msCompilerCompileComparison(c, node);
       break;
     case MS_AST_CALL:
-      msCompilerCompileCall(c, node);
+      msCompilerCompileCall(c, node, false);
       break;
     case MS_AST_LAMBDA:
       msCompilerCompileFunction(c, node);
@@ -1811,14 +1822,25 @@ static bool msCompilerValidateParams(struct MsCompiler* c, const struct MsAst* n
 }
 
 static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* node) {
-  if (node->as.returnStmt.values.count > 1) {
-    msCompilerReport(c, node, 307, "multiple return values belong to task 13");
+  size_t count = node->as.returnStmt.values.count;
+  if (count > 255) {
+    msCompilerReport(c, node, 312, "more than 255 return values");
     return;
   }
-  if (node->as.returnStmt.values.count == 0) {
+  if (count == 0) {
     msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+  } else if (count == 1) {
+    const struct MsAst* value = node->as.returnStmt.values.items[0];
+    if (value->kind == MS_AST_CALL) {
+      msCompilerCompileCall(c, value, true);
+    } else {
+      msCompilerCompileExpr(c, value);
+    }
   } else {
-    msCompilerCompileExpr(c, node->as.returnStmt.values.items[0]);
+    for (size_t i = 0; i < count; ++i) {
+      msCompilerCompileExpr(c, node->as.returnStmt.values.items[i]);
+    }
+    msCompilerEmitABC(c, MS_OP_BUILD_LIST, (uint8_t)count, 0, 1 - (int)count);
   }
   msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
 }
