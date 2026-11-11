@@ -797,22 +797,39 @@ MS_TEST(compiler, asyncFlagIsPreserved) {
 MS_TEST(compiler, defaultAndVariadicParamMetadata) {
   MsTestFixture fix;
   msTestCompile(&fix,
-      "func combined(first = 1, second = 2, *rest, **options) { return second; }",
+      "func ordered(first = 1, second = 2) { return second; }"
+      " func combined(first, second = 2, *rest, **options) { return first, second, rest, options; }",
       MS_COMPILE_DEFAULT);
   MS_ASSERT_EQ(MS_OK, fix.result);
   static const MsOpCode expected[] = {
     MS_OP_LOAD_CONST, MS_OP_LOAD_CONST, MS_OP_MAKE_FUNCTION, MS_OP_STORE_GLOBAL,
-    MS_OP_LOAD_NIL, MS_OP_RETURN
+    MS_OP_LOAD_CONST, MS_OP_MAKE_FUNCTION, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, expected, sizeof(expected) / sizeof(expected[0]));
   MS_ASSERT_EQ(1, msOpDecodeBx(msTestCodeAt(fix.proto, 0)));
   MS_ASSERT_EQ(2, msOpDecodeBx(msTestCodeAt(fix.proto, 1)));
-  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_EQ(0, msOpDecodeBx(msTestCodeAt(fix.proto, 2)));
+  MS_ASSERT_EQ(2, msOpDecodeBx(msTestCodeAt(fix.proto, 4)));
+  MS_ASSERT_EQ(4, msOpDecodeBx(msTestCodeAt(fix.proto, 5)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(2, fix.proto->stackSize);
+    const struct MsObject* secondDefault = msTestConstAt(fix.proto, 2, MS_TYPE_INT);
+    if (secondDefault != NULL) {
+      MS_ASSERT_EQ(2, msIntWordValue(secondDefault));
+    }
+  }
+  const struct MsProto* ordered = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(ordered != NULL);
+  if (ordered != NULL) {
+    MS_ASSERT_EQ(2, ordered->defaultCount);
+  }
+  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 4) : NULL;
   MS_ASSERT_TRUE(child != NULL);
   if (child != NULL) {
     MS_ASSERT_EQ(2, child->paramCount);
-    MS_ASSERT_EQ(2, child->defaultCount);
+    MS_ASSERT_EQ(1, child->defaultCount);
     MS_ASSERT_EQ(4, child->localCount);
+    MS_ASSERT_EQ(4, child->stackSize);
     MS_ASSERT_TRUE(child->hasVarArgs);
     MS_ASSERT_TRUE(child->hasKwArgs);
     MS_ASSERT_TRUE(child->paramNames != NULL);
@@ -820,6 +837,15 @@ MS_TEST(compiler, defaultAndVariadicParamMetadata) {
       MS_ASSERT_EQ(0, strcmp(msStringData(child->paramNames[0]), "first"));
       MS_ASSERT_EQ(0, strcmp(msStringData(child->paramNames[1]), "second"));
     }
+    static const MsOpCode childExpected[] = {
+      MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL,
+      MS_OP_BUILD_LIST, MS_OP_RETURN
+    };
+    msTestAssertOps(child, childExpected, sizeof(childExpected) / sizeof(childExpected[0]));
+    for (int i = 0; i < 4; ++i) {
+      MS_ASSERT_EQ(i, msOpDecodeA(msTestCodeAt(child, i)));
+    }
+    MS_ASSERT_EQ(4, msOpDecodeA(msTestCodeAt(child, 4)));
   }
   msTestFixtureDestroy(&fix);
 }
@@ -1122,6 +1148,33 @@ MS_TEST(compiler, constantFoldHonorsNodeDepth) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, tailCallHonorsNodeDepth) {
+  char argument[4096];
+  size_t used = 0;
+  for (int i = 0; i < 508; ++i) {
+    used += (size_t)snprintf(argument + used, sizeof(argument) - used, "not ");
+  }
+  snprintf(argument + used, sizeof(argument) - used, "nil");
+  char ordinary[8192];
+  char tail[8192];
+  snprintf(ordinary, sizeof(ordinary), "func ordinary(target) { target(%s); }", argument);
+  snprintf(tail, sizeof(tail), "func tail(target) { return target(%s); }", argument);
+
+  MsTestFixture fix;
+  msTestCompile(&fix, ordinary, MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_EQ(311, (long long)msDiagListAt(&fix.diags, 0)->code);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, tail, MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
+  if (msDiagListCount(&fix.diags) > 0) {
+    MS_ASSERT_EQ(311, (long long)msDiagListAt(&fix.diags, 0)->code);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, localAndScopeLimits) {
   char locals[8192];
   size_t used = 0;
@@ -1230,7 +1283,9 @@ MS_TEST(compiler, nestedProtoOomPathsHaveNoLeaks) {
       "if true { continue; } if true { continue; } if true { continue; } "
       "if true { continue; } if true { continue; } if true { continue; } "
       "} } } } } } } } } } "
-      "func outer() { x := 1; func inner(a, b = 2) { return a + b; while false { break; continue; } } }";
+      "func outer(first, second = 2, third = 3) { "
+      "func inner(a, b = 2, c = 3) { return a + b; while false { break; continue; } } "
+      "return inner(first, second = second, third = third); }";
   bool sawSuccess = false;
   for (int64_t failAfter = 0; failAfter < 512 && !sawSuccess; ++failAfter) {
     MsTestFixture fix;
@@ -1371,6 +1426,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.KeywordArgumentLimit", testcompilerkeywordArgumentLimit},
   {"Compiler.DiagnosticCapStopsAtTwenty", testcompilerdiagnosticCapStopsAtTwenty},
   {"Compiler.ConstantFoldHonorsNodeDepth", testcompilerconstantFoldHonorsNodeDepth},
+  {"Compiler.TailCallHonorsNodeDepth", testcompilertailCallHonorsNodeDepth},
   {"Compiler.LocalAndScopeLimits", testcompilerlocalAndScopeLimits},
   {"Compiler.TailKeywordNameTableEncodingLimitReportsE309",
     testcompilertailKeywordNameTableEncodingLimitReportsE309},

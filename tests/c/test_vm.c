@@ -810,6 +810,39 @@ MS_TEST(vm, pushFrameRelocatesAliasedArguments) {
   msVmFixtureDestroy(&fixture);
 }
 
+MS_TEST(vm, pushFrameGrowsScratchWithAliasedArguments) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  fixture.builder.proto.paramCount = 10;
+  fixture.builder.proto.localCount = 12;
+  fixture.builder.proto.stackSize = 60;
+  fixture.co.stack = msAlloc(MS_VM_STACK_INIT_CAP * sizeof(*fixture.co.stack));
+  MS_ASSERT_TRUE(fixture.co.stack != NULL);
+  fixture.co.stackCap = MS_VM_STACK_INIT_CAP;
+  fixture.co.stack[0] = msNewNil(fixture.L);
+  for (int i = 0; i < 10; ++i) {
+    fixture.co.stack[i + 1] = msVmFixtureTestInt(&fixture, i + 1);
+  }
+  fixture.co.stackTop = 11;
+  struct MsObject** oldStack = fixture.co.stack;
+  void* guard = msAlloc(512);
+  MS_ASSERT_TRUE(guard != NULL);
+
+  fixture.status = msVmPushFrame(fixture.L, &fixture.co, &fixture.builder.proto,
+      10, &fixture.co.stack[1]);
+  msFree(guard);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(16, fixture.co.scratchCap);
+  MS_ASSERT_TRUE(oldStack != fixture.co.stack);
+  MS_ASSERT_EQ(128, fixture.co.stackCap);
+  MS_ASSERT_EQ(1, fixture.co.frameCount);
+  MS_ASSERT_EQ(24, fixture.co.stackTop);
+  for (int i = 0; i < 10; ++i) {
+    MS_ASSERT_EQ(i + 1, msIntWordValue(fixture.co.stack[i + 12]));
+  }
+  msVmFixtureDestroy(&fixture);
+}
+
 MS_TEST(vm, pushFrameOomMatchesErrorState) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -2515,7 +2548,7 @@ static void msVmFixtureInitTailBindingCall(struct MsVmFixture* fixture, bool wit
   msVmTestCallProtoBuilderInit(fixture->L, &targetBuilder, 4);
   targetBuilder.proto.name = msStringFromCStr(&fixture->L->heap, "target");
   targetBuilder.proto.paramCount = 1;
-  targetBuilder.proto.localCount = 3;
+  targetBuilder.proto.localCount = 65;
   targetBuilder.proto.defaultCount = 1;
   targetBuilder.proto.hasVarArgs = true;
   targetBuilder.proto.hasKwArgs = true;
@@ -2587,6 +2620,7 @@ MS_TEST(vm, tailCallBindsDefaultsVarArgsAndKwArgs) {
   msVmFixtureInitTailBindingCall(&fixture, false);
   msVmFixtureRun(&fixture);
   msVmTestAssertTailBindingResult(&fixture, false);
+  MS_ASSERT_EQ(128, fixture.co.stackCap);
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(1, fixture.co.stackTop);
   msVmFixtureDestroy(&fixture);
@@ -2594,6 +2628,7 @@ MS_TEST(vm, tailCallBindsDefaultsVarArgsAndKwArgs) {
   msVmFixtureInitTailBindingCall(&fixture, true);
   msVmFixtureRun(&fixture);
   msVmTestAssertTailBindingResult(&fixture, true);
+  MS_ASSERT_EQ(128, fixture.co.stackCap);
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(1, fixture.co.stackTop);
   msVmFixtureDestroy(&fixture);
@@ -2601,6 +2636,7 @@ MS_TEST(vm, tailCallBindsDefaultsVarArgsAndKwArgs) {
 
 MS_TEST(vm, tailCallAllocationFailuresRestore) {
   bool sawSuccess = false;
+  bool sawPostBindingStackOom = false;
   for (int64_t failAfter = 0; failAfter < 32 && !sawSuccess; ++failAfter) {
     struct MsVmFixture fixture;
     msVmFixtureInitTailBindingCall(&fixture, true);
@@ -2619,9 +2655,31 @@ MS_TEST(vm, tailCallAllocationFailuresRestore) {
       MS_ASSERT_TRUE(fixture.result == NULL);
       MS_ASSERT_EQ(0, fixture.co.stackTop);
     }
+    if (failAfter == 7) {
+      sawPostBindingStackOom = true;
+      MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
+      MS_ASSERT_EQ(64, fixture.co.stackCap);
+      MS_ASSERT_TRUE(fixture.co.scratch != NULL);
+      if (fixture.co.scratch != NULL) {
+        MS_ASSERT_EQ(1, msIntWordValue(fixture.co.scratch[0]));
+        MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(fixture.co.scratch[1]));
+        MS_ASSERT_EQ(MS_TYPE_DICT, msObjectTag(fixture.co.scratch[2]));
+        struct MsList* rest = (struct MsList*)fixture.co.scratch[1];
+        MS_ASSERT_EQ(1, msListLen(rest));
+        if (msListLen(rest) == 1) {
+          MS_ASSERT_EQ(2, msIntWordValue(rest->items[0]));
+        }
+        struct MsDict* options = (struct MsDict*)fixture.co.scratch[2];
+        MS_ASSERT_EQ(1, msDictLen(options));
+        if (msDictLen(options) == 1) {
+          MS_ASSERT_EQ(3, msIntWordValue(options->entries[0].value));
+        }
+      }
+    }
     msVmFixtureDestroy(&fixture);
   }
   MS_ASSERT_TRUE(sawSuccess);
+  MS_ASSERT_TRUE(sawPostBindingStackOom);
 }
 
 MS_TEST(vm, recursiveCallOverflowRestoresCoroutine) {
@@ -3038,6 +3096,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.PushFrameBuildsWindowAndGrows", testvmpushFrameBuildsWindowAndGrows},
   {"Vm.PushFrameValidatesArgumentsAndLimits", testvmpushFrameValidatesArgumentsAndLimits},
   {"Vm.PushFrameRelocatesAliasedArguments", testvmpushFrameRelocatesAliasedArguments},
+  {"Vm.PushFrameGrowsScratchWithAliasedArguments", testvmpushFrameGrowsScratchWithAliasedArguments},
   {"Vm.PushFrameOomMatchesErrorState", testvmpushFrameOomMatchesErrorState},
   {"Vm.RunValidatesStopDepthAndRecoversAfterUnderflow", testvmrunValidatesStopDepthAndRecoversAfterUnderflow},
   {"Vm.ConstantsLocalsGlobalsAndMove", testvmconstantsLocalsGlobalsAndMove},

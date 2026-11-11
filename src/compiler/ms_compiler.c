@@ -1832,7 +1832,10 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
   } else if (count == 1) {
     const struct MsAst* value = node->as.returnStmt.values.items[0];
     if (value->kind == MS_AST_CALL) {
-      msCompilerCompileCall(c, value, true);
+      if (msCompilerEnterNode(c, value)) {
+        msCompilerCompileCall(c, value, true);
+        --c->nodeDepth;
+      }
     } else {
       msCompilerCompileExpr(c, value);
     }
