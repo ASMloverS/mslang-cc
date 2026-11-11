@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [09 最小可运行解释器](09-minimal-interpreter.md) |
+| v0.1 | ✅ | [09 最小可运行解释器](09-minimal-interpreter.md) |
 
 ## 任务目标
 
@@ -24,7 +24,7 @@
   - §8 作用域：名字解析顺序（局部 → 闭包外层 → 模块全局 → 内建）；本任务只实现局部与全局两段，闭包外层段属任务 14。
   - §3 `returnStmt = "return" [ exprList ]`：多值返回的语法来源。
 - [08-vm-internals.md](../language/08-vm-internals.md) §2.1（`MsProto` 布局含 `paramCount`/`hasVarArgs`/`hasKwArgs`）、§2.2（调用类指令 `CALL`/`CALL_KW`/`TAIL_CALL`/`RETURN`，函数类指令 `MAKE_FUNCTION`/`MAKE_LAMBDA`）、§3（`MS_TYPE_FUNCTION` 类型标签）、§4（`MsCallFrame`：`proto`、返回地址、求值栈基址、upvalue 数组）。
-- [05-bytecode-proto.md](05-bytecode-proto.md)：指令格式与操作数约定——`CALL`/`TAIL_CALL`：`A` = 位置参数个数；`CALL_KW`：`A` = 位置参数个数、`Bx` = 关键字名表的常量池下标；`MAKE_FUNCTION`/`MAKE_LAMBDA`：`Bx` = 子 Proto 的常量池下标；`RETURN`：返回值在栈顶。
+- [05-bytecode-proto.md](05-bytecode-proto.md)：指令格式与操作数约定——`CALL`：`A` = 位置参数个数；`CALL_KW`：`A` = 位置参数个数、`Bx` = 关键字名表的常量池下标；`TAIL_CALL`：`A` = 位置参数个数，位置调用 `Bx = 0`，关键字调用 `Bx = namesIndex + 1` 且 VM 以 `Bx - 1` 读取名表；`MAKE_FUNCTION`/`MAKE_LAMBDA`：`Bx` = 子 Proto 的常量池下标；`RETURN`：返回值在栈顶。尾调用编码不占用 nil 常量池槽位。
 - [04-parser-ast.md](04-parser-ast.md)：`MS_AST_FUNC_DECL`/`MS_AST_PARAM`（`MsParamKind` 区分普通/`*`/`**`，`defaultValue` 子树）、`MS_AST_LAMBDA`、`MS_AST_CALL`（`args` 中关键字实参为 `MS_AST_KW_ARG`）；参数次序/重名已由 parser 检查（E207/E208）；`lambda` 参数仅为标识符列表（无默认值/`*`/`**`）。
 - [10-builtin-functions.md](10-builtin-functions.md) §4：C 函数关键字参数的**假定约定**（名字/值交错追加 `argv` 尾部并计入 `argc`），本任务将其定稿为正式约定（见「详细设计」第 5 节），实现时回头对齐任务 10 的 `print`。
 - [04-exceptions.md](../language/04-exceptions.md) §4：内建异常层级中的 `TypeError`/`RecursionError` 名字；异常对象落地（任务 23）前表现为错误槽消息前缀（对齐任务 10 的做法）。
@@ -100,7 +100,7 @@ int defaultCount;               // trailing normal params carrying a default val
 ... | callable | arg0 | ... | arg(n-1) | kwv0 | ... | kwv(k-1) |  ← 栈顶
 ```
 
-约束：n ≤ 255（`A` 操作数 8 位，编译器超限报错）；k ≤ 65535（常量池下标 16 位，实际受名表长度限制）。栈上总实参数为 n + k。
+约束：编译器分别独立检查 n ≤ 255（`A` 操作数 8 位）与 k ≤ 65535（名表长度上限），任一超限均报 E312。栈上总实参数为 n + k；名表常量池下标另受 16 位 `Bx` 编码限制，关键字尾调用的特殊边界见第 8 节。
 
 帧建立流程（callee 为 `MS_TYPE_FUNCTION`，对应 VM 助手 `msVmCallFunction`，假定名）：
 
@@ -152,10 +152,12 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
 
 ### 5. C 函数的关键字参数约定（定稿任务 10 的假定）
 
-callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 把实参整理为连续 `argv` 后直接回调。公开签名保持 `MsObject* (*)(MsState* L, int64_t argc, MsObject** argv)` 不变（[09-c-api.md](../language/09-c-api.md) §9），关键字个数经内部 `MsState.cKeywordCount` 显式传递：
+callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 为每次回调分配独立的稳定 `argv` 副本后直接调用。公开签名保持 `MsObject* (*)(MsState* L, int64_t argc, MsObject** argv)` 不变（[09-c-api.md](../language/09-c-api.md) §9），关键字个数经内部 `MsState.cKeywordCount` 显式传递：
 
-- `CALL`：`argc = n`，`argv[0..n)` 即位置参数（借用栈区，不复制），`cKeywordCount=0`。
-- `CALL_KW`：`argc = n + 2k`，`cKeywordCount=k`；`argv[0..n)` 为位置参数；`argv[n + 2j]` 为第 j 个关键字名的 `MsString` 对象，`argv[n + 2j + 1]` 为其值（名字/值交错追加在尾部，与任务 10 §4 的约定一致）。因栈上关键字值连续而约定要求交错，VM 经 scratch 重排后传入。VM 在回调前保存旧计数并设置 `k`，回调后无论成功或失败都恢复旧计数，以保证嵌套 C 调用互不干扰。
+- `CALL`：`argc = n`，`argv[0..n)` 为位置参数的逐次调用副本，`cKeywordCount=0`；`n=0` 时 `argv` 可为 NULL。
+- `CALL_KW`：`argc = n + 2k`，`cKeywordCount=k`；`argv[0..n)` 为位置参数副本；`argv[n + 2j]` 为第 j 个关键字名的 `MsString` 对象，`argv[n + 2j + 1]` 为其值（名字/值交错追加在尾部，与任务 10 §4 的约定一致）。
+- 两种调用的 `argv` 都不借用 `co->stack` 或协程 scratch，回调返回后即释放。回调期间即使同一协程重入导致求值栈或 scratch 扩容，原副本仍保持有效。
+- VM 在回调前保存旧计数并设置 `k`，回调后无论成功或失败都恢复旧计数，以保证嵌套 C 调用互不干扰；副本分配失败时不进入回调并保持原计数。
 - 显式计数使 C 内建无需从尾部猜测关键字，普通位置字符串（包括 `print("sep", "x")`）不会被误判为名字/值对。
 - 返回值压栈替代 callable 与实参区；返回 `NULL` 表示错误槽已置，VM 中止当前执行（v0.1）或转为异常（任务 23 后）。
 
@@ -182,7 +184,7 @@ callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 把实参整理为连续 `argv
 
 ### 8. 尾调用
 
-- 编译器识别 `return <调用表达式>` 形态，把其中的 `CALL`/`CALL_KW` 改发为 `TAIL_CALL`（操作数同 `CALL`）。
+- 编译器识别 `return <调用表达式>` 形态，把其中的 `CALL`/`CALL_KW` 改发为 `TAIL_CALL`。`A = n`；位置调用使用 `Bx = 0`，关键字调用使用 `Bx = namesIndex + 1`，VM 以 `Bx - 1` 取得名表下标。`namesIndex == 65535` 时无法编码加一结果，编译器报 E309 Proto 大小错误；不为此预留 nil 常量池槽位。
 - VM 语义：callee 为 `MS_TYPE_FUNCTION` 时，先在 scratch 完成参数绑定（第 4 节），再回收当前帧（本任务无 upvalue；任务 14 落地时在回收前补 `CLOSE_UPVALS`），把绑定结果搬移到当前帧 `base`（覆盖旧窗口），pc 归零复用帧——调用深度不增长。callee 为 C 函数时退化为普通调用 + 用其结果立即 `RETURN`。
 - 不做更激进的部分尾调用/互递归之外的检测；非尾位置的调用一律普通 `CALL`。
 
@@ -191,7 +193,7 @@ callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 把实参整理为连续 `argv
 - `lambda x, y: expr`：编译为匿名子 Proto——`paramCount = 参数个数`、`hasVarArgs = hasKwArgs = false`、`defaultCount = 0`、`name = "<lambda>"`；函数体即 `expr` 的生成代码 + `RETURN`（单表达式体即返回值）。定义点发射 `MAKE_LAMBDA Bx`。
 - `func name(params) { body }`：编译子 Proto（`name` 为函数名；`paramNames` 收集普通参数名；默认参数表达式留在外层定义点生成）后发射 `MAKE_FUNCTION Bx`；顶层定义随后 `STORE_GLOBAL name`，函数内定义 `STORE_LOCAL` 对应槽位。`isAsync` 置位照传（parser 已给标志），本任务对 `isAsync` 函数的调用统一报 `RuntimeError: async call requires the scheduler (v0.3)`。
 - 调用表达式：被调表达式 → 位置实参 → 关键字实参值依次压栈；无关键字实参发 `CALL A=n`，有则把关键字名按压栈次序组成字符串 list 入常量池（`msProtoAddConst`）并发 `CALL_KW A=n, Bx=<表下标>`。
-- 编译期检查（本任务新增，错误码归入任务 07 的 E3xx 表，定名以其为准）：默认参数不尾随（歧义说明第 3 条）；位置实参超过 255；同一调用点关键字名重复（名表为字面量，可静态判重）；嵌套函数引用外层局部（歧义说明第 6 条）。
+- 编译期检查（本任务新增，错误码归入任务 07 的 E3xx 表，定名以其为准）：默认参数不尾随（E313，parser 与 compiler 均有覆盖）；位置实参超过 255 或关键字实参超过 65535（分别独立检查，E312）；同一调用点关键字名重复（名表为字面量，可静态判重）；嵌套函数引用外层局部（歧义说明第 6 条）。
 
 ### 10. 错误消息一览
 
@@ -217,18 +219,18 @@ callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 把实参整理为连续 `argv
 6. 实现 `CALL_KW`：名表读取、关键字匹配/查重/未知名、`**kwargs` 打包、C 函数交错 argv 通道；回头对齐任务 10 `print` 的 kwarg 扫描。验证：关键字实参乱序绑定、`print("a", "b", sep=", ")` 输出比对。
 7. 实现 `return` 三形态与 `TAIL_CALL`（含 C 函数退化路径）。验证：多值返回解包、尾调用深递归不溢出。
 8. 实现 `lambda` 编译与 `MAKE_LAMBDA`。验证：`f := lambda x: x * 2; assert(f(21) == 42)`、lambda 作实参传递。
-9. 编译期检查四条（默认参数尾随、实参上限、关键字重名、外层局部引用拒绝）。验证：各负例脚本按预期退出码失败。
-10. 全量回归：任务 09/10/11/12 既有 `tests/ms/` 脚本与本任务脚本经 `run_tests.py` 与 `ctest --test-dir build` 全绿；Debug 构建（ASAN / `/RTC`）无内存错误，`msCloseState` 后无残余分配计数。
+9. 编译期检查默认参数尾随、位置/关键字实参独立上限、关键字重名、外层局部引用拒绝及尾调用名表编码边界。验证：各负例脚本与直接 C 测试按预期报错。
+10. 全量回归：任务 09/10/11/12 既有 `tests/ms/` 脚本与本任务脚本经 `run_tests.py` 与 `ctest --test-dir build` 全绿；Windows MSVC Debug（`/RTC`）与 Release 均无测试失败，OOM/分配统计测试确认 `msCloseState` 后无残余分配计数。不声称 ASAN、Linux 或 macOS 验证。
 
 ## 测试方案
 
 本任务晚于最小可运行解释器（任务 09），一律用 ms 脚本测试，由仓库根 `run_tests.py` 驱动 mslang CLI；`testing` 模块（任务 40）之前用内建 `assert` + `print` 自断言。正向脚本成功路径以 `print("<name> ok")` 收尾、退出码 0；需要精确输出比对的脚本配 `<name>.out` 同伴文件；负向用例配 `<name>.exit`（内容 `1`，编译错误类为 `2`）声明预期退出码。测试目录 `tests/ms/functions/`（脚本随实现编写，本文只列清单与覆盖点）：
 
 - `call_basic.ms`：定义与调用、位置参数、无 `return` 函数返回 nil、函数作一等值（赋给变量、作实参传递、作返回值）、嵌套调用链 `f(g(x))`、递归（阶乘/斐波那契断言语句级结果）。
-- `default_args.ms`：默认参数省略/部分省略/全部给出；默认值定义时只求值一次（用带副作用的默认表达式——如自增全局计数器——断言调用多次后计数不变）；**可变默认参数共享语义**：`func push(x, xs = []) { ... }` 两次调用后同一 list 累积（固化 Python 同款陷阱行为）。
+- `default_args.ms`：默认参数省略/部分省略/全部给出；默认值定义时只求值一次（用带副作用的默认表达式——如自增全局计数器——断言调用多次后计数不变）；**可变默认参数共享语义**：多次省略默认参数返回同一 list 对象，以身份断言固化共享行为；容器原地修改属于任务 16。
 - `keyword_args.ms` + `keyword_args.out`：关键字实参乱序与位置/关键字混用（位置在前）；经 `print` 的 `sep`/`end` 关键字（任务 10 的 C 函数 kwarg 通道）输出比对。
-- `varargs.ms`：`*args` 收集 0/1/多个实参；`len` 与逐元素断言；`func f(a, *rest)` 混合形态。
-- `kwargs.ms`：`**kwargs` 收集为 dict（键数、逐键断言）；空调用得空 dict；`func f(a, b = 1, *rest, **kw)` 全组合形态（03-syntax §4 的固定次序）。
+- `varargs.ms`：`*args` 收集 0/1/多个实参；脚本以 `len` 与 `str(...)` 断言内容，直接 C 测试逐元素检查；`func f(a, *rest)` 混合形态。下标表达式属于任务 16，本任务不新增其生产语义。
+- `kwargs.ms`：`**kwargs` 收集为 dict；脚本以 `len` 与 `str(...)` 断言内容，直接 C 测试逐条检查键值；空调用得空 dict；`func f(a, b = 1, *rest, **kw)` 全组合形态（03-syntax §4 的固定次序）。下标表达式属于任务 16。
 - `multi_return.ms`：`return a, b` 经 `x, y = f()` 解包断言；单值与零值（nil）返回。
 - `lambda.ms`：空参与多参 lambda；lambda 作实参（`apply(f, x)` 风格的自定义高阶函数）；lambda 体为单个表达式（含条件表达式）。
 - `tail_call.ms`：`return f(...)` 形态的深度互递归（如 100000 层奇偶判定）不触发深度错误；对照的非尾深递归报 RecursionError（另配负例）。
@@ -237,12 +239,12 @@ callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 把实参整理为连续 `argv
 
 ## 验收标准
 
-- [ ] `src/vm/ms_function.h` / `ms_function.c` 存在，guard 为 `MSLANG_SRC_VM_MS_FUNCTION_H_`，头文件自包含，代码风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
-- [ ] `MsProto` 增补 `paramNames`/`defaultCount` 与本文一致；参数槽位约定（`*`/`**` 占槽位置）落实，任务 05 既有测试无回归。
-- [ ] 调用约定的栈布局、两阶段帧建立、`RETURN` 帧拆除与本文一致；`CALL_KW` 名表为常量池字符串 list；C 函数 kwarg 交错约定落实且任务 10 的 `print` kwarg 用例通过。
-- [ ] 参数绑定算法覆盖位置/默认/关键字/`*args`/`**kwargs` 全部路径：默认值**定义时求值一次**且**绑定共享引用**（可变默认参数共享行为有脚本固化）；`*args` 打包为 list、`**kwargs` 打包为 dict（含空收集）；七类运行错误的消息与第 10 节一致。
-- [ ] `return` 零值（nil）/单值/多值（v0.1 打包 list）三形态正确；`return f(...)` 编译为 `TAIL_CALL` 且深度互递归不增长调用栈。
-- [ ] `lambda` 编译为匿名子 Proto，运行语义与 `func` 一致；嵌套函数可定义但引用外层局部报编译错误（任务 14 解除）；调用 `async func` 报 RuntimeError。
-- [ ] 调用深度上限 1000，超限报 `RecursionError`；Debug 构建（ASAN / `/RTC`）无内存错误与泄漏（`msCloseState` 后无残余分配计数）。
-- [ ] `tests/ms/functions/` 覆盖「测试方案」全部清单项（含 `.out` 输出比对与 `.exit` 负例），`python run_tests.py` 与 `ctest --test-dir build` 全数通过；构建产物只落在 `build/`。
-- [ ] 无 TBD/TODO 占位；假定接口名（`msNewFunction`、`msNewList`/`msDictSet`、帧原语、`struct MsCompiler` 等）在实现时已与任务 06/07/08 文档对齐；任务 10 的 kwarg 假定约定已按本文第 5 节回改。
+- [x] `src/vm/ms_function.h` / `ms_function.c` 存在，guard 为 `MSLANG_SRC_VM_MS_FUNCTION_H_`，头文件自包含，代码风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
+- [x] `MsProto` 增补 `paramNames`/`defaultCount` 与本文一致；参数槽位约定（`*`/`**` 占槽位置）落实，任务 05 既有测试无回归。
+- [x] 调用约定的栈布局、两阶段帧建立、`RETURN` 帧拆除与本文一致；`CALL_KW` 名表为常量池字符串 list；C 函数 kwarg 交错约定落实且任务 10 的 `print` kwarg 用例通过。
+- [x] 参数绑定算法覆盖位置/默认/关键字/`*args`/`**kwargs` 全部路径：默认值**定义时求值一次**且**绑定共享引用**（可变默认参数共享行为有脚本固化）；`*args` 打包为 list、`**kwargs` 打包为 dict（含空收集）；七类运行错误的消息与第 10 节一致。
+- [x] `return` 零值（nil）/单值/多值（v0.1 打包 list）三形态正确；`return f(...)` 编译为 `TAIL_CALL` 且深度互递归不增长调用栈。
+- [x] `lambda` 编译为匿名子 Proto，运行语义与 `func` 一致；嵌套函数可定义但引用外层局部报编译错误（任务 14 解除）；调用 `async func` 报 RuntimeError。
+- [x] 调用深度上限 1000，超限报 `RecursionError`；Windows MSVC Debug（`/RTC`）与 Release 全量测试通过，OOM/分配统计测试确认无泄漏（`msCloseState` 后无残余分配计数）；不声称 ASAN、Linux 或 macOS 验证。
+- [x] `tests/ms/functions/` 覆盖「测试方案」全部清单项（含 `.out` 输出比对与 `.exit` 负例），`python run_tests.py` 与 `ctest --test-dir build` 全数通过；构建产物只落在 `build/`。
+- [x] 无 TBD/TODO 占位；假定接口名（`msNewFunction`、`msNewList`/`msDictSet`、帧原语、`struct MsCompiler` 等）在实现时已与任务 06/07/08 文档对齐；任务 10 的 kwarg 假定约定已按本文第 5 节回改。
