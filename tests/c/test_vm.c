@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_operator.h"
@@ -197,7 +198,71 @@ MS_TEST(vm, functionBindArgsUsesDefaultsAndReportsPositionals) {
   msVmTestCloseState(L);
 }
 
-MS_TEST(vm, functionBindArgsRejectsUnsupportedCalls) {
+MS_TEST(vm, functionBindArgsBindsKeywordsAndReportsErrors) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsString* names[] = {
+    msStringFromCStr(&L->heap, "first"),
+    msStringFromCStr(&L->heap, "second"),
+    msStringFromCStr(&L->heap, "third")
+  };
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "add");
+  proto.paramNames = names;
+  proto.paramCount = 3;
+  proto.localCount = 3;
+  proto.defaultCount = 1;
+  struct MsObject* defaults[] = {msNewInt(L, 99)};
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  function.defaults = defaults;
+  function.defaultsLen = 1;
+  struct MsObject* positional[] = {msNewInt(L, 1)};
+  struct MsString* kwNames[] = {names[1], names[2]};
+  struct MsObject* kwValues[] = {msNewInt(L, 2), msNewInt(L, 3)};
+  struct MsObject* slots[3] = {NULL, NULL, NULL};
+  struct MsCallArgs args = {
+    .pos = positional,
+    .posLen = 1,
+    .kwNames = kwNames,
+    .kwValues = kwValues,
+    .kwLen = 2
+  };
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] == positional[0]);
+  MS_ASSERT_TRUE(slots[1] == kwValues[0]);
+  MS_ASSERT_TRUE(slots[2] == kwValues[1]);
+
+  args.kwLen = 1;
+  slots[2] = NULL;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[1] == kwValues[0]);
+  MS_ASSERT_TRUE(slots[2] == defaults[0]);
+
+  kwNames[0] = names[0];
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L),
+      "TypeError: add() got multiple values for argument 'first'"));
+  msStateClearError(L);
+  struct MsString* unknown = msStringFromCStr(&L->heap, "other");
+  kwNames[0] = unknown;
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L),
+      "TypeError: add() got an unexpected keyword argument 'other'"));
+  msStateClearError(L);
+  args.kwNames = NULL;
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "RuntimeError: invalid function binding arguments"));
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, functionBindArgsPacksKeywordDicts) {
   msMemResetStats();
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -206,26 +271,170 @@ MS_TEST(vm, functionBindArgsRejectsUnsupportedCalls) {
   }
   struct MsProto proto;
   memset(&proto, 0, sizeof(proto));
-  proto.name = msStringFromCStr(&L->heap, "unsupported");
+  proto.name = msStringFromCStr(&L->heap, "collect");
+  proto.localCount = 1;
+  proto.hasKwArgs = true;
   struct MsFunction function;
   memset(&function, 0, sizeof(function));
   function.proto = &proto;
-  struct MsString* kwNames[] = {msStringFromCStr(&L->heap, "value")};
-  struct MsObject* kwValues[] = {msNewInt(L, 1)};
   struct MsObject* slots[1] = {NULL};
+  struct MsCallArgs args = {0};
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] != NULL);
+  if (slots[0] == NULL) {
+    msVmTestCloseState(L);
+    return;
+  }
+  MS_ASSERT_EQ(MS_TYPE_DICT, msObjectTag(slots[0]));
+  MS_ASSERT_EQ(0, msDictLen((struct MsDict*)slots[0]));
+
+  struct MsString* kwNames[] = {
+    msStringFromCStr(&L->heap, "alpha"),
+    msStringFromCStr(&L->heap, "beta")
+  };
+  struct MsObject* kwValues[] = {msNewInt(L, 1), msNewInt(L, 2)};
+  args.kwNames = kwNames;
+  args.kwValues = kwValues;
+  args.kwLen = 2;
+  slots[0] = NULL;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] != NULL);
+  if (slots[0] == NULL) {
+    msVmTestCloseState(L);
+    return;
+  }
+  struct MsDict* dict = (struct MsDict*)slots[0];
+  MS_ASSERT_EQ(2, msDictLen(dict));
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  for (int i = 0; i < 2; ++i) {
+    MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
+    MS_ASSERT_TRUE(key == (struct MsObject*)kwNames[i]);
+    MS_ASSERT_TRUE(value == kwValues[i]);
+  }
+  MS_ASSERT_TRUE(!msDictNext(dict, &cursor, &key, &value));
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, functionBindArgsCombinesDefaultsVarArgsAndKwArgs) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsString* names[] = {
+    msStringFromCStr(&L->heap, "first"),
+    msStringFromCStr(&L->heap, "second")
+  };
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "combined");
+  proto.paramNames = names;
+  proto.paramCount = 2;
+  proto.localCount = 4;
+  proto.defaultCount = 1;
+  proto.hasVarArgs = true;
+  proto.hasKwArgs = true;
+  struct MsObject* defaults[] = {msNewInt(L, 2)};
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  function.defaults = defaults;
+  function.defaultsLen = 1;
+  struct MsObject* positional[] = {
+    msNewInt(L, 1), msNewInt(L, 2), msNewInt(L, 3), msNewInt(L, 4)
+  };
+  struct MsString* kwNames[] = {msStringFromCStr(&L->heap, "enabled")};
+  struct MsObject* kwValues[] = {msNewBool(L, true)};
+  struct MsObject* slots[4] = {NULL, NULL, NULL, NULL};
   struct MsCallArgs args = {
+    .pos = positional,
+    .posLen = 1,
     .kwNames = kwNames,
     .kwValues = kwValues,
     .kwLen = 1
   };
-  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "RuntimeError: keyword calls not supported"));
-  msStateClearError(L);
-  memset(&args, 0, sizeof(args));
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] == positional[0]);
+  MS_ASSERT_TRUE(slots[1] == defaults[0]);
+  MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(slots[2]));
+  MS_ASSERT_EQ(0, msListLen((struct MsList*)slots[2]));
+  MS_ASSERT_EQ(MS_TYPE_DICT, msObjectTag(slots[3]));
+  MS_ASSERT_EQ(1, msDictLen((struct MsDict*)slots[3]));
+
+  for (int i = 0; i < 4; ++i) {
+    slots[i] = NULL;
+  }
+  args.posLen = 4;
+  MS_ASSERT_EQ(MS_OK, msFunctionBindArgs(L, &function, &args, slots));
+  MS_ASSERT_TRUE(slots[0] == positional[0]);
+  MS_ASSERT_TRUE(slots[1] == positional[1]);
+  struct MsList* rest = (struct MsList*)slots[2];
+  MS_ASSERT_EQ(2, msListLen(rest));
+  MS_ASSERT_TRUE(rest->items[0] == positional[2]);
+  MS_ASSERT_TRUE(rest->items[1] == positional[3]);
+  struct MsDict* options = (struct MsDict*)slots[3];
+  MS_ASSERT_EQ(1, msDictLen(options));
+  MS_ASSERT_TRUE(options->entries[0].key == (struct MsObject*)kwNames[0]);
+  MS_ASSERT_TRUE(options->entries[0].value == kwValues[0]);
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, functionBindArgsKwArgAllocationFailuresPropagate) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto proto;
+  memset(&proto, 0, sizeof(proto));
+  proto.name = msStringFromCStr(&L->heap, "collect");
   proto.localCount = 1;
   proto.hasKwArgs = true;
-  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msFunctionBindArgs(L, &function, &args, slots));
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "variadic calls not supported"));
+  struct MsFunction function;
+  memset(&function, 0, sizeof(function));
+  function.proto = &proto;
+  struct MsString* kwNames[] = {
+    msStringFromCStr(&L->heap, "first"),
+    msStringFromCStr(&L->heap, "second")
+  };
+  struct MsObject* kwValues[] = {msNewInt(L, 1), msNewInt(L, 2)};
+  struct MsCallArgs args = {
+    .kwNames = kwNames,
+    .kwValues = kwValues,
+    .kwLen = 2
+  };
+  for (int64_t failAfter = 0; failAfter <= 3; ++failAfter) {
+    struct MsObject* slots[1] = {NULL};
+    msMemSetFailAfter(failAfter);
+    MsResult result = msFunctionBindArgs(L, &function, &args, slots);
+    msMemSetFailAfter(-1);
+    if (failAfter < 3) {
+      MS_ASSERT_EQ(MS_ERROR_OOM, result);
+      MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+      if (failAfter >= 1) {
+        MS_ASSERT_TRUE(slots[0] != NULL);
+      }
+      if (failAfter == 2 && slots[0] != NULL) {
+        struct MsDict* dict = (struct MsDict*)slots[0];
+        MS_ASSERT_EQ(1, msDictLen(dict));
+        if (msDictLen(dict) == 1) {
+          MS_ASSERT_TRUE(dict->entries[0].key == (struct MsObject*)kwNames[0]);
+          MS_ASSERT_TRUE(dict->entries[0].value == kwValues[0]);
+        }
+      }
+    } else {
+      MS_ASSERT_EQ(MS_OK, result);
+      MS_ASSERT_TRUE(slots[0] != NULL);
+      if (slots[0] != NULL) {
+        MS_ASSERT_EQ(2, msDictLen((struct MsDict*)slots[0]));
+      }
+    }
+    msStateClearError(L);
+  }
   msVmTestCloseState(L);
 }
 
@@ -1594,6 +1803,509 @@ MS_TEST(vm, cFunctionCallReturnsAndPropagatesErrors) {
   msVmFixtureDestroy(&fixture);
 }
 
+MS_TEST(vm, keywordCallBindsScriptFunction) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsProtoBuilder addBuilder;
+  msVmTestCallProtoBuilderInit(fixture.L, &addBuilder, 2);
+  addBuilder.proto.name = msStringFromCStr(&fixture.L->heap, "add");
+  addBuilder.proto.paramCount = 2;
+  addBuilder.proto.localCount = 2;
+  addBuilder.proto.defaultCount = 1;
+  addBuilder.proto.paramNames = msAlloc(2 * sizeof(*addBuilder.proto.paramNames));
+  MS_ASSERT_TRUE(addBuilder.proto.paramNames != NULL);
+  addBuilder.proto.paramNames[0] = msStringFromCStr(&fixture.L->heap, "first");
+  addBuilder.proto.paramNames[1] = msStringFromCStr(&fixture.L->heap, "second");
+  MS_ASSERT_EQ(0, msProtoEmitABC(&addBuilder, MS_OP_LOAD_LOCAL, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&addBuilder, MS_OP_LOAD_LOCAL, 1, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&addBuilder, MS_OP_ADD, 0, 0));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&addBuilder, MS_OP_RETURN, 0, 0));
+  struct MsProto* addProto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&addBuilder, &addProto));
+  struct MsObject* addFunction = msNewFunction(fixture.L, addProto);
+  struct MsObject** defaults = msAlloc(sizeof(*defaults));
+  MS_ASSERT_TRUE(defaults != NULL);
+  defaults[0] = msVmFixtureTestInt(&fixture, 99);
+  msFunctionAttachDefaults((struct MsFunction*)addFunction, defaults, 1);
+
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, addFunction));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 20)));
+  MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 22)));
+  struct MsObject* namesObject = msNewList(fixture.L, 1);
+  struct MsList* names = (struct MsList*)namesObject;
+  MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+      (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second")));
+  MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, namesObject));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_CALL_KW, 1, 3));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_TRUE(fixture.result != NULL);
+  if (fixture.result != NULL) {
+    MS_ASSERT_EQ(42, msIntWordValue(fixture.result));
+  }
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(1, fixture.co.stackTop);
+  msProtoFree(addProto);
+  msVmFixtureDestroy(&fixture);
+}
+
+static struct MsObject* msVmTestCKeywordArgv(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(2, L->cKeywordCount);
+  MS_ASSERT_EQ(6, argc);
+  if (argc != 6 || L->cKeywordCount != 2) {
+    msRaiseRuntimeError(L, "invalid keyword argv shape");
+    return NULL;
+  }
+  MS_ASSERT_EQ(10, msIntWordValue(argv[0]));
+  MS_ASSERT_EQ(20, msIntWordValue(argv[1]));
+  MS_ASSERT_EQ(0, strcmp(msStringData((struct MsString*)argv[2]), "first"));
+  MS_ASSERT_EQ(30, msIntWordValue(argv[3]));
+  MS_ASSERT_EQ(0, strcmp(msStringData((struct MsString*)argv[4]), "second"));
+  MS_ASSERT_EQ(40, msIntWordValue(argv[5]));
+  return msNewInt(L, 42);
+}
+
+static struct MsObject* msVmTestCKeywordError(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(2, L->cKeywordCount);
+  MS_ASSERT_EQ(6, argc);
+  (void)argv;
+  msRaiseTypeError(L, "keyword callback failure");
+  return NULL;
+}
+
+static void msVmFixtureInitCKeywordCall(struct MsVmFixture* fixture, MsCFunction callback) {
+  msVmFixtureInit(fixture);
+  struct MsObject* function = msNewCFunction(fixture->L,
+      msStringFromCStr(&fixture->L->heap, "keywordTarget"), callback);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture->builder, function));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture->builder, MS_OP_LOAD_CONST, 0, 0));
+  const int64_t values[] = {10, 20, 30, 40};
+  for (int i = 0; i < 4; ++i) {
+    MS_ASSERT_EQ(i + 1, msProtoAddConst(&fixture->builder, msVmFixtureTestInt(fixture, values[i])));
+    MS_ASSERT_EQ(i + 1, msProtoEmitABC(&fixture->builder, MS_OP_LOAD_CONST, 0, (uint16_t)(i + 1)));
+  }
+  struct MsObject* namesObject = msNewList(fixture->L, 2);
+  struct MsList* names = (struct MsList*)namesObject;
+  MS_ASSERT_EQ(MS_OK, msListAppend(fixture->L, names,
+      (struct MsObject*)msStringFromCStr(&fixture->L->heap, "first")));
+  MS_ASSERT_EQ(MS_OK, msListAppend(fixture->L, names,
+      (struct MsObject*)msStringFromCStr(&fixture->L->heap, "second")));
+  MS_ASSERT_EQ(5, msProtoAddConst(&fixture->builder, namesObject));
+  MS_ASSERT_EQ(5, msProtoEmitABC(&fixture->builder, MS_OP_CALL_KW, 2, 5));
+  MS_ASSERT_EQ(6, msProtoEmitABC(&fixture->builder, MS_OP_RETURN, 0, 0));
+}
+
+MS_TEST(vm, cKeywordCallArgvAndCountRestore) {
+  struct MsVmFixture fixture;
+  msVmFixtureInitCKeywordCall(&fixture, msVmTestCKeywordArgv);
+  fixture.L->cKeywordCount = 7;
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(7, fixture.L->cKeywordCount);
+  MS_ASSERT_TRUE(fixture.result != NULL);
+  if (fixture.result != NULL) {
+    MS_ASSERT_EQ(42, msIntWordValue(fixture.result));
+  }
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInitCKeywordCall(&fixture, msVmTestCKeywordError);
+  fixture.L->cKeywordCount = 11;
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(11, fixture.L->cKeywordCount);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "keyword callback failure") != NULL);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, cKeywordCallArgvOomRestores) {
+  bool sawSuccess = false;
+  for (int64_t failAfter = 0; failAfter < 16 && !sawSuccess; ++failAfter) {
+    struct MsVmFixture fixture;
+    msVmFixtureInitCKeywordCall(&fixture, msVmTestCKeywordArgv);
+    MS_ASSERT_EQ(MS_OK, msProtoBuild(&fixture.builder, &fixture.proto));
+    fixture.L->cKeywordCount = 5;
+    msMemSetFailAfter(failAfter);
+    fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 0, NULL, &fixture.result);
+    msMemSetFailAfter(-1);
+    MS_ASSERT_EQ(5, fixture.L->cKeywordCount);
+    MS_ASSERT_TRUE(fixture.status == MS_OK || fixture.status == MS_ERROR_OOM);
+    if (fixture.status == MS_OK) {
+      sawSuccess = true;
+    }
+    msVmFixtureDestroy(&fixture);
+  }
+  MS_ASSERT_TRUE(sawSuccess);
+}
+
+static struct MsObject* msVmTestCInspectCall(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (L->cKeywordCount == 0) {
+    MS_ASSERT_EQ(1, argc);
+    if (argc != 1) {
+      msRaiseRuntimeError(L, "ordinary call did not clear keyword count");
+      return NULL;
+    }
+  } else {
+    MS_ASSERT_EQ(1, L->cKeywordCount);
+    MS_ASSERT_EQ(3, argc);
+    if (argc != 3 || L->cKeywordCount != 1) {
+      msRaiseRuntimeError(L, "invalid nested keyword call");
+      return NULL;
+    }
+    MS_ASSERT_EQ(0, strcmp(msStringData((struct MsString*)argv[1]), "value"));
+    MS_ASSERT_EQ(42, msIntWordValue(argv[2]));
+  }
+  return msNewInt(L, msIntWordValue(argv[0]) + 1);
+}
+
+static MsResult msVmTestRunNestedCCall(MsState* L, bool withKeywords, struct MsObject** out) {
+  struct MsProtoBuilder builder;
+  msVmTestCallProtoBuilderInit(L, &builder, 4);
+  struct MsObject* function = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "inspect"), msVmTestCInspectCall);
+  MS_ASSERT_EQ(0, msProtoAddConst(&builder, function));
+  MS_ASSERT_EQ(1, msProtoAddConst(&builder, msNewInt(L, 41)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 1));
+  if (withKeywords) {
+    MS_ASSERT_EQ(2, msProtoAddConst(&builder, msNewInt(L, 42)));
+    struct MsObject* namesObject = msNewList(L, 1);
+    MS_ASSERT_EQ(MS_OK, msListAppend(L, (struct MsList*)namesObject,
+        (struct MsObject*)msStringFromCStr(&L->heap, "value")));
+    MS_ASSERT_EQ(3, msProtoAddConst(&builder, namesObject));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 2));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&builder, MS_OP_CALL_KW, 1, 3));
+    MS_ASSERT_EQ(4, msProtoEmitABC(&builder, MS_OP_RETURN, 0, 0));
+  } else {
+    MS_ASSERT_EQ(2, msProtoEmitABC(&builder, MS_OP_CALL, 1, 0));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&builder, MS_OP_RETURN, 0, 0));
+  }
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&builder, &proto));
+  struct MsCoroutine co;
+  msCoroutineInit(&co);
+  MsResult result = msCallProto(L, &co, proto, 0, NULL, out);
+  msCoroutineDestroy(&co);
+  msProtoFree(proto);
+  return result;
+}
+
+static struct MsObject* msVmTestCNestedKeywords(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(1, L->cKeywordCount);
+  MS_ASSERT_EQ(3, argc);
+  (void)argv;
+  struct MsObject* ordinaryResult = NULL;
+  if (msVmTestRunNestedCCall(L, false, &ordinaryResult) != MS_OK) {
+    return NULL;
+  }
+  MS_ASSERT_EQ(1, L->cKeywordCount);
+  MS_ASSERT_EQ(42, msIntWordValue(ordinaryResult));
+  struct MsObject* keywordResult = NULL;
+  if (msVmTestRunNestedCCall(L, true, &keywordResult) != MS_OK) {
+    return NULL;
+  }
+  MS_ASSERT_EQ(1, L->cKeywordCount);
+  return keywordResult;
+}
+
+MS_TEST(vm, nestedCCallsRestoreKeywordCount) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProtoBuilder builder;
+  msVmTestCallProtoBuilderInit(L, &builder, 4);
+  struct MsObject* function = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "outer"), msVmTestCNestedKeywords);
+  MS_ASSERT_EQ(0, msProtoAddConst(&builder, function));
+  MS_ASSERT_EQ(1, msProtoAddConst(&builder, msNewInt(L, 1)));
+  MS_ASSERT_EQ(2, msProtoAddConst(&builder, msNewInt(L, 2)));
+  struct MsObject* namesObject = msNewList(L, 1);
+  MS_ASSERT_EQ(MS_OK, msListAppend(L, (struct MsList*)namesObject,
+      (struct MsObject*)msStringFromCStr(&L->heap, "value")));
+  MS_ASSERT_EQ(3, msProtoAddConst(&builder, namesObject));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&builder, MS_OP_CALL_KW, 1, 3));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&builder, MS_OP_RETURN, 0, 0));
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&builder, &proto));
+  struct MsCoroutine co;
+  msCoroutineInit(&co);
+  L->cKeywordCount = 13;
+  struct MsObject* result = NULL;
+  MsResult status = msCallProto(L, &co, proto, 0, NULL, &result);
+  MS_ASSERT_EQ(MS_OK, status);
+  MS_ASSERT_EQ(13, L->cKeywordCount);
+  MS_ASSERT_TRUE(result != NULL);
+  if (result != NULL) {
+    MS_ASSERT_EQ(42, msIntWordValue(result));
+  }
+  msCoroutineDestroy(&co);
+  msProtoFree(proto);
+  msVmTestCloseState(L);
+}
+
+struct MsVmReentryContext {
+  struct MsCoroutine* co;
+  struct MsProto* nestedProto;
+  struct MsObject** expected;
+  int expectedCount;
+  bool withKeywords;
+};
+
+static struct MsObject* msVmTestCReentrySink(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(56, argc);
+  MS_ASSERT_EQ(8, L->cKeywordCount);
+  (void)argv;
+  return msNewNil(L);
+}
+
+static struct MsProto* msVmTestReentryNestedProto(MsState* L, struct MsProto** childOut) {
+  struct MsProtoBuilder childBuilder;
+  msVmTestCallProtoBuilderInit(L, &childBuilder, 32);
+  childBuilder.proto.localCount = 32;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&childBuilder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&childBuilder, MS_OP_RETURN, 0, 0));
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&childBuilder, childOut));
+
+  struct MsProtoBuilder builder;
+  msVmTestCallProtoBuilderInit(L, &builder, 128);
+  struct MsObject* childFunction = msNewFunction(L, *childOut);
+  struct MsObject* sink = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "sink"), msVmTestCReentrySink);
+  MS_ASSERT_EQ(0, msProtoAddConst(&builder, childFunction));
+  MS_ASSERT_EQ(1, msProtoAddConst(&builder, sink));
+  struct MsObject* namesObject = msNewList(L, 8);
+  for (int i = 0; i < 8; ++i) {
+    char name[16];
+    snprintf(name, sizeof(name), "key%d", i);
+    MS_ASSERT_EQ(MS_OK, msListAppend(L, (struct MsList*)namesObject,
+        (struct MsObject*)msStringFromCStr(&L->heap, name)));
+  }
+  MS_ASSERT_EQ(2, msProtoAddConst(&builder, namesObject));
+  for (int i = 0; i < 48; ++i) {
+    MS_ASSERT_EQ(i + 3, msProtoAddConst(&builder, msNewInt(L, 1000 + i)));
+  }
+  MS_ASSERT_EQ(0, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&builder, MS_OP_CALL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 1));
+  for (int i = 0; i < 48; ++i) {
+    MS_ASSERT_EQ(i + 3, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, (uint16_t)(i + 3)));
+  }
+  MS_ASSERT_EQ(51, msProtoEmitABC(&builder, MS_OP_CALL_KW, 40, 2));
+  MS_ASSERT_EQ(52, msProtoEmitABC(&builder, MS_OP_RETURN, 0, 0));
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&builder, &proto));
+  return proto;
+}
+
+static void msVmTestAssertReentryArgv(const struct MsVmReentryContext* context,
+    int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(context->expectedCount, argc);
+  MS_ASSERT_TRUE(argv != NULL);
+  if (argc != context->expectedCount || argv == NULL) {
+    return;
+  }
+  for (int i = 0; i < context->expectedCount; ++i) {
+    MS_ASSERT_TRUE(argv[i] == context->expected[i]);
+  }
+}
+
+static struct MsObject* msVmTestCReentrantOuter(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_TRUE(argc >= 1);
+  if (argc < 1) {
+    return NULL;
+  }
+  struct MsVmReentryContext* context =
+      (struct MsVmReentryContext*)(intptr_t)msIntWordValue(argv[0]);
+  MS_ASSERT_EQ(context->withKeywords ? 3 : 0, L->cKeywordCount);
+  msVmTestAssertReentryArgv(context, argc, argv);
+  void* guard = msAlloc(512);
+  MS_ASSERT_TRUE(guard != NULL);
+  struct MsObject* nestedResult = NULL;
+  MsResult status = msCallProto(L, context->co, context->nestedProto, 0, NULL, &nestedResult);
+  msFree(guard);
+  MS_ASSERT_EQ(MS_OK, status);
+  if (status != MS_OK) {
+    return NULL;
+  }
+  MS_ASSERT_TRUE(nestedResult == msNewNil(L));
+  MS_ASSERT_EQ(context->withKeywords ? 3 : 0, L->cKeywordCount);
+  msVmTestAssertReentryArgv(context, argc, argv);
+  return msNewInt(L, 77);
+}
+
+MS_TEST(vm, cCallsKeepArgvStableAcrossSameCoroutineReentry) {
+  for (int mode = 0; mode < 2; ++mode) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    struct MsProto* childProto = NULL;
+    struct MsVmReentryContext context;
+    memset(&context, 0, sizeof(context));
+    context.co = &fixture.co;
+    context.withKeywords = mode == 1;
+    context.nestedProto = msVmTestReentryNestedProto(fixture.L, &childProto);
+    struct MsObject* outer = msNewCFunction(fixture.L,
+        msStringFromCStr(&fixture.L->heap, "outer"), msVmTestCReentrantOuter);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, outer));
+    struct MsObject* contextValue = msNewInt(fixture.L, (int64_t)(intptr_t)&context);
+    struct MsObject* first = msVmFixtureTestInt(&fixture, 11);
+    struct MsObject* second = msVmFixtureTestInt(&fixture, 22);
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, contextValue));
+    MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, first));
+    MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, second));
+    struct MsObject* expected[9] = {contextValue, first, second};
+    context.expected = expected;
+    context.expectedCount = 3;
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 3));
+    if (context.withKeywords) {
+      struct MsObject* namesObject = msNewList(fixture.L, 3);
+      struct MsList* names = (struct MsList*)namesObject;
+      const char* nameText[] = {"alpha", "beta", "gamma"};
+      for (int i = 0; i < 3; ++i) {
+        MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+            (struct MsObject*)msStringFromCStr(&fixture.L->heap, nameText[i])));
+        struct MsObject* value = msVmFixtureTestInt(&fixture, 33 + 11 * i);
+        MS_ASSERT_EQ(i + 4, msProtoAddConst(&fixture.builder, value));
+        MS_ASSERT_EQ(i + 4, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, (uint16_t)(i + 4)));
+        expected[3 + 2 * i] = names->items[i];
+        expected[4 + 2 * i] = value;
+      }
+      MS_ASSERT_EQ(7, msProtoAddConst(&fixture.builder, namesObject));
+      context.expectedCount = 9;
+      MS_ASSERT_EQ(7, msProtoEmitABC(&fixture.builder, MS_OP_CALL_KW, 3, 7));
+      MS_ASSERT_EQ(8, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    } else {
+      MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 3, 0));
+      MS_ASSERT_EQ(5, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    }
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_OK, fixture.status);
+    MS_ASSERT_TRUE(fixture.result != NULL);
+    if (fixture.result != NULL) {
+      MS_ASSERT_EQ(77, msIntWordValue(fixture.result));
+    }
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(1, fixture.co.stackTop);
+    msProtoFree(childProto);
+    msProtoFree(context.nestedProto);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, keywordCallSecondDictInsertionOomRestores) {
+  const int64_t failurePoints[] = {5, 6};
+  for (int i = 0; i < 2; ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    struct MsProtoBuilder childBuilder;
+    msVmTestCallProtoBuilderInit(fixture.L, &childBuilder, 1);
+    childBuilder.proto.localCount = 1;
+    childBuilder.proto.hasKwArgs = true;
+    MS_ASSERT_EQ(0, msProtoEmitABC(&childBuilder, MS_OP_LOAD_NIL, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&childBuilder, MS_OP_RETURN, 0, 0));
+    struct MsProto* childProto = NULL;
+    MS_ASSERT_EQ(MS_OK, msProtoBuild(&childBuilder, &childProto));
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewFunction(fixture.L, childProto)));
+    struct MsObject* first = msVmFixtureTestInt(&fixture, 10);
+    struct MsObject* second = msVmFixtureTestInt(&fixture, 20);
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, first));
+    MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, second));
+    struct MsObject* namesObject = msNewList(fixture.L, 2);
+    struct MsList* names = (struct MsList*)namesObject;
+    MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, "first")));
+    MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second")));
+    MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, namesObject));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_CALL_KW, 0, 3));
+    MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    MS_ASSERT_EQ(MS_OK, msProtoBuild(&fixture.builder, &fixture.proto));
+
+    msMemSetFailAfter(failurePoints[i]);
+    fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 0, NULL, &fixture.result);
+    msMemSetFailAfter(-1);
+    if (i == 0) {
+      MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
+      MS_ASSERT_EQ(0, fixture.co.frameCount);
+      MS_ASSERT_EQ(0, fixture.co.stackTop);
+      MS_ASSERT_TRUE(fixture.co.scratch != NULL);
+      if (fixture.co.scratch != NULL) {
+        struct MsDict* dict = (struct MsDict*)fixture.co.scratch[0];
+        MS_ASSERT_TRUE(dict != NULL);
+        if (dict != NULL) {
+          MS_ASSERT_EQ(1, msDictLen(dict));
+          if (msDictLen(dict) == 1) {
+            MS_ASSERT_TRUE(dict->entries[0].key == names->items[0]);
+            MS_ASSERT_TRUE(dict->entries[0].value == first);
+          }
+        }
+      }
+    } else {
+      MS_ASSERT_EQ(MS_OK, fixture.status);
+      MS_ASSERT_EQ(0, fixture.co.frameCount);
+      MS_ASSERT_EQ(1, fixture.co.stackTop);
+    }
+    msProtoFree(childProto);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, keywordCallRejectsMalformedTablesAndUnderflow) {
+  const char* expected[] = {
+    "invalid keyword name table", "invalid keyword argument name", "invalid call stack"
+  };
+  for (int kind = 0; kind < 3; ++kind) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    struct MsObject* function = msNewCFunction(fixture.L,
+        msStringFromCStr(&fixture.L->heap, "target"), msVmTestCAddOne);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, function));
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 1)));
+    struct MsObject* namesObject = NULL;
+    if (kind == 0) {
+      namesObject = msVmFixtureTestInt(&fixture, 0);
+    } else {
+      namesObject = msNewList(fixture.L, kind == 2 ? 2 : 1);
+      if (kind == 1) {
+        MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, (struct MsList*)namesObject,
+            msVmFixtureTestInt(&fixture, 0)));
+      } else {
+        MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, (struct MsList*)namesObject,
+            (struct MsObject*)msStringFromCStr(&fixture.L->heap, "first")));
+        MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, (struct MsList*)namesObject,
+            (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second")));
+      }
+    }
+    MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, namesObject));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    msProtoSetLine(&fixture.builder, 27);
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_CALL_KW, 0, 2));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), expected[kind]) != NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "test.ms:27") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
 MS_TEST(vm, callValidationReportsLocationAndRestores) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -1662,37 +2374,31 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
 }
 
 MS_TEST(vm, callRejectsUnsupportedFunctionKinds) {
-  for (int kind = 1; kind < 3; ++kind) {
-    struct MsVmFixture fixture;
-    msVmFixtureInit(&fixture);
-    struct MsProtoBuilder childBuilder;
-    msVmTestCallProtoBuilderInit(fixture.L, &childBuilder, 1);
-    childBuilder.proto.localCount = kind == 1 ? 2 : 1;
-    childBuilder.proto.hasKwArgs = kind == 1;
-    childBuilder.proto.isAsync = kind == 2;
-    MS_ASSERT_EQ(0, msProtoEmitABC(&childBuilder, MS_OP_LOAD_NIL, 0, 0));
-    MS_ASSERT_EQ(1, msProtoEmitABC(&childBuilder, MS_OP_RETURN, 0, 0));
-    struct MsProto* childProto = NULL;
-    MS_ASSERT_EQ(MS_OK, msProtoBuild(&childBuilder, &childProto));
-    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewFunction(fixture.L, childProto)));
-    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
-    msProtoSetLine(&fixture.builder, (uint32_t)(13 + kind));
-    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 0, 0));
-    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
-    msVmFixtureRun(&fixture);
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsProtoBuilder childBuilder;
+  msVmTestCallProtoBuilderInit(fixture.L, &childBuilder, 1);
+  childBuilder.proto.localCount = 1;
+  childBuilder.proto.isAsync = true;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&childBuilder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&childBuilder, MS_OP_RETURN, 0, 0));
+  struct MsProto* childProto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&childBuilder, &childProto));
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewFunction(fixture.L, childProto)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  msProtoSetLine(&fixture.builder, 15);
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
 
-    const char* message = kind == 2
-        ? "RuntimeError: async call requires the scheduler (v0.3)" : "variadic calls not supported";
-    char expected[128];
-    snprintf(expected, sizeof(expected), "test.ms:%d: %s", 13 + kind, message);
-    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
-    MS_ASSERT_TRUE(fixture.result == NULL);
-    MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), expected));
-    MS_ASSERT_EQ(0, fixture.co.frameCount);
-    MS_ASSERT_EQ(0, fixture.co.stackTop);
-    msProtoFree(childProto);
-    msVmFixtureDestroy(&fixture);
-  }
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
+      "test.ms:15: RuntimeError: async call requires the scheduler (v0.3)"));
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msProtoFree(childProto);
+  msVmFixtureDestroy(&fixture);
 }
 
 MS_TEST(vm, recursiveCallOverflowRestoresCoroutine) {
@@ -2097,7 +2803,10 @@ static const MsTestCase msTestCases[] = {
   {"Vm.StateLifecycleGlobalsAndErrors", testvmstateLifecycleGlobalsAndErrors},
   {"Vm.FunctionObjects", testvmfunctionObjects},
   {"Vm.FunctionBindArgsUsesDefaultsAndReportsPositionals", testvmfunctionBindArgsUsesDefaultsAndReportsPositionals},
-  {"Vm.FunctionBindArgsRejectsUnsupportedCalls", testvmfunctionBindArgsRejectsUnsupportedCalls},
+  {"Vm.FunctionBindArgsBindsKeywordsAndReportsErrors", testvmfunctionBindArgsBindsKeywordsAndReportsErrors},
+  {"Vm.FunctionBindArgsPacksKeywordDicts", testvmfunctionBindArgsPacksKeywordDicts},
+  {"Vm.FunctionBindArgsCombinesDefaultsVarArgsAndKwArgs", testvmfunctionBindArgsCombinesDefaultsVarArgsAndKwArgs},
+  {"Vm.FunctionBindArgsKwArgAllocationFailuresPropagate", testvmfunctionBindArgsKwArgAllocationFailuresPropagate},
   {"Vm.FunctionBindArgsPacksFreshVarArgLists", testvmfunctionBindArgsPacksFreshVarArgLists},
   {"Vm.FunctionBindArgsVarArgAllocationFailuresPropagate", testvmfunctionBindArgsVarArgAllocationFailuresPropagate},
   {"Vm.SlowOperatorSemantics", testvmslowOperatorSemantics},
@@ -2130,6 +2839,13 @@ static const MsTestCase msTestCases[] = {
   {"Vm.ScriptFunctionCallReturns42", testvmscriptFunctionCallReturns42},
   {"Vm.NestedScriptCallsGrowFrameArray", testvmnestedScriptCallsGrowFrameArray},
   {"Vm.CFunctionCallReturnsAndPropagatesErrors", testvmcFunctionCallReturnsAndPropagatesErrors},
+  {"Vm.KeywordCallBindsScriptFunction", testvmkeywordCallBindsScriptFunction},
+  {"Vm.CKeywordCallArgvAndCountRestore", testvmcKeywordCallArgvAndCountRestore},
+  {"Vm.CKeywordCallArgvOomRestores", testvmcKeywordCallArgvOomRestores},
+  {"Vm.NestedCCallsRestoreKeywordCount", testvmnestedCCallsRestoreKeywordCount},
+  {"Vm.CCallsKeepArgvStableAcrossSameCoroutineReentry", testvmcCallsKeepArgvStableAcrossSameCoroutineReentry},
+  {"Vm.KeywordCallSecondDictInsertionOomRestores", testvmkeywordCallSecondDictInsertionOomRestores},
+  {"Vm.KeywordCallRejectsMalformedTablesAndUnderflow", testvmkeywordCallRejectsMalformedTablesAndUnderflow},
   {"Vm.CallValidationReportsLocationAndRestores", testvmcallValidationReportsLocationAndRestores},
   {"Vm.CallRejectsUnsupportedFunctionKinds", testvmcallRejectsUnsupportedFunctionKinds},
   {"Vm.RecursiveCallOverflowRestoresCoroutine", testvmrecursiveCallOverflowRestoresCoroutine},

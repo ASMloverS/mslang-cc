@@ -2,6 +2,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
@@ -84,7 +85,8 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
     return MS_ERROR_RUNTIME;
   }
   if (fn == NULL || fn->proto == NULL || args == NULL || args->posLen < 0 || args->kwLen < 0
-      || (args->posLen > 0 && args->pos == NULL)) {
+      || (args->posLen > 0 && args->pos == NULL)
+      || (args->kwLen > 0 && (args->kwNames == NULL || args->kwValues == NULL))) {
     return msFunctionRuntimeError(L, "invalid function binding arguments");
   }
   struct MsProto* proto = fn->proto;
@@ -95,13 +97,6 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
   int boundCount = proto->paramCount + (proto->hasVarArgs ? 1 : 0) + (proto->hasKwArgs ? 1 : 0);
   if (proto->localCount < boundCount || (boundCount > 0 && slots == NULL)) {
     return msFunctionRuntimeError(L, "invalid function parameter metadata");
-  }
-  if (args->kwLen != 0) {
-    return msFunctionRuntimeError(L, "keyword calls not supported");
-  }
-  if (proto->hasKwArgs) {
-    msRaiseRuntimeError(L, "variadic calls not supported");
-    return msFunctionErrorResult(L);
   }
   const char* functionName = proto->name != NULL ? msStringData(proto->name) : "<function>";
   if (!proto->hasVarArgs && args->posLen > proto->paramCount) {
@@ -115,6 +110,63 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
   for (int i = 0; i < positionalCount; ++i) {
     slots[i] = args->pos[i];
     filled[i] = true;
+  }
+  int kwSlot = proto->paramCount + (proto->hasVarArgs ? 1 : 0);
+  struct MsDict* keywordDict = NULL;
+  for (int i = 0; i < args->kwLen; ++i) {
+    const struct MsString* name = args->kwNames[i];
+    if (name == NULL) {
+      return msFunctionRuntimeError(L, "invalid function binding arguments");
+    }
+    int matched = -1;
+    for (int j = 0; j < proto->paramCount; ++j) {
+      if (proto->paramNames == NULL || proto->paramNames[j] == NULL) {
+        return msFunctionRuntimeError(L, "invalid function parameter names");
+      }
+      if (msStringEquals(name, proto->paramNames[j])) {
+        matched = j;
+        break;
+      }
+    }
+    if (matched >= 0) {
+      if (filled[matched]) {
+        msRaiseTypeError(L, "%s() got multiple values for argument '%s'",
+            functionName, msStringData(name));
+        return msFunctionErrorResult(L);
+      }
+      slots[matched] = args->kwValues[i];
+      filled[matched] = true;
+      continue;
+    }
+    if (!proto->hasKwArgs) {
+      msRaiseTypeError(L, "%s() got an unexpected keyword argument '%s'",
+          functionName, msStringData(name));
+      return msFunctionErrorResult(L);
+    }
+    if (keywordDict == NULL) {
+      keywordDict = (struct MsDict*)msNewDict(L);
+      if (keywordDict == NULL) {
+        return msFunctionErrorResult(L);
+      }
+      slots[kwSlot] = (struct MsObject*)keywordDict;
+      keywordDict->entries = msAlloc(sizeof(*keywordDict->entries));
+      if (keywordDict->entries == NULL) {
+        msStateSetOom(L);
+        return MS_ERROR_OOM;
+      }
+      keywordDict->capacity = 1;
+    }
+    MsResult result = msDictSet(L, keywordDict, (struct MsObject*)name, args->kwValues[i]);
+    if (result != MS_OK) {
+      return result;
+    }
+  }
+  if (proto->hasKwArgs && keywordDict == NULL) {
+    keywordDict = (struct MsDict*)msNewDict(L);
+    if (keywordDict == NULL) {
+      return msFunctionErrorResult(L);
+    }
+    slots[kwSlot] = (struct MsObject*)keywordDict;
   }
   int requiredCount = proto->paramCount - proto->defaultCount;
   for (int i = positionalCount; i < requiredCount; ++i) {

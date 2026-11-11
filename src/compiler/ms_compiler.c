@@ -11,6 +11,7 @@
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
 #include "lexer/ms_lexer.h"
+#include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
 #include "parser/ms_ast.h"
@@ -888,25 +889,115 @@ static void msCompilerCompileComparison(struct MsCompiler* c, const struct MsAst
   }
 }
 
+static void msCompilerReportDuplicateKeyword(struct MsCompiler* c, const struct MsAst* node) {
+  const char* name = node->as.kwArg.start;
+  size_t nameLen = node->as.kwArg.length;
+  bool reported = nameLen > INT_MAX
+      ? msDiagReport(c->diags, node->line, node->column, 307, "duplicate keyword argument")
+      : msDiagReport(c->diags, node->line, node->column, 307,
+          "duplicate keyword argument '%.*s'", (int)nameLen, name);
+  if ((!reported || msDiagListIsFull(c->diags)) && c->sticky == MS_OK) {
+    c->sticky = MS_ERROR_SYNTAX;
+  }
+}
+
+static struct MsObject* msCompilerMakeKeywordNames(struct MsCompiler* c, const struct MsAst* node,
+    size_t keywordCount) {
+  struct MsList* list = (struct MsList*)msObjectAlloc(c->heap, MS_TYPE_LIST, sizeof(struct MsList));
+  if (list == NULL) {
+    msCompilerFail(c, node, MS_ERROR_OOM, 0, "out of memory");
+    return NULL;
+  }
+  list->items = NULL;
+  list->len = 0;
+  list->capacity = 0;
+  if (keywordCount > 0) {
+    list->items = msAlloc(keywordCount * sizeof(*list->items));
+    if (list->items == NULL) {
+      msObjectFree(c->heap, (struct MsObject*)list);
+      msCompilerFail(c, node, MS_ERROR_OOM, 0, "out of memory");
+      return NULL;
+    }
+    list->capacity = (int64_t)keywordCount;
+  }
+  for (size_t i = 0; i < node->as.call.args.count; ++i) {
+    const struct MsAst* arg = node->as.call.args.items[i];
+    if (arg->kind != MS_AST_KW_ARG) {
+      continue;
+    }
+    struct MsString* name = msStringNew(c->heap, arg->as.kwArg.start, arg->as.kwArg.length);
+    if (name == NULL) {
+      msObjectFree(c->heap, (struct MsObject*)list);
+      msCompilerFail(c, node, MS_ERROR_OOM, 0, "out of memory");
+      return NULL;
+    }
+    list->items[list->len++] = (struct MsObject*)name;
+  }
+  return (struct MsObject*)list;
+}
+
 static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node) {
   size_t count = node->as.call.args.count;
-  if (count > 255) {
+  size_t positionalCount = 0;
+  size_t keywordCount = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (node->as.call.args.items[i]->kind == MS_AST_KW_ARG) {
+      ++keywordCount;
+    } else {
+      ++positionalCount;
+    }
+  }
+  if (positionalCount > 255) {
     msCompilerReport(c, node, 312, "more than 255 positional arguments");
     msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
     return;
   }
+  if (keywordCount > 65535) {
+    msCompilerReport(c, node, 312, "more than 65535 keyword arguments");
+    msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+    return;
+  }
   for (size_t i = 0; i < count; ++i) {
-    if (node->as.call.args.items[i]->kind == MS_AST_KW_ARG) {
-      msCompilerReport(c, node, 307, "keyword calls belong to task 13");
-      msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
-      return;
+    const struct MsAst* arg = node->as.call.args.items[i];
+    if (arg->kind != MS_AST_KW_ARG) {
+      continue;
+    }
+    for (size_t j = 0; j < i; ++j) {
+      const struct MsAst* previous = node->as.call.args.items[j];
+      if (previous->kind == MS_AST_KW_ARG
+          && previous->as.kwArg.length == arg->as.kwArg.length
+          && memcmp(previous->as.kwArg.start, arg->as.kwArg.start, arg->as.kwArg.length) == 0) {
+        msCompilerReportDuplicateKeyword(c, arg);
+        msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+        return;
+      }
     }
   }
   msCompilerCompileExpr(c, node->as.call.callee);
-  for (size_t i = 0; i < count; ++i) {
-    msCompilerCompileExpr(c, node->as.call.args.items[i]);
+  if (c->sticky != MS_OK) {
+    return;
   }
-  msCompilerEmitABC(c, MS_OP_CALL, (uint8_t)count, 0, -(int)count);
+  for (size_t i = 0; i < count; ++i) {
+    const struct MsAst* arg = node->as.call.args.items[i];
+    msCompilerCompileExpr(c, arg->kind == MS_AST_KW_ARG ? arg->as.kwArg.value : arg);
+    if (c->sticky != MS_OK) {
+      return;
+    }
+  }
+  if (keywordCount == 0) {
+    msCompilerEmitABC(c, MS_OP_CALL, (uint8_t)positionalCount, 0, -(int)positionalCount);
+    return;
+  }
+  struct MsObject* names = msCompilerMakeKeywordNames(c, node, keywordCount);
+  if (names == NULL) {
+    return;
+  }
+  int namesIndex = msProtoAddConst(&c->fn->builder, names);
+  if (namesIndex < 0) {
+    msCompilerSyncBuilder(c);
+    return;
+  }
+  msCompilerEmitABC(c, MS_OP_CALL_KW, (uint8_t)positionalCount, (uint16_t)namesIndex, -(int)count);
 }
 
 static MsOpCode msCompilerBinaryOp(MsTokenType token) {

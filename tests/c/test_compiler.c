@@ -6,6 +6,7 @@
 
 #include "core/ms_memory.h"
 #include "lexer/ms_lexer.h"
+#include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "parser/ms_ast.h"
 #include "parser/ms_parser.h"
@@ -809,7 +810,6 @@ MS_TEST(compiler, unsupportedAndLimitDiagnostics) {
     uint32_t column;
   } cases[] = {
     {"b\"x\";", 307, 1},
-    {"f(x = 1);", 307, 2},
     {"func f() { return 1, 2; }", 307, 12}
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -829,6 +829,71 @@ MS_TEST(compiler, unsupportedAndLimitDiagnostics) {
     }
     msTestFixtureDestroy(&fix);
   }
+}
+
+MS_TEST(compiler, keywordCallShape) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "f(1, second = 2, third = 3);", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_CONST, MS_OP_LOAD_CONST, MS_OP_LOAD_CONST,
+    MS_OP_CALL_KW, MS_OP_STORE_LOCAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, expected, sizeof(expected) / sizeof(expected[0]));
+  uint32_t call = msTestCodeAt(fix.proto, 4);
+  MS_ASSERT_EQ(1, msOpDecodeA(call));
+  int namesIndex = msOpDecodeBx(call);
+  const struct MsList* names =
+      (const struct MsList*)msTestConstAt(fix.proto, namesIndex, MS_TYPE_LIST);
+  MS_ASSERT_TRUE(names != NULL);
+  if (names != NULL) {
+    MS_ASSERT_EQ(2, msListLen(names));
+    if (msListLen(names) == 2) {
+      MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(names->items[0]));
+      MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(names->items[1]));
+      MS_ASSERT_EQ(0, strcmp(msStringData((struct MsString*)names->items[0]), "second"));
+      MS_ASSERT_EQ(0, strcmp(msStringData((struct MsString*)names->items[1]), "third"));
+    }
+  }
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, duplicateKeywordArgumentRejected) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "add(first = 1, first = 2, second = 3);", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
+  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
+  const struct MsDiag* diag = NULL;
+  if (msDiagListCount(&fix.diags) > 0) {
+    diag = msDiagListAt(&fix.diags, 0);
+  }
+  MS_ASSERT_TRUE(diag != NULL);
+  if (diag != NULL) {
+    MS_ASSERT_EQ(307, (long long)diag->code);
+    MS_ASSERT_TRUE(strstr(diag->message, "duplicate keyword argument 'first'") != NULL);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, keywordCallOomPathsHaveNoLeaks) {
+  bool sawSuccess = false;
+  for (int64_t failAfter = 0; failAfter < 128 && !sawSuccess; ++failAfter) {
+    MsTestFixture fix;
+    msTestCompileWithFailAfter(&fix, "f(1, second = 2, third = 3);",
+        MS_COMPILE_DEFAULT, failAfter);
+    if (fix.result == MS_OK) {
+      sawSuccess = true;
+    } else {
+      MS_ASSERT_EQ(MS_ERROR_OOM, fix.result);
+      MS_ASSERT_TRUE(fix.proto == NULL);
+    }
+    msTestFixtureDestroy(&fix);
+  }
+  MS_ASSERT_TRUE(sawSuccess);
 }
 
 MS_TEST(compiler, callArgumentLimit) {
@@ -851,6 +916,54 @@ MS_TEST(compiler, callArgumentLimit) {
     MS_ASSERT_EQ(312, (long long)diag->code);
     MS_ASSERT_EQ(1, (long long)diag->line);
     MS_ASSERT_EQ(2, (long long)diag->column);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, keywordArgumentsDoNotConsumePositionalLimit) {
+  char source[4096];
+  size_t used = 0;
+  used += (size_t)snprintf(source + used, sizeof(source) - used, "f(");
+  for (int i = 0; i < 256; ++i) {
+    used += (size_t)snprintf(source + used, sizeof(source) - used, "%sk%d=0", i == 0 ? "" : ",", i);
+  }
+  snprintf(source + used, sizeof(source) - used, ");");
+  MsTestFixture fix;
+  msTestCompile(&fix, source, MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  if (fix.proto != NULL) {
+    uint32_t call = msTestCodeAt(fix.proto, 257);
+    MS_ASSERT_EQ(MS_OP_CALL_KW, msOpDecodeOp(call));
+    MS_ASSERT_EQ(0, msOpDecodeA(call));
+    const struct MsList* names =
+        (const struct MsList*)msTestConstAt(fix.proto, msOpDecodeBx(call), MS_TYPE_LIST);
+    if (names != NULL) {
+      MS_ASSERT_EQ(256, msListLen(names));
+    }
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, keywordArgumentLimit) {
+  char source[600000];
+  size_t used = 0;
+  used += (size_t)snprintf(source + used, sizeof(source) - used, "f(");
+  for (int i = 0; i < 65536; ++i) {
+    used += (size_t)snprintf(source + used, sizeof(source) - used, "%sk%d=0", i == 0 ? "" : ",", i);
+  }
+  snprintf(source + used, sizeof(source) - used, ");");
+  MsTestFixture fix;
+  msTestCompile(&fix, source, MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
+  const struct MsDiag* diag = NULL;
+  if (msDiagListCount(&fix.diags) > 0) {
+    diag = msDiagListAt(&fix.diags, 0);
+  }
+  MS_ASSERT_TRUE(diag != NULL);
+  if (diag != NULL) {
+    MS_ASSERT_EQ(312, (long long)diag->code);
+    MS_ASSERT_EQ(0, strcmp(diag->message, "more than 65535 keyword arguments"));
   }
   msTestFixtureDestroy(&fix);
 }
@@ -1111,7 +1224,12 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},
   {"Compiler.ControlFlowJumpLinesUseOwningNodes", testcompilercontrolFlowJumpLinesUseOwningNodes},
   {"Compiler.UnsupportedAndLimitDiagnostics", testcompilerunsupportedAndLimitDiagnostics},
+  {"Compiler.KeywordCallShape", testcompilerkeywordCallShape},
+  {"Compiler.DuplicateKeywordArgumentRejected", testcompilerduplicateKeywordArgumentRejected},
+  {"Compiler.KeywordCallOomPathsHaveNoLeaks", testcompilerkeywordCallOomPathsHaveNoLeaks},
   {"Compiler.CallArgumentLimit", testcompilercallArgumentLimit},
+  {"Compiler.KeywordArgumentsDoNotConsumePositionalLimit", testcompilerkeywordArgumentsDoNotConsumePositionalLimit},
+  {"Compiler.KeywordArgumentLimit", testcompilerkeywordArgumentLimit},
   {"Compiler.DiagnosticCapStopsAtTwenty", testcompilerdiagnosticCapStopsAtTwenty},
   {"Compiler.ConstantFoldHonorsNodeDepth", testcompilerconstantFoldHonorsNodeDepth},
   {"Compiler.LocalAndScopeLimits", testcompilerlocalAndScopeLimits},

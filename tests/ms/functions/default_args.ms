@@ -22,6 +22,7 @@ func shared(items = []) {
 assert(DEFAULT_EVALUATIONS == 1)
 assert(greet("Bob") == "hello, Bob")
 assert(greet("Bob", "hi") == "hi, Bob")
+assert(greet("Bob", greeting = "welcome") == "welcome, Bob")
 assert(counted() == 1)
 assert(counted() == 1)
 assert(counted(9) == 9)
