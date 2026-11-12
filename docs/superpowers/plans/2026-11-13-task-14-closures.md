@@ -832,7 +832,7 @@ git add docs/tasks docs/superpowers/plans/2026-11-13-task-14-closures.md tests/m
 git commit -m '📝 docs(closures): complete task 14'
 ```
 
-- [ ] **Step 6: Merge only after a clean verified Worktree**
+- [x] **Step 6: Merge only after a clean verified Worktree**
 
 Confirm `git status --short` is empty and `main` has not gained unmerged implementation work. From the primary checkout, merge the branch without rewinding user work:
 
@@ -840,4 +840,4 @@ Confirm `git status --short` is empty and `main` has not gained unmerged impleme
 git -C C:/Workspace/Repositories/mslang-cc merge --no-ff task-14-closures -m '🔧 chore(closures): merge task 14'
 ```
 
-Resolve only conflicts caused by this task, rerun the full Debug suite on `main`, and do not remove the Worktree or branch until final verification passes.
+Verified: the branch merged into `main` with `--no-ff` and no conflicts. The final `main` Debug run passes 96/96 MS scripts and 14/14 CTests; artifact and diff checks are clean.
