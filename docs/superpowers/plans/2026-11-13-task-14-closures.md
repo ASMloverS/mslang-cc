@@ -698,7 +698,7 @@ git commit -m '🐛 fix(closures): preserve values across frame reuse'
 - Create: `tests/ms/closures/err_capture_abort.ms`, `err_capture_abort.exit`, `err_capture_abort.err`
 - Modify: `src/vm/ms_vm.c`
 
-- [ ] **Step 1: Write the runtime-error fixture**
+- [x] **Step 1: Write the runtime-error fixture**
 
 Create `err_capture_abort.ms`:
 
@@ -726,7 +726,7 @@ Set `err_capture_abort.err` to:
 TypeError:
 ```
 
-- [ ] **Step 2: Verify error unwinding is red**
+- [x] **Step 2: Verify error unwinding is red**
 
 Run:
 
@@ -735,9 +735,9 @@ cmake --build build
 python run_tests.py --filter 'closures/err_capture_abort.ms'
 ```
 
-Expected: the script has the right exit code only by accident; Debug teardown asserts that an upvalue is freed while open, or allocation cleanup exposes the dangling frame pointer. Record actual behavior.
+Verified: before the fix the script reported the expected TypeError but exited 3 on the Debug open-list teardown assertion instead of the required exit 1.
 
-- [ ] **Step 3: Centralize frame-discard closing**
+- [x] **Step 3: Centralize frame-discard closing**
 
 Add a VM helper:
 
@@ -753,7 +753,7 @@ static void msVmDiscardFrames(struct MsCoroutine* co, int stopAt) {
 
 Use it for invalid instruction-pointer errors and the common `result != MS_OK` path before restoring `entryTop`. Use the same loop in `msCoroutineDestroy` down to zero before freeing stack storage. Assert `co->openUpvalues == NULL` after all live frames are discarded. Do not close caller frames at or below `stopAt` during a nested `msVmRun` error.
 
-- [ ] **Step 4: Verify error cleanup and commit**
+- [x] **Step 4: Verify error cleanup and commit**
 
 Run:
 

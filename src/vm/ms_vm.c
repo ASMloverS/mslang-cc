@@ -400,16 +400,20 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   return MS_OK;
 }
 
+static void msVmDiscardFrames(struct MsCoroutine* co, int stopAt) {
+  while (co->frameCount > stopAt) {
+    struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+    msUpvalueClose(co, co->stack + frame->baseIndex);
+    --co->frameCount;
+  }
+}
+
 void msCoroutineInit(struct MsCoroutine* co) {
   memset(co, 0, sizeof(*co));
 }
 
 void msCoroutineDestroy(struct MsCoroutine* co) {
-  while (co->frameCount > 0) {
-    struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
-    msUpvalueClose(co, co->stack + frame->baseIndex);
-    --co->frameCount;
-  }
+  msVmDiscardFrames(co, 0);
   MS_ASSERT(co->openUpvalues == NULL);
   msFree(co->frames);
   msFree(co->stack);
@@ -753,7 +757,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
     if (frame->proto == NULL || frame->proto->code == NULL
         || frame->pc < 0 || frame->pc >= frame->proto->codeLen) {
       MsResult result = msVmErrorAt(L, frame, "instruction pointer out of bounds");
-      co->frameCount = stopAt;
+      msVmDiscardFrames(co, stopAt);
       co->stackTop = entryTop;
       return result;
     }
@@ -1248,7 +1252,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
       if (result == MS_ERROR_RUNTIME) {
         result = msVmWrapErrorAt(L, frame);
       }
-      co->frameCount = stopAt;
+      msVmDiscardFrames(co, stopAt);
       co->stackTop = entryTop;
       return result;
     }
