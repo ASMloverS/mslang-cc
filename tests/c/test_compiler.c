@@ -881,20 +881,22 @@ MS_TEST(compiler, requiredParamAfterDefaultIsRejected) {
   msTestFixtureDestroy(&fix);
 }
 
-MS_TEST(compiler, outerLocalReportsE310) {
+MS_TEST(compiler, outerLocalCompilesUpvalue) {
   MsTestFixture fix;
   msTestCompile(&fix, "func outer() { x := 1; func inner() { return x; } }", MS_COMPILE_DEFAULT);
-  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
-  MS_ASSERT_TRUE(fix.proto == NULL);
-  const struct MsDiag* diag = NULL;
-  if (msDiagListCount(&fix.diags) > 0) {
-    diag = msDiagListAt(&fix.diags, 0);
-  }
-  MS_ASSERT_TRUE(diag != NULL);
-  if (diag != NULL) {
-    MS_ASSERT_EQ(310, (long long)diag->code);
-    MS_ASSERT_EQ(1, (long long)diag->line);
-    MS_ASSERT_EQ(46, (long long)diag->column);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  const struct MsProto* inner = outer != NULL ? msProtoConstProto(outer, 1) : NULL;
+  MS_ASSERT_TRUE(inner != NULL);
+  if (inner != NULL) {
+    MS_ASSERT_EQ(1, inner->upvalueCount);
+    MS_ASSERT_TRUE(inner->upvalueDescs != NULL);
+    if (inner->upvalueDescs != NULL) {
+      MS_ASSERT_EQ(1, inner->upvalueDescs[0].inStack);
+      MS_ASSERT_EQ(0, inner->upvalueDescs[0].index);
+    }
+    static const MsOpCode expected[] = {MS_OP_LOAD_UPVAL, MS_OP_RETURN};
+    msTestAssertOps(inner, expected, sizeof(expected) / sizeof(expected[0]));
   }
   msTestFixtureDestroy(&fix);
 }
@@ -1412,7 +1414,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.AsyncFlagIsPreserved", testcompilerasyncFlagIsPreserved},
   {"Compiler.DefaultAndVariadicParamMetadata", testcompilerdefaultAndVariadicParamMetadata},
   {"Compiler.RequiredParamAfterDefaultIsRejected", testcompilerrequiredParamAfterDefaultIsRejected},
-  {"Compiler.OuterLocalReportsE310", testcompilerouterLocalReportsE310},
+  {"Compiler.OuterLocalCompilesUpvalue", testcompilerouterLocalCompilesUpvalue},
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},

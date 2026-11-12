@@ -315,6 +315,7 @@ static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
 
 static bool msVmReturnValue(struct MsCoroutine* co, const struct MsCallFrame* frame,
     struct MsObject* value, int stopAt) {
+  msUpvalueClose(co, co->stack + frame->baseIndex);
   int returnSlot = frame->baseIndex - 1;
   co->stackTop = returnSlot;
   --co->frameCount;
@@ -401,6 +402,12 @@ void msCoroutineInit(struct MsCoroutine* co) {
 }
 
 void msCoroutineDestroy(struct MsCoroutine* co) {
+  while (co->frameCount > 0) {
+    struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+    msUpvalueClose(co, co->stack + frame->baseIndex);
+    --co->frameCount;
+  }
+  MS_ASSERT(co->openUpvalues == NULL);
   msFree(co->frames);
   msFree(co->stack);
   msFree(co->scratch);
@@ -642,6 +649,63 @@ static bool msVmCompareNumeric(MsOpCode op, const struct MsObject* lhs, const st
   return msVmComparisonFromOrder(op, order);
 }
 
+static struct MsUpvalue** msVmAssembleUpvalues(MsState* L, struct MsCoroutine* co,
+    const struct MsCallFrame* frame, const struct MsProto* proto, MsResult* result) {
+  *result = MS_OK;
+  int count = proto->upvalueCount;
+  if (count < 0 || count > 256 || (count > 0 && proto->upvalueDescs == NULL)) {
+    *result = msVmErrorAt(L, frame, "invalid function upvalue metadata");
+    return NULL;
+  }
+  if (count == 0) {
+    return NULL;
+  }
+  if ((size_t)count > SIZE_MAX / sizeof(struct MsUpvalue*)) {
+    *result = msVmOom(L);
+    return NULL;
+  }
+  struct MsUpvalue** upvalues = msAlloc((size_t)count * sizeof(*upvalues));
+  if (upvalues == NULL) {
+    *result = msVmOom(L);
+    return NULL;
+  }
+  int i = 0;
+  for (; i < count; ++i) {
+    struct MsUpvalueDesc desc = proto->upvalueDescs[i];
+    if (desc.inStack == 1) {
+      if (desc.index >= frame->proto->localCount) {
+        *result = msVmErrorAt(L, frame, "upvalue local index out of bounds");
+        break;
+      }
+      upvalues[i] = msUpvalueCapture(L, co, co->stack + frame->baseIndex + desc.index);
+      if (upvalues[i] == NULL) {
+        *result = msVmOom(L);
+        break;
+      }
+    } else if (desc.inStack == 0) {
+      if (desc.index >= frame->upvalueCount || frame->upvalues == NULL
+          || frame->upvalues[desc.index] == NULL) {
+        *result = msVmErrorAt(L, frame, "upvalue parent index out of bounds");
+        break;
+      }
+      upvalues[i] = msUpvalueRef(frame->upvalues[desc.index]);
+    } else {
+      *result = msVmErrorAt(L, frame, "invalid upvalue descriptor");
+      break;
+    }
+  }
+  if (*result != MS_OK) {
+    // The frame is aborting; close first so releasing a sole reference cannot free an open node.
+    msUpvalueClose(co, co->stack + frame->baseIndex);
+    for (int j = 0; j < i; ++j) {
+      msUpvalueUnref(upvalues[j]);
+    }
+    msFree(upvalues);
+    return NULL;
+  }
+  return upvalues;
+}
+
 static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsCallFrame* frame,
     MsOpCode op, bool* out) {
   if (co->stackTop < frame->baseIndex + frame->proto->localCount + 2) {
@@ -756,6 +820,43 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         co->stack[frame->baseIndex + slot] = co->stack[--co->stackTop];
+        break;
+      }
+      case MS_OP_LOAD_UPVAL: {
+        int index = msOpDecodeA(instr);
+        if (index >= frame->upvalueCount || frame->upvalues == NULL
+            || frame->upvalues[index] == NULL || frame->upvalues[index]->location == NULL) {
+          result = msVmErrorAt(L, frame, "upvalue index out of bounds");
+          break;
+        }
+        if (!msVmCanPush(co, frame, windowEnd)) {
+          result = msVmErrorAt(L, frame, "evaluation stack overflow");
+          break;
+        }
+        co->stack[co->stackTop++] = *frame->upvalues[index]->location;
+        break;
+      }
+      case MS_OP_STORE_UPVAL: {
+        int index = msOpDecodeA(instr);
+        if (index >= frame->upvalueCount || frame->upvalues == NULL
+            || frame->upvalues[index] == NULL || frame->upvalues[index]->location == NULL) {
+          result = msVmErrorAt(L, frame, "upvalue index out of bounds");
+          break;
+        }
+        if (!msVmCanPop(co, frame)) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
+          break;
+        }
+        *frame->upvalues[index]->location = co->stack[--co->stackTop];
+        break;
+      }
+      case MS_OP_CLOSE_UPVALS: {
+        int slot = msOpDecodeA(instr);
+        if (slot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "local index out of bounds");
+          break;
+        }
+        msUpvalueClose(co, co->stack + frame->baseIndex + slot);
         break;
       }
       case MS_OP_LOAD_GLOBAL: {
@@ -1060,6 +1161,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         co->stackTop = defaultsBase;
         co->stack[co->stackTop++] = function;
         msFunctionAttachDefaults((struct MsFunction*)function, defaults, defaultCount);
+        struct MsUpvalue** upvalues = msVmAssembleUpvalues(L, co, frame, proto, &result);
+        if (result != MS_OK) {
+          break;
+        }
+        msFunctionAttachUpvalues((struct MsFunction*)function, upvalues, proto->upvalueCount);
         break;
       }
       case MS_OP_CALL:

@@ -4,6 +4,7 @@
 #include <mslang/error.h>
 
 #include "vm/ms_proto.h"
+#include "vm/ms_upvalue.h"
 
 typedef struct MsState MsState;
 
@@ -11,8 +12,6 @@ typedef struct MsState MsState;
 #define MS_VM_STACK_MAX_CAP (1 << 20)
 #define MS_VM_FRAMES_INIT_CAP 8
 #define MS_VM_FRAMES_MAX 1000
-
-struct MsUpvalue;
 
 struct MsCallFrame {
   struct MsProto* proto;
@@ -31,6 +30,7 @@ struct MsCoroutine {
   int stackCap;
   struct MsObject** scratch;
   int scratchCap;
+  struct MsUpvalue* openUpvalues;
 };
 
 void msCoroutineInit(struct MsCoroutine* co);

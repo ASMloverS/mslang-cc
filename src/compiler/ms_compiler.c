@@ -46,6 +46,8 @@ struct MsFuncCtx {
   const struct MsAst* funcNode;
   const struct MsAst* currentNode;
   struct MsScopeCtx scope;
+  struct MsUpvalueDesc upvalues[MS_SCOPE_MAX_LOCALS];
+  int upvalueCount;
   struct MsGlobalDecl* pendingGlobalDecls;
   struct MsLoopContext* loops;
   int loopDepth;
@@ -1140,6 +1142,23 @@ static int msCompilerResolveLocalInFunc(const struct MsFuncCtx* fn, const struct
   return msScopeResolveLocal(&fn->scope, name);
 }
 
+static int msCompilerAddUpvalue(struct MsCompiler* c, uint8_t inStack, uint16_t index) {
+  struct MsFuncCtx* fn = c->fn;
+  for (int i = 0; i < fn->upvalueCount; ++i) {
+    if (fn->upvalues[i].inStack == inStack && fn->upvalues[i].index == index) {
+      return i;
+    }
+  }
+  if (fn->upvalueCount >= MS_SCOPE_MAX_LOCALS) {
+    msCompilerFail(c, fn->currentNode, MS_ERROR_SYNTAX, 306, "too many upvalues");
+    return -1;
+  }
+  int slot = fn->upvalueCount++;
+  fn->upvalues[slot].inStack = inStack;
+  fn->upvalues[slot].index = index;
+  return slot;
+}
+
 static MsResolveKind msCompilerResolveName(struct MsCompiler* c, const struct MsString* name, int* slot) {
   *slot = msCompilerResolveLocalInFunc(c->fn, name);
   if (*slot >= 0) {
@@ -1148,8 +1167,12 @@ static MsResolveKind msCompilerResolveName(struct MsCompiler* c, const struct Ms
   if (msScopeIsMarkedGlobal(&c->fn->scope, name)) {
     return MS_RESOLVE_GLOBAL;
   }
-  for (struct MsFuncCtx* parent = c->fn->parent; parent != NULL; parent = parent->parent) {
-    if (msCompilerResolveLocalInFunc(parent, name) >= 0) {
+  struct MsFuncCtx* parent = c->fn->parent;
+  if (parent != NULL) {
+    int parentSlot = msCompilerResolveLocalInFunc(parent, name);
+    if (parentSlot >= 0) {
+      parent->scope.locals[parentSlot].isCaptured = true;
+      *slot = msCompilerAddUpvalue(c, 1, (uint16_t)parentSlot);
       return MS_RESOLVE_UPVALUE;
     }
   }
@@ -1206,8 +1229,7 @@ static void msCompilerEmitLoadName(struct MsCompiler* c, struct MsString* name) 
     return;
   }
   if (kind == MS_RESOLVE_UPVALUE) {
-    msCompilerReport(c, c->fn->currentNode, 310, "upvalue capture belongs to task 14");
-    msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+    msCompilerEmitABC(c, MS_OP_LOAD_UPVAL, (uint8_t)slot, 0, 1);
     return;
   }
   int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
@@ -1226,13 +1248,7 @@ static void msCompilerEmitStoreName(struct MsCompiler* c, struct MsString* name)
     return;
   }
   if (kind == MS_RESOLVE_UPVALUE) {
-    msCompilerReport(c, c->fn->currentNode, 310, "upvalue capture belongs to task 14");
-    int saved = c->fn->scope.localCount;
-    int discard = msCompilerAllocHiddenLocal(c);
-    if (discard >= 0) {
-      msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)discard, 0, -1);
-    }
-    c->fn->scope.localCount = saved;
+    msCompilerEmitABC(c, MS_OP_STORE_UPVAL, (uint8_t)slot, 0, -1);
     return;
   }
   int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
@@ -1744,11 +1760,23 @@ static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
       msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
       msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
     }
-    fn->builder.proto.localCount = fn->scope.localMax;
-    fn->builder.proto.stackSize = fn->stackMax;
-    MsResult result = msProtoBuild(&fn->builder, &proto);
-    if (result != MS_OK) {
-      msCompilerSyncBuilder(c);
+    if (fn->upvalueCount > 0) {
+      fn->builder.proto.upvalueDescs = msAlloc((size_t)fn->upvalueCount * sizeof(*fn->upvalues));
+      if (fn->builder.proto.upvalueDescs == NULL) {
+        msCompilerFail(c, fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+      } else {
+        memcpy(fn->builder.proto.upvalueDescs, fn->upvalues,
+            (size_t)fn->upvalueCount * sizeof(*fn->upvalues));
+        fn->builder.proto.upvalueCount = fn->upvalueCount;
+      }
+    }
+    if (c->sticky == MS_OK) {
+      fn->builder.proto.localCount = fn->scope.localMax;
+      fn->builder.proto.stackSize = fn->stackMax;
+      MsResult result = msProtoBuild(&fn->builder, &proto);
+      if (result != MS_OK) {
+        msCompilerSyncBuilder(c);
+      }
     }
   }
   if (c->sticky == MS_OK) {

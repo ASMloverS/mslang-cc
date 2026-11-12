@@ -39,7 +39,7 @@ Run all commands from the worktree root. All build output stays under `build/`; 
 - Modify: `CMakeLists.txt`, `src/vm/ms_proto.h`, `src/vm/ms_proto.c`, `src/vm/ms_function.h`, `src/vm/ms_function.c`, `src/vm/ms_vm.h`, `src/vm/ms_vm.c`, `src/compiler/ms_compiler.c`
 - Test: `tests/c/test_proto.c`, `tests/c/test_compiler.c`
 
-- [ ] **Step 1: Configure the isolated build and establish a clean baseline**
+- [x] **Step 1: Configure the isolated build and establish a clean baseline**
 
 Run:
 
@@ -50,9 +50,9 @@ ctest --test-dir build --output-on-failure
 python run_tests.py
 ```
 
-Expected: the existing 14 CTests and every pre-task-14 MS script pass. Record the script count in this plan before changing behavior.
+Verified: the existing 14 CTests and all 84 pre-task-14 MS scripts pass.
 
-- [ ] **Step 2: Write the basic closure fixtures**
+- [x] **Step 2: Write the basic closure fixtures**
 
 Create `read_capture.ms`:
 
@@ -138,7 +138,7 @@ assert(getter() == 11)
 print("shared capture ok")
 ```
 
-- [ ] **Step 3: Verify the basic fixtures are red**
+- [x] **Step 3: Verify the basic fixtures are red**
 
 Run:
 
@@ -151,7 +151,7 @@ python run_tests.py --filter 'closures/shared_capture.ms'
 
 Expected: all four fail during compilation with `error E310: upvalue capture belongs to task 14`.
 
-- [ ] **Step 4: Add upvalue structures, ownership, and Proto metadata**
+- [x] **Step 4: Add upvalue structures, ownership, and Proto metadata**
 
 Create `ms_upvalue.h` with guard `MSLANG_SRC_VM_MS_UPVALUE_H_`, self-contained `<stdint.h>` and `<mslang/state.h>` includes, and these declarations:
 
@@ -194,7 +194,7 @@ MS_ASSERT_TRUE(b.proto.upvalueDescs == NULL);
 MS_ASSERT_EQ(0, b.proto.upvalueCount);
 ```
 
-- [ ] **Step 5: Resolve direct outer locals and emit upvalue operations**
+- [x] **Step 5: Resolve direct outer locals and emit upvalue operations**
 
 Add fixed-capacity descriptor storage to `MsFuncCtx`, using `MS_SCOPE_MAX_LOCALS` as the 256-entry limit:
 
@@ -216,7 +216,7 @@ Copy the completed descriptor array into `builder.proto.upvalueDescs` with `msAl
 
 Replace `Compiler.OuterLocalReportsE310` with a positive test that compiles the same source and asserts `MS_OK`, one child descriptor `{1, 0}`, and `LOAD_UPVAL` in the child. Update its test-table name accordingly.
 
-- [ ] **Step 6: Execute upvalue opcodes and close returned frames**
+- [x] **Step 6: Execute upvalue opcodes and close returned frames**
 
 Add `LOAD_UPVAL`, `STORE_UPVAL`, and `CLOSE_UPVALS` dispatch with index/stack validation matching LOCAL operations. LOAD pushes `*frame->upvalues[index]->location`; STORE pops into that location; CLOSE calls `msUpvalueClose(co, co->stack + frame->baseIndex + msOpDecodeA(instr))` after validating the local slot.
 
@@ -224,7 +224,7 @@ Extend MAKE handling to allocate `proto->upvalueCount` pointers, capture `{1,ind
 
 Call `msUpvalueClose(co, co->stack + frame->baseIndex)` inside `msVmReturnValue` before changing `stackTop` or `frameCount`. Add the same close to `msCoroutineDestroy` for every live frame before freeing its stack. Preserve the existing function-to-frame upvalue borrowing already present in push and tail-call setup.
 
-- [ ] **Step 7: Build and verify basic closures**
+- [x] **Step 7: Build and verify basic closures**
 
 Run:
 

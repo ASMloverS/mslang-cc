@@ -164,6 +164,8 @@ MS_TEST(proto, builderInitZeroed) {
   MS_ASSERT_EQ(0, b.proto.stackSize);
   MS_ASSERT_TRUE(b.proto.paramNames == NULL);
   MS_ASSERT_EQ(0, b.proto.defaultCount);
+  MS_ASSERT_TRUE(b.proto.upvalueDescs == NULL);
+  MS_ASSERT_EQ(0, b.proto.upvalueCount);
   MS_ASSERT_TRUE(b.proto.name == NULL);
   MS_ASSERT_TRUE(b.proto.sourceFile == NULL);
   MS_ASSERT_TRUE(!b.proto.isAsync);
@@ -773,6 +775,7 @@ MS_TEST(proto, dumpGolden) {
       "name=-\n"
       "sourceFile=-\n"
       "params=2 locals=4 stack=8 flags=varargs\n"
+      "upvalues[0]:\n"
       "code[4]:\n"
       "0000 MS_OP_LOAD_CONST A=0 Bx=0\n"
       "0001 MS_OP_JUMP sAx=1\n"
@@ -885,6 +888,7 @@ MS_TEST(proto, dumpFlagsAndNamedProto) {
       "name=#name\n"
       "sourceFile=#file\n"
       "params=0 locals=0 stack=0 flags=async,varargs,kwargs\n"
+      "upvalues[0]:\n"
       "code[1]:\n"
       "0000 MS_OP_RETURN A=0 Bx=0\n"
       "consts[0]:\n"
