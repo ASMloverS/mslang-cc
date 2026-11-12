@@ -40,6 +40,7 @@ struct MsProto* msFunctionProto(const struct MsObject* fn);
 MsCFunction msAsCFunction(const struct MsObject* fn);
 // Transfers ownership of the defaults array to fn; heap objects remain borrowed.
 void msFunctionAttachDefaults(struct MsFunction* fn, struct MsObject** defaults, int defaultsLen);
+void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues, int upvalueCount);
 MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
     const struct MsCallArgs* args, struct MsObject** slots);
 bool msFunctionIsCallable(const struct MsObject* obj);

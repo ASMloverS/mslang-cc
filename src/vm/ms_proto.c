@@ -117,6 +117,7 @@ static void msProtoReleaseContents(struct MsProto* proto) {
   msFree(proto->tryBlocks);
   msFree(proto->lines);
   msFree(proto->paramNames);
+  msFree(proto->upvalueDescs);
 }
 
 int msProtoAddConst(struct MsProtoBuilder* b, struct MsObject* value) {
@@ -242,7 +243,9 @@ MsResult msProtoBuild(struct MsProtoBuilder* b, struct MsProto** out) {
   if (!msProtoShrinkArray((void**)&b->proto.code, b->proto.codeLen, sizeof(uint32_t))
       || !msProtoShrinkArray((void**)&b->proto.consts, b->proto.constsLen, sizeof(struct MsObject*))
       || !msProtoShrinkArray((void**)&b->proto.tryBlocks, b->proto.tryBlocksLen, sizeof(struct MsTryBlock))
-      || !msProtoShrinkArray((void**)&b->proto.lines, b->proto.linesLen, sizeof(struct MsLineEntry))) {
+      || !msProtoShrinkArray((void**)&b->proto.lines, b->proto.linesLen, sizeof(struct MsLineEntry))
+      || !msProtoShrinkArray((void**)&b->proto.upvalueDescs, b->proto.upvalueCount,
+          sizeof(struct MsUpvalueDesc))) {
     b->error = MS_ERROR_OOM;
     return MS_ERROR_OOM;
   }
@@ -323,6 +326,11 @@ void msProtoDump(const struct MsProto* proto, FILE* out) {
     fprintf(out, "-");
   }
   fprintf(out, "\n");
+  fprintf(out, "upvalues[%d]:\n", proto->upvalueCount);
+  for (int i = 0; i < proto->upvalueCount; ++i) {
+    fprintf(out, "inStack=%u index=%u\n", (unsigned)proto->upvalueDescs[i].inStack,
+        (unsigned)proto->upvalueDescs[i].index);
+  }
   fprintf(out, "code[%d]:\n", proto->codeLen);
   for (int pc = 0; pc < proto->codeLen; ++pc) {
     uint32_t instr = proto->code[pc];

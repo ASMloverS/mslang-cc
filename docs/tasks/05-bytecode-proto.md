@@ -28,6 +28,7 @@
 
 1. **`MsProto` 的对象头以内部标签形式落地。** 按 `docs/tasks/README.md` 的编号依赖规则，任务 05 不得依赖任务 06，首版按纯数据制品交付；任务 07 落地时已在结构体首部补回 §2.1 的 `struct MsObjectHeader header`，`header.tag` 取内部标签 `MS_TYPE_PROTO`（位于 `MS_TYPE_COUNT` 之后，见任务 06「类型标签与标记色」）。Proto 仍经 `msAlloc` 分配、`msProtoFree` 释放，**不链入 `MsHeap` 全对象链表、不经 `msObjectAlloc` 分配**，所有权在编译器与 `MsState` 之间显式移交（见「详细设计·与对象模型的衔接」）。
 2. **规范未给出 `tryBlocks` / `lines` 的长度字段。** 仅有指针无法界定数组，本任务补充 `tryBlocksLen` / `linesLen` 两个 `int` 字段，实现时与任务 08 文档对齐。
+3. **任务 14 增补 upvalue 描述符。** `MsProto` 后续追加 `upvalueDescs` / `upvalueCount`；每个描述符以 `inStack` 区分捕获外层局部槽与转发外层 upvalue，以 `index` 记录对应下标。数组由 Proto 拥有并随构建器定稿移交、由 `msProtoFree` 释放，详见 [14 闭包与 upvalue](14-closures.md)。
 
 另注：§2.2 的代表性清单按类别展开为 82 条（算术类的 `BITAND/OR/XOR/SHL/SHR/INVERT` 展开为 6 条），略超「80 条以内」的目标。本任务以枚举为唯一事实源：v0.1 子集 63 条为硬约束；全集以 ≤80 为 v1.0 冻结前的软目标，若超限优先合并 `MS_OP_SELECT_ADD_RECV/ADD_SEND` 或下封 `MS_OP_CMP_CHAIN`（见「v0.1 指令子集」）。
 
@@ -148,7 +149,7 @@ v0.1 子集共 63 条（枚举中标注 v0.1 的全部条目），格式与操�
 | | `CALL_KW` | ABC | `A` = 位置参数个数，`Bx` = 关键字名表的常量池下标 |
 | | `LOAD_METHOD` | ABC | `Bx` = 方法名的常量池下标（压入方法与接收者） |
 | | `RETURN` | ABC | 无（返回值在栈顶，编译器保证空栈时补 nil） |
-| 函数/类 | `MAKE_FUNCTION` `MAKE_LAMBDA` | ABC | `Bx` = 子 Proto 的常量池下标（upvalue 自栈弹出） |
+| 函数/类 | `MAKE_FUNCTION` `MAKE_LAMBDA` | ABC | `Bx` = 子 Proto 的常量池下标（默认值自栈弹出；upvalue 按子 Proto 描述符装配） |
 | | `MAKE_CLASS` | ABC | `Bx` = 类名的常量池下标（方法表自栈弹出） |
 | 属性 | `GET_ATTR` `SET_ATTR` `DEL_ATTR` | ABC | `Bx` = 属性名的常量池下标 |
 | 迭代 | `GET_ITER` | ABC | 无（弹可迭代对象压迭代器） |

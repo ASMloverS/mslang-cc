@@ -38,6 +38,8 @@ struct MsLoopContext {
   struct MsJumpPatchList breaks;
   struct MsJumpPatchList continues;
   bool continueIsHead;
+  int scopeDepth;
+  int breakScopeDepth;
 };
 
 struct MsFuncCtx {
@@ -46,6 +48,8 @@ struct MsFuncCtx {
   const struct MsAst* funcNode;
   const struct MsAst* currentNode;
   struct MsScopeCtx scope;
+  struct MsUpvalueDesc upvalues[MS_SCOPE_MAX_LOCALS];
+  int upvalueCount;
   struct MsGlobalDecl* pendingGlobalDecls;
   struct MsLoopContext* loops;
   int loopDepth;
@@ -196,7 +200,8 @@ static bool msCompilerPatchListAppend(struct MsCompiler* c, struct MsJumpPatchLi
   return true;
 }
 
-static bool msCompilerLoopEnter(struct MsCompiler* c, int loopHead, bool continueIsHead) {
+static bool msCompilerLoopEnter(struct MsCompiler* c, int loopHead, bool continueIsHead,
+    int breakScopeDepth) {
   struct MsFuncCtx* fn = c->fn;
   if (fn->loopDepth == fn->loopCap) {
     if (fn->loopCap > INT_MAX / 2) {
@@ -220,6 +225,8 @@ static bool msCompilerLoopEnter(struct MsCompiler* c, int loopHead, bool continu
   memset(loop, 0, sizeof(*loop));
   loop->loopHead = loopHead;
   loop->continueIsHead = continueIsHead;
+  loop->scopeDepth = fn->scope.scopeDepth;
+  loop->breakScopeDepth = breakScopeDepth;
   return true;
 }
 
@@ -248,8 +255,19 @@ static void msCompilerLoopLeave(struct MsCompiler* c, int exitJump, int expected
   --fn->loopDepth;
 }
 
+static void msCompilerEmitCloseUpvalsToDepth(struct MsCompiler* c, int targetDepth) {
+  for (int depth = c->fn->scope.scopeDepth; depth > targetDepth; --depth) {
+    int capturedBase = msScopeCapturedBaseAtDepth(&c->fn->scope, depth);
+    if (capturedBase >= 0) {
+      msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
+    }
+  }
+}
+
 static void msCompilerCompileBreak(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
+  struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  msCompilerEmitCloseUpvalsToDepth(c, loop->breakScopeDepth);
   int jump = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
   msCompilerPatchListAppend(c, &c->fn->loops[c->fn->loopDepth - 1].breaks, jump);
 }
@@ -257,6 +275,7 @@ static void msCompilerCompileBreak(struct MsCompiler* c) {
 static void msCompilerCompileContinue(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  msCompilerEmitCloseUpvalsToDepth(c, loop->scopeDepth);
   if (loop->continueIsHead) {
     msCompilerEmitBackEdge(c, loop->loopHead);
   } else {
@@ -1140,6 +1159,41 @@ static int msCompilerResolveLocalInFunc(const struct MsFuncCtx* fn, const struct
   return msScopeResolveLocal(&fn->scope, name);
 }
 
+static int msCompilerAddUpvalue(struct MsCompiler* c, struct MsFuncCtx* fn,
+    uint8_t inStack, uint16_t index) {
+  for (int i = 0; i < fn->upvalueCount; ++i) {
+    if (fn->upvalues[i].inStack == inStack && fn->upvalues[i].index == index) {
+      return i;
+    }
+  }
+  if (fn->upvalueCount >= MS_SCOPE_MAX_LOCALS) {
+    msCompilerFail(c, fn->currentNode, MS_ERROR_SYNTAX, 306, "too many upvalues");
+    return -1;
+  }
+  int slot = fn->upvalueCount++;
+  fn->upvalues[slot].inStack = inStack;
+  fn->upvalues[slot].index = index;
+  return slot;
+}
+
+static int msCompilerResolveUpvalue(struct MsCompiler* c, struct MsFuncCtx* fn,
+    const struct MsString* name) {
+  struct MsFuncCtx* parent = fn->parent;
+  if (parent == NULL) {
+    return -1;
+  }
+  int parentSlot = msCompilerResolveLocalInFunc(parent, name);
+  if (parentSlot >= 0) {
+    parent->scope.locals[parentSlot].isCaptured = true;
+    return msCompilerAddUpvalue(c, fn, 1, (uint16_t)parentSlot);
+  }
+  int parentUpvalue = msCompilerResolveUpvalue(c, parent, name);
+  if (parentUpvalue < 0) {
+    return -1;
+  }
+  return msCompilerAddUpvalue(c, fn, 0, (uint16_t)parentUpvalue);
+}
+
 static MsResolveKind msCompilerResolveName(struct MsCompiler* c, const struct MsString* name, int* slot) {
   *slot = msCompilerResolveLocalInFunc(c->fn, name);
   if (*slot >= 0) {
@@ -1148,10 +1202,9 @@ static MsResolveKind msCompilerResolveName(struct MsCompiler* c, const struct Ms
   if (msScopeIsMarkedGlobal(&c->fn->scope, name)) {
     return MS_RESOLVE_GLOBAL;
   }
-  for (struct MsFuncCtx* parent = c->fn->parent; parent != NULL; parent = parent->parent) {
-    if (msCompilerResolveLocalInFunc(parent, name) >= 0) {
-      return MS_RESOLVE_UPVALUE;
-    }
+  *slot = msCompilerResolveUpvalue(c, c->fn, name);
+  if (*slot >= 0 || c->sticky != MS_OK) {
+    return MS_RESOLVE_UPVALUE;
   }
   return MS_RESOLVE_GLOBAL;
 }
@@ -1195,6 +1248,10 @@ static void msCompilerPushScope(struct MsCompiler* c) {
 }
 
 static void msCompilerPopScope(struct MsCompiler* c) {
+  int capturedBase = msScopeCapturedBaseAtDepth(&c->fn->scope, c->fn->scope.scopeDepth);
+  if (capturedBase >= 0) {
+    msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
+  }
   msScopeEndBlock(&c->fn->scope);
 }
 
@@ -1206,8 +1263,7 @@ static void msCompilerEmitLoadName(struct MsCompiler* c, struct MsString* name) 
     return;
   }
   if (kind == MS_RESOLVE_UPVALUE) {
-    msCompilerReport(c, c->fn->currentNode, 310, "upvalue capture belongs to task 14");
-    msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+    msCompilerEmitABC(c, MS_OP_LOAD_UPVAL, (uint8_t)slot, 0, 1);
     return;
   }
   int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
@@ -1226,13 +1282,7 @@ static void msCompilerEmitStoreName(struct MsCompiler* c, struct MsString* name)
     return;
   }
   if (kind == MS_RESOLVE_UPVALUE) {
-    msCompilerReport(c, c->fn->currentNode, 310, "upvalue capture belongs to task 14");
-    int saved = c->fn->scope.localCount;
-    int discard = msCompilerAllocHiddenLocal(c);
-    if (discard >= 0) {
-      msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)discard, 0, -1);
-    }
-    c->fn->scope.localCount = saved;
+    msCompilerEmitABC(c, MS_OP_STORE_UPVAL, (uint8_t)slot, 0, -1);
     return;
   }
   int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
@@ -1519,7 +1569,7 @@ static void msCompilerCompileIf(struct MsCompiler* c, const struct MsAst* node) 
 static void msCompilerCompileWhile(struct MsCompiler* c, const struct MsAst* node) {
   int baseDepth = c->fn->stackDepth;
   int loopHead = msCompilerCurrentPc(c);
-  if (!msCompilerLoopEnter(c, loopHead, true)) {
+  if (!msCompilerLoopEnter(c, loopHead, true, c->fn->scope.scopeDepth)) {
     return;
   }
   msCompilerCompileExpr(c, node->as.whileStmt.cond);
@@ -1534,7 +1584,7 @@ static void msCompilerCompileWhile(struct MsCompiler* c, const struct MsAst* nod
 static void msCompilerCompileBareFor(struct MsCompiler* c, const struct MsAst* node) {
   int baseDepth = c->fn->stackDepth;
   int loopHead = msCompilerCurrentPc(c);
-  if (!msCompilerLoopEnter(c, loopHead, true)) {
+  if (!msCompilerLoopEnter(c, loopHead, true, c->fn->scope.scopeDepth)) {
     return;
   }
   msCompilerCompileStmt(c, node->as.forStmt.body);
@@ -1559,7 +1609,7 @@ static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node)
   }
   msCompilerCompileStmt(c, node->as.forStmt.init);
   int loopHead = msCompilerCurrentPc(c);
-  if (!msCompilerLoopEnter(c, loopHead, false)) {
+  if (!msCompilerLoopEnter(c, loopHead, false, c->fn->scope.scopeDepth - 1)) {
     msCompilerPopScope(c);
     return;
   }
@@ -1571,8 +1621,8 @@ static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node)
   msCompilerCompileStmt(c, node->as.forStmt.post);
   msProtoSetLine(&c->fn->builder, node->line);
   msCompilerEmitBackEdge(c, loopHead);
-  msCompilerLoopLeave(c, exitJump, baseDepth);
   msCompilerPopScope(c);
+  msCompilerLoopLeave(c, exitJump, baseDepth);
 }
 
 static void msCompilerCompileGlobal(struct MsCompiler* c, const struct MsAst* node) {
@@ -1744,11 +1794,23 @@ static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
       msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
       msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
     }
-    fn->builder.proto.localCount = fn->scope.localMax;
-    fn->builder.proto.stackSize = fn->stackMax;
-    MsResult result = msProtoBuild(&fn->builder, &proto);
-    if (result != MS_OK) {
-      msCompilerSyncBuilder(c);
+    if (fn->upvalueCount > 0) {
+      fn->builder.proto.upvalueDescs = msAlloc((size_t)fn->upvalueCount * sizeof(*fn->upvalues));
+      if (fn->builder.proto.upvalueDescs == NULL) {
+        msCompilerFail(c, fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+      } else {
+        memcpy(fn->builder.proto.upvalueDescs, fn->upvalues,
+            (size_t)fn->upvalueCount * sizeof(*fn->upvalues));
+        fn->builder.proto.upvalueCount = fn->upvalueCount;
+      }
+    }
+    if (c->sticky == MS_OK) {
+      fn->builder.proto.localCount = fn->scope.localMax;
+      fn->builder.proto.stackSize = fn->stackMax;
+      MsResult result = msProtoBuild(&fn->builder, &proto);
+      if (result != MS_OK) {
+        msCompilerSyncBuilder(c);
+      }
     }
   }
   if (c->sticky == MS_OK) {

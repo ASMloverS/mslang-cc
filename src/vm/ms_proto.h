@@ -9,6 +9,7 @@
 
 #include "object/ms_object.h"
 #include "vm/ms_opcode.h"
+#include "vm/ms_upvalue.h"
 
 // The name and source file fields are pointers only.
 struct MsString;
@@ -47,6 +48,8 @@ struct MsProto {
   bool hasKwArgs;
   struct MsString** paramNames;
   int defaultCount;
+  struct MsUpvalueDesc* upvalueDescs;
+  int upvalueCount;
 };
 
 struct MsProtoBuilder {

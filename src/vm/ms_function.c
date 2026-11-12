@@ -6,6 +6,7 @@
 #include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
+#include "vm/ms_upvalue.h"
 
 struct MsObject* msNewFunction(MsState* L, struct MsProto* proto) {
   if (proto == NULL) {
@@ -66,6 +67,18 @@ void msFunctionAttachDefaults(struct MsFunction* fn, struct MsObject** defaults,
   MS_ASSERT(fn->defaultsLen == 0);
   fn->defaults = defaults;
   fn->defaultsLen = defaultsLen;
+}
+
+void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues, int upvalueCount) {
+  MS_ASSERT(fn != NULL);
+  MS_ASSERT(fn->proto != NULL);
+  MS_ASSERT(upvalueCount >= 0);
+  MS_ASSERT(upvalueCount == fn->proto->upvalueCount);
+  MS_ASSERT(upvalueCount == 0 || upvalues != NULL);
+  MS_ASSERT(fn->upvalues == NULL);
+  MS_ASSERT(fn->upvalueCount == 0);
+  fn->upvalues = upvalues;
+  fn->upvalueCount = upvalueCount;
 }
 
 #define MS_FUNCTION_MAX_PARAMS 256
@@ -223,4 +236,10 @@ void msFunctionReleaseStorage(struct MsFunction* fn) {
   msFree(fn->defaults);
   fn->defaults = NULL;
   fn->defaultsLen = 0;
+  for (int i = 0; i < fn->upvalueCount; ++i) {
+    msUpvalueUnref(fn->upvalues[i]);
+  }
+  msFree(fn->upvalues);
+  fn->upvalues = NULL;
+  fn->upvalueCount = 0;
 }

@@ -37,7 +37,7 @@
 2. **多值 `return` 打包为 list。** 规范只给了 `return exprList` 语法，未定运行时表示。v0.1 编译为 `BUILD_LIST n` + `RETURN`，调用方经解包赋值（`a, b = f()`）拆开；任务 32 后改为 `BUILD_TUPLE`。
 3. **默认参数必须集中在普通参数尾部**（无默认值参数不得出现在有默认值参数之后）。EBNF 未强制，但「跳过中间参数按名绑定」语义复杂且无收益，对齐 Python；编译器在生成期检查，违例报编译错误（错误码以任务 07 的错误码表定名为准）。
 4. **`CALL_KW` 的关键字名表是常量池中的字符串 list 对象**，元素顺序与栈上关键字值一一对应；任务 05 只说「名字表」，此处定稿。
-5. **`MsProto` 增补 `paramNames` 与 `defaultCount` 两个字段**（任务 05 结构的扩展，见「详细设计」第 2 节）；任务 14 将再增 `upvalueCount`。实现时与任务 05 代码对齐。
+5. **`MsProto` 增补 `paramNames` 与 `defaultCount` 两个字段**（任务 05 结构的扩展，见「详细设计」第 2 节）；任务 14 随后增补 `upvalueDescs` / `upvalueCount`。实现时与任务 05 代码对齐。
 6. **嵌套函数引用外层局部变量暂为编译错误。** 名字解析的「闭包外层」段依赖 upvalue（任务 14）；本任务中嵌套函数只可引用自身局部与模块全局，编译器解析到外层局部名时报编译错误并在任务 14 解除。
 
 任务 08 已定名并提供 `msNewFunction`/`msNewCFunction`、`struct MsCoroutine` 的帧栈字段与 `msVmPushFrame` 等帧原语，本任务必须复用。`msNewList`/`msListAppend`/`msNewDict`/`msDictSet`、编译器入口 `struct MsCompiler` 及其发射助手仍以对应任务文档定名为准。
@@ -65,7 +65,7 @@ struct MsFunction {
 };
 
 // Creates a function object wrapping proto with empty defaults/upvalues.
-// The MAKE_FUNCTION/MAKE_LAMBDA handler attaches popped arrays right after.
+// The MAKE_FUNCTION/MAKE_LAMBDA handler attaches defaults and assembled upvalues.
 MsObject* msNewFunction(MsState* L, struct MsProto* proto);
 
 // Hands ownership of the popped definition-site defaults array to fn
@@ -163,13 +163,13 @@ callee 为 `MS_TYPE_C_FUNCTION` 时不建帧，VM 为每次回调分配独立的
 
 ### 6. 默认参数：定义时求值与共享语义
 
-- 默认值表达式由编译器生成在**外层 Proto 的定义点**（`MAKE_FUNCTION` 之前），按声明顺序求值并压栈；`MAKE_FUNCTION` 弹出 `proto->defaultCount` 个值（其下若有 upvalue 则先弹 upvalue，本任务 `upvalueCount` 恒 0），装配进 `MsFunction.defaults`。定义点语义保证「函数对象存在时默认值已固定」，与 Python 的 `__defaults__` 一致。
+- 默认值表达式由编译器生成在**外层 Proto 的定义点**（`MAKE_FUNCTION` 之前），按声明顺序求值并压栈；`MAKE_FUNCTION` 只弹出 `proto->defaultCount` 个默认值并装配进 `MsFunction.defaults`。任务 14 的 upvalue 不经求值栈传递，而是按子 Proto 的 `upvalueDescs` 装配。定义点语义保证「函数对象存在时默认值已固定」，与 Python 的 `__defaults__` 一致。
 - 绑定时 `slots[i] = defaults[...]` 直接引用同一对象，**不复制**：可变默认值（list/dict）在多次调用间共享，函数体内对其原地修改会累积——这是规范明示的陷阱（03-syntax §4），脚本测试须固化该行为（见测试方案）。
-- `MAKE_FUNCTION` 栈布局（d = `defaultCount`，u = `upvalueCount` = 0）：
+- `MAKE_FUNCTION` 栈布局（d = `defaultCount`）：
 
 ```
 ... | default0 | ... | default(d-1) |  ← 栈顶（定义点按声明序压入）
-执行后：弹出 d + u 个值，压入新 MsFunction 对象
+执行后：弹出 d 个默认值，压入新 MsFunction 对象；upvalue 由描述符另行装配
 ```
 
 - `MAKE_LAMBDA` 语义与 `defaultCount == 0` 的 `MAKE_FUNCTION` 完全相同；保留独立操作码仅为转储/诊断可区分（任务 05 已定枚举，本任务不合并）。

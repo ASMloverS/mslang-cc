@@ -881,20 +881,78 @@ MS_TEST(compiler, requiredParamAfterDefaultIsRejected) {
   msTestFixtureDestroy(&fix);
 }
 
-MS_TEST(compiler, outerLocalReportsE310) {
+MS_TEST(compiler, outerLocalCompilesUpvalue) {
   MsTestFixture fix;
   msTestCompile(&fix, "func outer() { x := 1; func inner() { return x; } }", MS_COMPILE_DEFAULT);
-  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
-  MS_ASSERT_TRUE(fix.proto == NULL);
-  const struct MsDiag* diag = NULL;
-  if (msDiagListCount(&fix.diags) > 0) {
-    diag = msDiagListAt(&fix.diags, 0);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  const struct MsProto* inner = outer != NULL ? msProtoConstProto(outer, 1) : NULL;
+  MS_ASSERT_TRUE(inner != NULL);
+  if (inner != NULL) {
+    MS_ASSERT_EQ(1, inner->upvalueCount);
+    MS_ASSERT_TRUE(inner->upvalueDescs != NULL);
+    if (inner->upvalueDescs != NULL) {
+      MS_ASSERT_EQ(1, inner->upvalueDescs[0].inStack);
+      MS_ASSERT_EQ(0, inner->upvalueDescs[0].index);
+    }
+    static const MsOpCode expected[] = {MS_OP_LOAD_UPVAL, MS_OP_RETURN};
+    msTestAssertOps(inner, expected, sizeof(expected) / sizeof(expected[0]));
   }
-  MS_ASSERT_TRUE(diag != NULL);
-  if (diag != NULL) {
-    MS_ASSERT_EQ(310, (long long)diag->code);
-    MS_ASSERT_EQ(1, (long long)diag->line);
-    MS_ASSERT_EQ(46, (long long)diag->column);
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, nestedOuterLocalForwardsUpvalue) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func outer() { x := 1; func middle() { func inner() { return x; } } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  const struct MsProto* middle = outer != NULL ? msProtoConstProto(outer, 1) : NULL;
+  const struct MsProto* inner = middle != NULL ? msProtoConstProto(middle, 0) : NULL;
+  MS_ASSERT_TRUE(middle != NULL && inner != NULL);
+  if (middle != NULL && inner != NULL) {
+    MS_ASSERT_EQ(1, middle->upvalueCount);
+    MS_ASSERT_EQ(1, inner->upvalueCount);
+    MS_ASSERT_TRUE(middle->upvalueDescs != NULL && inner->upvalueDescs != NULL);
+    if (middle->upvalueDescs != NULL && inner->upvalueDescs != NULL) {
+      MS_ASSERT_EQ(1, middle->upvalueDescs[0].inStack);
+      MS_ASSERT_EQ(0, middle->upvalueDescs[0].index);
+      MS_ASSERT_EQ(0, inner->upvalueDescs[0].inStack);
+      MS_ASSERT_EQ(0, inner->upvalueDescs[0].index);
+    }
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, capturedBlockEmitsClose) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func outer() { if true { x := 1; func inner() { return x; } } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(outer != NULL);
+  bool foundClose = false;
+  if (outer != NULL) {
+    for (int pc = 0; pc < outer->codeLen; ++pc) {
+      uint32_t instr = msTestCodeAt(outer, pc);
+      if (msOpDecodeOp(instr) == MS_OP_CLOSE_UPVALS) {
+        foundClose = true;
+        MS_ASSERT_EQ(0, msOpDecodeA(instr));
+      }
+    }
+  }
+  MS_ASSERT_TRUE(foundClose);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "func outer() { if true { x := 1; func inner() { return 1; } } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(outer != NULL);
+  if (outer != NULL) {
+    for (int pc = 0; pc < outer->codeLen; ++pc) {
+      MS_ASSERT_TRUE(msOpDecodeOp(msTestCodeAt(outer, pc)) != MS_OP_CLOSE_UPVALS);
+    }
   }
   msTestFixtureDestroy(&fix);
 }
@@ -1412,7 +1470,9 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.AsyncFlagIsPreserved", testcompilerasyncFlagIsPreserved},
   {"Compiler.DefaultAndVariadicParamMetadata", testcompilerdefaultAndVariadicParamMetadata},
   {"Compiler.RequiredParamAfterDefaultIsRejected", testcompilerrequiredParamAfterDefaultIsRejected},
-  {"Compiler.OuterLocalReportsE310", testcompilerouterLocalReportsE310},
+  {"Compiler.OuterLocalCompilesUpvalue", testcompilerouterLocalCompilesUpvalue},
+  {"Compiler.NestedOuterLocalForwardsUpvalue", testcompilernestedOuterLocalForwardsUpvalue},
+  {"Compiler.CapturedBlockEmitsClose", testcompilercapturedBlockEmitsClose},
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},

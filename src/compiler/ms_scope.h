@@ -40,6 +40,7 @@ void msScopeEndBlock(struct MsScopeCtx* ctx);
 int msScopeDeclareLocal(struct MsScopeCtx* ctx, struct MsString* name);
 int msScopeAllocHiddenLocal(struct MsScopeCtx* ctx);
 int msScopeResolveLocal(const struct MsScopeCtx* ctx, const struct MsString* name);
+int msScopeCapturedBaseAtDepth(const struct MsScopeCtx* ctx, int depth);
 bool msScopeHasLocalAtDepth(const struct MsScopeCtx* ctx, const struct MsString* name);
 MsResult msScopeMarkGlobal(struct MsScopeCtx* ctx, struct MsString* name);
 bool msScopeIsMarkedGlobal(const struct MsScopeCtx* ctx, const struct MsString* name);
