@@ -117,12 +117,14 @@ static MsResult msVmEnsureStack(MsState* L, struct MsCoroutine* co, int needed) 
   if ((size_t)newCap > SIZE_MAX / sizeof(*co->stack)) {
     return msVmOom(L);
   }
-  struct MsObject** stack = msRealloc(co->stack, (size_t)newCap * sizeof(*stack));
+  struct MsObject** oldStack = co->stack;
+  struct MsObject** stack = msRealloc(oldStack, (size_t)newCap * sizeof(*stack));
   if (stack == NULL) {
     return msVmOom(L);
   }
   co->stack = stack;
   co->stackCap = newCap;
+  msUpvalueFixStack(co, oldStack);
   return MS_OK;
 }
 
@@ -299,6 +301,7 @@ static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
     return result;
   }
 
+  msUpvalueClose(co, co->stack + base);
   if (boundCount > 0) {
     memcpy(co->stack + base, co->scratch, (size_t)boundCount * sizeof(*co->scratch));
   }

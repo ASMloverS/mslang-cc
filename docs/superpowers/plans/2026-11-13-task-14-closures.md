@@ -579,7 +579,7 @@ git commit -m '✨ feat(closures): close captured block locals'
 - Create: `tests/ms/closures/escape.ms`, `stack_growth.ms`
 - Modify: `src/vm/ms_vm.c`
 
-- [ ] **Step 1: Write escape and relocation fixtures**
+- [x] **Step 1: Write escape and relocation fixtures**
 
 Create `escape.ms`:
 
@@ -641,7 +641,7 @@ assert(STACK_READER() == 43)
 print("stack growth ok")
 ```
 
-- [ ] **Step 2: Verify tail-call and relocation failures**
+- [x] **Step 2: Verify tail-call and relocation failures**
 
 Run:
 
@@ -650,9 +650,9 @@ python run_tests.py --filter 'closures/escape.ms'
 python run_tests.py --filter 'closures/stack_growth.ms'
 ```
 
-Expected: the tail-returned closure observes a reused slot; stack growth produces a wrong value, invalid read, or Debug assertion. Record actual output.
+Verified: `escape.ms` failed its tail-escape assertion; `stack_growth.ms` triggered the Debug open-list teardown assertion.
 
-- [ ] **Step 3: Close before MS tail-frame reuse**
+- [x] **Step 3: Close before MS tail-frame reuse**
 
 In `msVmTailCallFunctionAt`, keep argument binding and `msVmEnsureStack` before teardown so argument pointers are no longer needed and open locations have been relocated. Immediately before copying bound values over the current window, call:
 
@@ -662,7 +662,7 @@ msUpvalueClose(co, co->stack + base);
 
 The shared `msVmReturnValue` close from Task 1 already covers ordinary RETURN and C-function tail returns.
 
-- [ ] **Step 4: Relocate open pointers after stack reallocation**
+- [x] **Step 4: Relocate open pointers after stack reallocation**
 
 In `msVmEnsureStack`, preserve `oldStack = co->stack`; after successful `msRealloc`, assign `co->stack` and `stackCap`, then call:
 
@@ -672,7 +672,7 @@ msUpvalueFixStack(co, oldStack);
 
 Do not compute pointer differences when the list is empty; closed nodes are not linked and must not be adjusted.
 
-- [ ] **Step 5: Verify all exit paths and commit**
+- [x] **Step 5: Verify all exit paths and commit**
 
 Run:
 
