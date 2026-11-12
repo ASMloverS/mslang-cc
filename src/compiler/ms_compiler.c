@@ -1142,8 +1142,8 @@ static int msCompilerResolveLocalInFunc(const struct MsFuncCtx* fn, const struct
   return msScopeResolveLocal(&fn->scope, name);
 }
 
-static int msCompilerAddUpvalue(struct MsCompiler* c, uint8_t inStack, uint16_t index) {
-  struct MsFuncCtx* fn = c->fn;
+static int msCompilerAddUpvalue(struct MsCompiler* c, struct MsFuncCtx* fn,
+    uint8_t inStack, uint16_t index) {
   for (int i = 0; i < fn->upvalueCount; ++i) {
     if (fn->upvalues[i].inStack == inStack && fn->upvalues[i].index == index) {
       return i;
@@ -1159,6 +1159,24 @@ static int msCompilerAddUpvalue(struct MsCompiler* c, uint8_t inStack, uint16_t 
   return slot;
 }
 
+static int msCompilerResolveUpvalue(struct MsCompiler* c, struct MsFuncCtx* fn,
+    const struct MsString* name) {
+  struct MsFuncCtx* parent = fn->parent;
+  if (parent == NULL) {
+    return -1;
+  }
+  int parentSlot = msCompilerResolveLocalInFunc(parent, name);
+  if (parentSlot >= 0) {
+    parent->scope.locals[parentSlot].isCaptured = true;
+    return msCompilerAddUpvalue(c, fn, 1, (uint16_t)parentSlot);
+  }
+  int parentUpvalue = msCompilerResolveUpvalue(c, parent, name);
+  if (parentUpvalue < 0) {
+    return -1;
+  }
+  return msCompilerAddUpvalue(c, fn, 0, (uint16_t)parentUpvalue);
+}
+
 static MsResolveKind msCompilerResolveName(struct MsCompiler* c, const struct MsString* name, int* slot) {
   *slot = msCompilerResolveLocalInFunc(c->fn, name);
   if (*slot >= 0) {
@@ -1167,14 +1185,9 @@ static MsResolveKind msCompilerResolveName(struct MsCompiler* c, const struct Ms
   if (msScopeIsMarkedGlobal(&c->fn->scope, name)) {
     return MS_RESOLVE_GLOBAL;
   }
-  struct MsFuncCtx* parent = c->fn->parent;
-  if (parent != NULL) {
-    int parentSlot = msCompilerResolveLocalInFunc(parent, name);
-    if (parentSlot >= 0) {
-      parent->scope.locals[parentSlot].isCaptured = true;
-      *slot = msCompilerAddUpvalue(c, 1, (uint16_t)parentSlot);
-      return MS_RESOLVE_UPVALUE;
-    }
+  *slot = msCompilerResolveUpvalue(c, c->fn, name);
+  if (*slot >= 0 || c->sticky != MS_OK) {
+    return MS_RESOLVE_UPVALUE;
   }
   return MS_RESOLVE_GLOBAL;
 }

@@ -901,6 +901,29 @@ MS_TEST(compiler, outerLocalCompilesUpvalue) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, nestedOuterLocalForwardsUpvalue) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func outer() { x := 1; func middle() { func inner() { return x; } } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  const struct MsProto* middle = outer != NULL ? msProtoConstProto(outer, 1) : NULL;
+  const struct MsProto* inner = middle != NULL ? msProtoConstProto(middle, 0) : NULL;
+  MS_ASSERT_TRUE(middle != NULL && inner != NULL);
+  if (middle != NULL && inner != NULL) {
+    MS_ASSERT_EQ(1, middle->upvalueCount);
+    MS_ASSERT_EQ(1, inner->upvalueCount);
+    MS_ASSERT_TRUE(middle->upvalueDescs != NULL && inner->upvalueDescs != NULL);
+    if (middle->upvalueDescs != NULL && inner->upvalueDescs != NULL) {
+      MS_ASSERT_EQ(1, middle->upvalueDescs[0].inStack);
+      MS_ASSERT_EQ(0, middle->upvalueDescs[0].index);
+      MS_ASSERT_EQ(0, inner->upvalueDescs[0].inStack);
+      MS_ASSERT_EQ(0, inner->upvalueDescs[0].index);
+    }
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, replPrintsOnlyLastExpression) {
   MsTestFixture fix;
   msTestCompile(&fix, "1; 2;", MS_COMPILE_REPL);
@@ -1415,6 +1438,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.DefaultAndVariadicParamMetadata", testcompilerdefaultAndVariadicParamMetadata},
   {"Compiler.RequiredParamAfterDefaultIsRejected", testcompilerrequiredParamAfterDefaultIsRejected},
   {"Compiler.OuterLocalCompilesUpvalue", testcompilerouterLocalCompilesUpvalue},
+  {"Compiler.NestedOuterLocalForwardsUpvalue", testcompilernestedOuterLocalForwardsUpvalue},
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},

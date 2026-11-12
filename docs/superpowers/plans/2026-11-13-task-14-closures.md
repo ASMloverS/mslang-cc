@@ -239,7 +239,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: all four scripts print their `ok` lines, and all CTests pass without Debug assertions or leaks.
 
-- [ ] **Step 8: Commit basic closure execution**
+- [x] **Step 8: Commit basic closure execution**
 
 ```bash
 git add CMakeLists.txt src/compiler src/vm tests/c/test_proto.c tests/c/test_compiler.c tests/ms/closures
@@ -253,7 +253,7 @@ git commit -m '✨ feat(closures): capture and share outer locals'
 - Modify: `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`
 - Test: `tests/c/test_compiler.c`
 
-- [ ] **Step 1: Write nested, lambda, and name-resolution fixtures**
+- [x] **Step 1: Write nested, lambda, and name-resolution fixtures**
 
 Create `nested_chain.ms`:
 
@@ -340,7 +340,7 @@ assert(VALUE == 99)
 print("shadowing ok")
 ```
 
-- [ ] **Step 2: Verify forwarding is red**
+- [x] **Step 2: Verify forwarding is red**
 
 Run:
 
@@ -350,9 +350,9 @@ python run_tests.py --filter 'closures/lambda_capture.ms'
 python run_tests.py --filter 'closures/shadowing.ms'
 ```
 
-Expected: nested capture resolves incorrectly or reports undefined `value`; direct lambda and shadowing cases expose any missing resolution path. Record actual failure output before editing.
+Verified: nested capture failed with E301 for undeclared `value`; direct lambda and shadowing cases already passed using the Task 1 direct-capture path.
 
-- [ ] **Step 3: Implement recursive descriptor forwarding**
+- [x] **Step 3: Implement recursive descriptor forwarding**
 
 Replace direct-only lookup with a recursive helper having this contract:
 
@@ -365,7 +365,7 @@ For `fn->parent == NULL`, return `-1`. If the parent has a matching local, mark 
 
 Extend the compiler C test to compile three levels and assert the middle descriptor is `{1,0}` and the inner descriptor is `{0,0}`.
 
-- [ ] **Step 4: Assemble forwarded upvalues in MAKE**
+- [x] **Step 4: Assemble forwarded upvalues in MAKE**
 
 In the MAKE assembly loop, accept `inStack=0` by validating `index < frame->upvalueCount` and calling:
 
@@ -373,9 +373,9 @@ In the MAKE assembly loop, accept `inStack=0` by validating `index < frame->upva
 upvalues[i] = msUpvalueRef(frame->upvalues[index]);
 ```
 
-Validate every descriptor before or during assembly, keep failure cleanup balanced, and attach the completed array with `msFunctionAttachUpvalues`.
+Verified: the shared MAKE assembly helper implemented in Task 1 already validates and references forwarded entries with `msUpvalueRef`; no additional VM change was needed.
 
-- [ ] **Step 5: Verify nested behavior and commit**
+- [x] **Step 5: Verify nested behavior and commit**
 
 Run:
 
