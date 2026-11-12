@@ -52,7 +52,7 @@
 | ✅ | 11 | v0.1 | [变量与作用域（`:=`/`=`、global）](11-variables-scope.md) |
 | ✅ | 12 | v0.1 | [控制流语句](12-control-flow.md) |
 | ✅ | 13 | v0.1 | [函数与调用](13-functions-calls.md) |
-| ⬜ | 14 | v0.1 | [闭包与 upvalue](14-closures.md) |
+| ✅ | 14 | v0.1 | [闭包与 upvalue](14-closures.md) |
 | ⬜ | 15 | v0.1 | [class 基础（无继承）](15-class-basics.md) |
 | ⬜ | 16 | v0.1 | [容器 list 与 dict](16-containers-list-dict.md) |
 | ⬜ | 17 | v0.1 | [GC 标记-清除](17-gc-mark-sweep.md) |

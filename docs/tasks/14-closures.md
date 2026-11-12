@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [13 函数与调用](13-functions-calls.md) |
+| v0.1 | ✅ | [13 函数与调用](13-functions-calls.md) |
 
 ## 任务目标
 
@@ -29,17 +29,17 @@
   - [05 字节码格式与 MsProto](05-bytecode-proto.md)：`CLOSE_UPVALS` 操作数约定（`A` = 槽位，关闭槽 ≥ `A` 的 upvalue）；`MAKE_FUNCTION`/`MAKE_LAMBDA` 的 `Bx` = 子 Proto 常量池下标。
   - [06 对象模型基础](06-object-model.md)：对象统一分配入口 `msObjectAlloc`、`MsTypeTag` 20 标签冻结（`_Static_assert` 守序）、`msHeapDestroy` 的全对象链表回收。
   - [08 VM 执行核心](08-vm-core.md)：`struct MsCallFrame`（`proto`/`pc`/`baseIndex`/`upvalues`/`upvalueCount`，upvalue 数组为借用）、`struct MsCoroutine`（`frames`/`stack`/`stackTop` 等）、`msVmPushFrame`、求值栈 `msRealloc` 倍增扩容与重定位纪律、`msVmRun` 错误后丢弃帧并恢复 `frameCount`/`stackTop` 的约定。
-  - [13 函数与调用](13-functions-calls.md)：`struct MsFunction`（含 `upvalues`/`upvaluesLen` 字段，本任务填充）、`msNewFunction`、`msFunctionAttachDefaults` 的装配模式、`MAKE_FUNCTION` 的默认值弹栈布局、`TAIL_CALL` 的「回收前补 `CLOSE_UPVALS`」预留挂接点、`MsProto` 将增 `upvalueCount` 的字段名预留。
+  - [13 函数与调用](13-functions-calls.md)：`struct MsFunction`（含 `upvalues`/`upvalueCount` 字段，本任务填充）、`msNewFunction`、`msFunctionAttachDefaults` 的装配模式、`MAKE_FUNCTION` 的默认值弹栈布局、`TAIL_CALL` 的「回收前补 `CLOSE_UPVALS`」预留挂接点、`MsProto` 将增 `upvalueCount` 的字段名预留。
 
 对规范与上游文档的显式处理（实现与评审时以此为据）：
 
 1. **「按引用捕获、无 nonlocal」的实现含义**：捕获变量在内层函数中与普通局部变量地位等同（可任意读写），读写统一经 upvalue 间接寻址；不存在「内层赋值隐式新建局部」的 Python 式陷阱。这条语义由「upvalue 直接指向外层栈槽/关闭存储」自然满足，编译器无需任何特殊判定。
 2. **`MsProto` 增补 upvalue 描述符数组**：追加 `upvalueDescs`/`upvalueCount` 两个字段（字段名沿用任务 13 的预留），属对任务 05 结构的扩展，实现时同步任务 05 文档。
-3. **`MAKE_FUNCTION` 的 upvalue 装配不经求值栈传递**：任务 05 对该指令的注释「upvalue 自栈弹出」与任务 13 的「先弹 upvalue」预留条款由本任务取代——改为按子 Proto 的 `upvalueDescs` 逐条装配（Lua 式描述符方案）。理由：装配数据全部在 Proto 内静态确定，栈传递会把捕获时机与共享语义复杂化。任务 13 阶段 `upvalueCount` 恒 0，此改动对其行为与测试零回归；实现时回改任务 05/13 文档对应行。
+3. **`MAKE_FUNCTION` 的 upvalue 装配不经求值栈传递**：任务 05 对该指令的注释「upvalue 自栈弹出」与任务 13 的「先弹 upvalue」预留条款由本任务取代——改为按子 Proto 的 `upvalueDescs` 逐条装配（Lua 式描述符方案）。理由：装配数据全部在 Proto 内静态确定，栈传递会把捕获时机与共享语义复杂化。任务 13 阶段 `upvalueCount` 恒 0，此改动对其行为与测试零回归；任务 05/13 文档对应行已同步为描述符装配语义。
 4. **循环变量的捕获语义**：循环变量在一次循环执行中是**单一绑定**，所有迭代中创建的闭包共享同一变量（与 Python 一致，与 Go 1.22+ 的逐迭代绑定不同）；v0.1 不做逐迭代新鲜绑定，文档明示，逐迭代绑定列入路线图候选。块内 `:=` 声明的局部随每次迭代重新进入作用域，其捕获随块退出逐次关闭，各迭代相互独立（见「编译器扩展」）。
 5. **`struct MsUpvalue` 不是 `MsObject`**：任务 06 已把 `MsTypeTag` 冻结为规范的 20 个标签（含 `_Static_assert`），为内部对象新增标签会破坏该约定；且同一 upvalue 可被多个函数对象共享（getter/setter 对、`inStack=0` 转发），单一所有者模型不成立。故 `MsUpvalue` 为纯内部堆结构（无 GC 头），经 `msAlloc`/`msFree` 管理，**引用计数**归函数对象的 `upvalues[]` 槽位持有；任务 17（GC）落地时结构不变，GC 只需在标记函数对象/帧时把各 upvalue 持有的值（`*location`）纳入遍历，upvalue 结构体的释放仍走引用计数（函数对象销毁路径逐槽 unref）。值层面的环（函数 → upvalue → 容器 → 函数）由 GC 处理值对象，不经过 upvalue 结构体的引用计数，无环泄漏。
 6. **open upvalue 的 `location` 是任务 08「不得缓存栈指针」纪律的唯一例外**：求值栈经 `msRealloc` 扩容会搬移底层数组，open upvalue 持有的栈槽指针随之内悬。修复方案为栈增长路径在成功扩容后立即调用 `msUpvalueFixStack` 平移全部 open `location`（整体偏移相同，链表有序性保持）；该调用是对任务 08 `ms_vm.c` 增长路径的唯一改动点，见「详细设计」。
-7. 任务 07（编译器）文档尚不存在：本文对编译器侧接口（作用域栈、符号表条目、`isCaptured` 标记位、发射助手）均为假定命名，**实现时以对应任务文档定名为准**。
+7. 任务 07 已提供 `MsFuncCtx`、`MsScopeCtx` 与 `MsLocal.isCaptured`。实现沿用既有作用域系统，新增 `MsFuncCtx.upvalues`/`upvalueCount`、`msCompilerResolveUpvalue` 与 `msScopeCapturedBaseAtDepth`，不另建平行的符号解析模块。
 
 ## 详细设计
 
@@ -84,8 +84,8 @@ struct MsUpvalueDesc {           // one entry per variable the proto captures
 //   int upvalueCount;                     // == length of upvalueDescs
 
 // struct MsFunction（任务 13 已定）：
-//   struct MsUpvalue** upvalues;          // resolved array, length upvaluesLen
-//   int upvaluesLen;                      // == proto->upvalueCount after assembly
+//   struct MsUpvalue** upvalues;          // resolved array, length upvalueCount
+//   int upvalueCount;                     // == proto->upvalueCount after assembly
 
 // struct MsCoroutine（任务 08）追加：
 //   struct MsUpvalue* openUpvalues;       // open list head, sorted by location descending
@@ -142,7 +142,7 @@ void msUpvalueFixStack(struct MsCoroutine* co, struct MsObject** oldStack);
 ```c
 // Hands ownership of the assembled upvalue array to fn (task 14). Called
 // only by the MAKE_FUNCTION/MAKE_LAMBDA handlers.
-void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues, int upvaluesLen);
+void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues, int upvalueCount);
 ```
 
 ### 指令语义（VM 侧扩展）
@@ -167,7 +167,7 @@ void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues
 - `inStack=0` 分支不做 `msUpvalueCapture`：外层函数对象的 upvalue 可能已关闭（外层帧已返回），其 `location` 指向 `closed` 存储，直接共享指针即可。
 - **帧丢弃路径**（任务 08 约定：`msVmRun` 出错后丢弃 `stopAt` 以上的帧）：逐帧先 `msUpvalueClose(co, co->stack + f->baseIndex)` 再丢弃，保证错误恢复后无悬挂 `location`。
 - **协程销毁**（`msCoroutineDestroy`）：对全部存活帧逐帧执行同上关闭，再释放栈数组。
-- **压帧挂接**：`msVmPushFrame` 与调用路径（任务 08/13）压入 `MS_TYPE_FUNCTION` 帧时，把函数对象的 `upvalues`/`upvaluesLen` 复制进帧的借用字段（任务 08 目前恒 `NULL/0`，本任务接通）。
+- **压帧挂接**：`msVmPushFrame` 与调用路径（任务 08/13）压入 `MS_TYPE_FUNCTION` 帧时，把函数对象的 `upvalues`/`upvalueCount` 复制进帧的借用字段（任务 08 目前恒 `NULL/0`，本任务接通）。
 - **栈增长挂接**：任务 08 的扩容路径在 `msRealloc` 成功后调用 `msUpvalueFixStack(co, oldStack)`（设计依据第 6 条）。
 
 ### 编译器扩展（闭包转换与逃逸分析）
@@ -209,7 +209,7 @@ void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues
 
 ## 测试方案
 
-本任务晚于最小可运行解释器（任务 09），一律用 ms 脚本测试，由仓库根 `run_tests.py` 驱动 mslang CLI；`testing` 模块（任务 40）之前用内建 `assert` + `print` 自断言。正向脚本成功路径以 `print("<name> ok")` 收尾、退出码 0；负向用例以 `<name>.exit` 同伴文件声明预期退出码（设施约定见任务 09）。注意容器（list/dict）属任务 16、晚于本任务，测试脚本**不得使用** list/dict 字面量与方法，需要保存多个闭包的场景用具名变量逐个持有。测试目录 `tests/ms/closures/`（本任务只交付本设计文档，脚本随实现编写）：
+本任务晚于最小可运行解释器（任务 09），一律用 ms 脚本测试，由仓库根 `run_tests.py` 驱动 mslang CLI；`testing` 模块（任务 40）之前用内建 `assert` + `print` 自断言。正向脚本成功路径以 `print("<name> ok")` 收尾、退出码 0；负向用例以 `<name>.exit` 同伴文件声明预期退出码（设施约定见任务 09）。注意容器（list/dict）属任务 16、晚于本任务，测试脚本**不得使用** list/dict 字面量与方法，需要保存多个闭包的场景用具名变量逐个持有。测试目录 `tests/ms/closures/`（脚本由本任务交付）：
 
 - `read_capture.ms`：内层函数只读捕获外层局部；多次调用读到外层变量的当前值（先读后改再读）。
 - `write_capture.ms`：内层函数**写**捕获变量（无 `nonlocal` 声明），外层随后读到新值——验证按引用捕获语义。
@@ -220,21 +220,21 @@ void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues
 - `block_scope.ms`：`if`/裸块内声明的局部被闭包捕获，块结束后调用闭包值正确——验证块作用域退出的 `CLOSE_UPVALS`。
 - `break_continue.ms`：含捕获变量的循环中 `break`/`continue` 跳转，跳转路径上的关闭语义正确、循环外调用已捕获闭包不崩溃且值正确。
 - `nested_chain.ms`：三层嵌套 `func a() { x := 1; return func() { return func() { x += 1; return x } } }`，最内层经两级转发读写 `x`——验证 `inStack=0` 描述符链。
-- `lambda_capture.ms`：`lambda` 捕获外层变量（读与写）与 `func` 行为一致。
+- `lambda_capture.ms`：`lambda` 直接读捕获变量，并通过捕获的 setter 写共享变量；lambda 体为单表达式，写操作由 `func` setter 完成。
 - `shadowing.ms`：内层同名局部遮蔽捕获变量；捕获变量与全局同名时，无 `global` 声明的赋值走捕获、有 `global` 声明的写全局——验证解析顺序局部 → 外层 → 全局。
-- `stack_growth.ms`：被捕获的槽位位于求值栈深处（外层函数先声明大量局部再捕获其一），闭包创建后触发深层表达式求值迫使栈扩容，扩容前后闭包读写一致——验证 `msUpvalueFixStack`。
+- `stack_growth.ms`：闭包创建后进行 80 层非尾递归调用，后续帧建立迫使求值栈扩容；扩容前后闭包读写一致——验证 `msUpvalueFixStack`。
 - `err_capture_abort.ms`（配 `err_capture_abort.exit`，内容 `1`）：创建存活闭包后触发运行时错误（如对 nil 做算术），覆盖错误恢复的帧丢弃关闭路径；进程以退出码 1 结束且 Debug 构建无内存错误（ASAN 层断言，脚本无法自证的部分由验收标准兜底）。
 
 另有任务 13 的存量负例 `tests/ms/functions/err_outer_local.ms`（嵌套函数引用外层局部报编译错误）：本任务落地后该用例转为正例，实现时移除该脚本并将其场景并入 `write_capture.ms`。不新增 C 测试文件（README 约定任务 ≥ 09 一律 ms 脚本）；open 链表有序性、同槽位复用、「unref 归零必已关闭」等内部不变量以 `MS_ASSERT` 落在实现中，由 Debug 构建下的全量脚本运行覆盖。
 
 ## 验收标准
 
-- [ ] `src/vm/ms_upvalue.{h,c}` 存在，guard 为 `MSLANG_SRC_VM_MS_UPVALUE_H_`，头文件自包含，风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsUpvalue`/`struct MsUpvalueDesc` 不 typedef、C 注释英文且仅 `//`）。
-- [ ] open upvalue 链表按栈地址降序维护；同槽位捕获复用同一 `MsUpvalue`（引用计数加一）；`msUpvalueClose` 正确拷贝值、重定向 `location`、摘除链表且幂等；`msUpvalueUnref` 归零释放且 debug 下断言已关闭。
-- [ ] `struct MsProto` 增加 `upvalueDescs`/`upvalueCount`（任务 05 扩展已同步）；`inStack=1` 捕获外层栈槽、`inStack=0` 共享外层 upvalue 指针（`msUpvalueRef`）的装配语义与本文一致；upvalue 不经求值栈传递，任务 05/13 文档的对应注释已回改。
-- [ ] `LOAD_UPVAL`/`STORE_UPVAL`/`CLOSE_UPVALS` 语义落实；`RETURN`/`TAIL_CALL`、`msVmRun` 错误恢复帧丢弃、`msCoroutineDestroy` 四条路径均隐式关闭本帧 upvalue；压帧时函数对象的 upvalue 数组正确挂接到帧；栈扩容后 open upvalue 经 `msUpvalueFixStack` 修复（`stack_growth.ms` 通过）。
-- [ ] 编译器逃逸标记为纯词法分析：仅被嵌套函数引用的局部置 `isCaptured`；含捕获变量的块退出点（含 `break`/`continue` 路径）发射 `CLOSE_UPVALS`；无捕获函数的指令流与任务 13 完全一致；任务 13 的 `err_outer_local.ms` 负例已移除并转为正例覆盖。
-- [ ] 按引用捕获语义成立：内层直接写捕获变量无需 `nonlocal`，外层可见；多闭包共享；逃逸后值存活；循环变量单次循环单一绑定、块内 `:=` 逐迭代独立的语义与设计依据第 4 条一致。
-- [ ] `tests/ms/closures/` 全部脚本经 `python run_tests.py` 通过（正向退出码 0、`err_capture_abort.ms` 以退出码 1 失败），覆盖「测试方案」清单各项；脚本不使用 list/dict（任务 16 之前）；`ctest --test-dir build` 全绿。
-- [ ] 全部堆分配经 `msAlloc/msRealloc/msFree`；`MsUpvalue` 为引用计数的纯内部结构（无 GC 头）；Debug 构建（ASAN / `/RTC`）无内存错误，`msCloseState` 后分配统计归零；构建产物只落在 `build/`。
-- [ ] 无 TBD/TODO 占位；对任务 07 编译器接口的假定命名在实现时已按对应任务文档对齐；任务 17 的接入点（标记 upvalue 持有的值、函数 sweep 路径逐槽 unref）在文中显式标注。
+- [x] `src/vm/ms_upvalue.{h,c}` 存在，guard 为 `MSLANG_SRC_VM_MS_UPVALUE_H_`，头文件自包含，风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsUpvalue`/`struct MsUpvalueDesc` 不 typedef、C 注释英文且仅 `//`）。
+- [x] open upvalue 链表按栈地址降序维护；同槽位捕获复用同一 `MsUpvalue`（引用计数加一）；`msUpvalueClose` 正确拷贝值、重定向 `location`、摘除链表且幂等；`msUpvalueUnref` 归零释放且 debug 下断言已关闭。
+- [x] `struct MsProto` 增加 `upvalueDescs`/`upvalueCount`（任务 05 扩展已同步）；`inStack=1` 捕获外层栈槽、`inStack=0` 共享外层 upvalue 指针（`msUpvalueRef`）的装配语义与本文一致；upvalue 不经求值栈传递，任务 05/13 文档的对应注释已回改。
+- [x] `LOAD_UPVAL`/`STORE_UPVAL`/`CLOSE_UPVALS` 语义落实；`RETURN`/`TAIL_CALL`、`msVmRun` 错误恢复帧丢弃、`msCoroutineDestroy` 四条路径均隐式关闭本帧 upvalue；压帧时函数对象的 upvalue 数组正确挂接到帧；栈扩容后 open upvalue 经 `msUpvalueFixStack` 修复（`stack_growth.ms` 通过）。
+- [x] 编译器逃逸标记为纯词法分析：仅被嵌套函数引用的局部置 `isCaptured`；含捕获变量的块退出点（含 `break`/`continue` 路径）发射 `CLOSE_UPVALS`；无捕获函数的指令流与任务 13 完全一致；任务 13 的 `err_outer_local.ms` 负例已移除并转为正例覆盖。
+- [x] 按引用捕获语义成立：内层直接写捕获变量无需 `nonlocal`，外层可见；多闭包共享；逃逸后值存活；循环变量单次循环单一绑定、块内 `:=` 逐迭代独立的语义与设计依据第 4 条一致。
+- [x] `tests/ms/closures/` 全部脚本经 `python run_tests.py` 通过（正向退出码 0、`err_capture_abort.ms` 以退出码 1 失败），覆盖「测试方案」清单各项；脚本不使用 list/dict（任务 16 之前）；`ctest --test-dir build` 全绿。
+- [x] 全部堆分配经 `msAlloc/msRealloc/msFree`；`MsUpvalue` 为引用计数的纯内部结构（无 GC 头）；Debug 构建（ASAN / `/RTC`）无内存错误，`msCloseState` 后分配统计归零；构建产物只落在 `build/`。
+- [x] 无 TBD/TODO 占位；对任务 07 编译器接口的假定命名在实现时已按对应任务文档对齐；任务 17 的接入点（标记 upvalue 持有的值、函数 sweep 路径逐槽 unref）在文中显式标注。

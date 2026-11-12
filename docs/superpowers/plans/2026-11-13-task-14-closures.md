@@ -778,13 +778,13 @@ git commit -m '🐛 fix(closures): close upvalues during error unwinding'
 - Modify: `docs/tasks/05-bytecode-proto.md`, `docs/tasks/13-functions-calls.md`, `docs/tasks/14-closures.md`, `docs/tasks/README.md`
 - Modify: `docs/superpowers/plans/2026-11-13-task-14-closures.md`
 
-- [ ] **Step 1: Remove the obsolete negative and align task documentation**
+- [x] **Step 1: Remove the obsolete negative and align task documentation**
 
 Delete all three `err_outer_local` files; `write_capture.ms` now contains the positive scenario. In task 05, document `upvalueDescs`/`upvalueCount` and change MAKE text to “defaults are popped; upvalues are assembled from child descriptors.” In task 13, use the actual `upvalueCount` field name and remove the old “pop upvalues before defaults” stack language. Point both documents to task 14 for the finalized behavior.
 
 Do not mark task 14 complete until Steps 2–5 pass. After verification, check every acceptance item actually demonstrated, set task 14 and the index to ✅, and note Windows MSVC Debug/Release verification without ASAN claims.
 
-- [ ] **Step 2: Run the complete Debug verification**
+- [x] **Step 2: Run the complete Debug verification**
 
 Run:
 
@@ -796,9 +796,9 @@ python tools/check_build_artifacts.py .
 git diff --check
 ```
 
-Expected: every MS script passes, including 12 positive closure scripts and `err_capture_abort.ms`; all 14 CTests pass; artifact and whitespace checks produce no failures. Confirm no list/dict literal was introduced in closure scripts and no new C test file exists.
+Verified: 96/96 MS scripts pass, including 12 positive closure scripts and `err_capture_abort.ms`; all 14 CTests pass; artifact and whitespace checks produce no failures. No list/dict literal or new C test file was introduced.
 
-- [ ] **Step 3: Configure and run the complete Release verification**
+- [x] **Step 3: Configure and run the complete Release verification**
 
 Run:
 
@@ -810,9 +810,9 @@ ctest --test-dir build/release --output-on-failure
 python tools/check_build_artifacts.py .
 ```
 
-Expected: the same full script suite and all 14 CTests pass in Release; all outputs remain under `build/`.
+Verified: the same 96/96 MS scripts and all 14 CTests pass in Release; all outputs remain under `build/`.
 
-- [ ] **Step 4: Review the final change set**
+- [x] **Step 4: Review the final change set**
 
 Run:
 
@@ -825,7 +825,7 @@ git log --oneline main..HEAD
 
 Inspect the full diff for these invariants: no `MsTypeTag` addition, no direct `malloc`, no upvalues passed on the eval stack, every OOM assembly path unrefs in reverse, every return/tail/error/destroy path closes, and no unrelated files changed. Update this plan with actual test counts and any implementation deviations required by existing code.
 
-- [ ] **Step 5: Commit documentation and verified completion**
+- [x] **Step 5: Commit documentation and verified completion**
 
 ```bash
 git add docs/tasks docs/superpowers/plans/2026-11-13-task-14-closures.md tests/ms/functions
@@ -837,7 +837,7 @@ git commit -m '📝 docs(closures): complete task 14'
 Confirm `git status --short` is empty and `main` has not gained unmerged implementation work. From the primary checkout, merge the branch without rewinding user work:
 
 ```bash
-git -C C:/Workspace/Repositories/mslang-cc merge --no-ff task-14-closures -m '🔀 merge(closures): complete task 14'
+git -C C:/Workspace/Repositories/mslang-cc merge --no-ff task-14-closures -m '🔧 chore(closures): merge task 14'
 ```
 
-If the prescribed gitmoji list has no merge icon, use `🔧 chore(closures): merge task 14` instead. Resolve only conflicts caused by this task, rerun the full Debug suite on `main`, and do not remove the Worktree or branch until final verification passes.
+Resolve only conflicts caused by this task, rerun the full Debug suite on `main`, and do not remove the Worktree or branch until final verification passes.
