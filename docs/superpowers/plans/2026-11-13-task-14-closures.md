@@ -402,7 +402,7 @@ git commit -m '✨ feat(closures): forward nested upvalue captures'
 - Modify: `src/compiler/ms_scope.h`, `src/compiler/ms_scope.c`, `src/compiler/ms_compiler.c`
 - Test: `tests/c/test_compiler.c`
 
-- [ ] **Step 1: Write block and loop closure fixtures**
+- [x] **Step 1: Write block and loop closure fixtures**
 
 Create `loop_capture.ms`:
 
@@ -511,7 +511,7 @@ assert(BROKEN_READER() == 20)
 print("break continue ok")
 ```
 
-- [ ] **Step 2: Verify missing CLOSE emission is red**
+- [x] **Step 2: Verify missing CLOSE emission is red**
 
 Run:
 
@@ -521,9 +521,9 @@ python run_tests.py --filter 'closures/block_scope.ms'
 python run_tests.py --filter 'closures/break_continue.ms'
 ```
 
-Expected: closures called before outer return observe reused stack slots, or abrupt exits leave open pointers that fail a later assertion. Record actual output.
+Verified: all three scripts failed assertions before implementation; `block_scope.ms` additionally triggered the Debug open-list teardown assertion.
 
-- [ ] **Step 3: Emit CLOSE for ordinary scope exits**
+- [x] **Step 3: Emit CLOSE for ordinary scope exits**
 
 Add this scope query:
 
@@ -539,7 +539,7 @@ msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
 
 Emit before reducing `localCount`, and do not emit anything for a block without captures. Extend compiler instruction-shape coverage to assert a captured block contains CLOSE while an otherwise identical uncaptured block does not.
 
-- [ ] **Step 4: Emit CLOSE on break and continue paths**
+- [x] **Step 4: Emit CLOSE on break and continue paths**
 
 Extend `MsLoopContext` with the scope depth at loop entry and the depth to which `break` exits:
 
@@ -552,7 +552,7 @@ For `while` and bare `for`, both depths are the entry depth. For clause `for`, `
 
 Add a helper that walks from current `scopeDepth` down to a target depth and emits CLOSE for each captured block using the query from Step 3. Call it before every break/continue jump or back edge, with `breakScopeDepth` for break and `scopeDepth` for continue. Normal scope-exit emission remains in place for non-jumping paths.
 
-- [ ] **Step 5: Verify scope lifetime and commit**
+- [x] **Step 5: Verify scope lifetime and commit**
 
 Run:
 

@@ -38,6 +38,8 @@ struct MsLoopContext {
   struct MsJumpPatchList breaks;
   struct MsJumpPatchList continues;
   bool continueIsHead;
+  int scopeDepth;
+  int breakScopeDepth;
 };
 
 struct MsFuncCtx {
@@ -198,7 +200,8 @@ static bool msCompilerPatchListAppend(struct MsCompiler* c, struct MsJumpPatchLi
   return true;
 }
 
-static bool msCompilerLoopEnter(struct MsCompiler* c, int loopHead, bool continueIsHead) {
+static bool msCompilerLoopEnter(struct MsCompiler* c, int loopHead, bool continueIsHead,
+    int breakScopeDepth) {
   struct MsFuncCtx* fn = c->fn;
   if (fn->loopDepth == fn->loopCap) {
     if (fn->loopCap > INT_MAX / 2) {
@@ -222,6 +225,8 @@ static bool msCompilerLoopEnter(struct MsCompiler* c, int loopHead, bool continu
   memset(loop, 0, sizeof(*loop));
   loop->loopHead = loopHead;
   loop->continueIsHead = continueIsHead;
+  loop->scopeDepth = fn->scope.scopeDepth;
+  loop->breakScopeDepth = breakScopeDepth;
   return true;
 }
 
@@ -250,8 +255,19 @@ static void msCompilerLoopLeave(struct MsCompiler* c, int exitJump, int expected
   --fn->loopDepth;
 }
 
+static void msCompilerEmitCloseUpvalsToDepth(struct MsCompiler* c, int targetDepth) {
+  for (int depth = c->fn->scope.scopeDepth; depth > targetDepth; --depth) {
+    int capturedBase = msScopeCapturedBaseAtDepth(&c->fn->scope, depth);
+    if (capturedBase >= 0) {
+      msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
+    }
+  }
+}
+
 static void msCompilerCompileBreak(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
+  struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  msCompilerEmitCloseUpvalsToDepth(c, loop->breakScopeDepth);
   int jump = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
   msCompilerPatchListAppend(c, &c->fn->loops[c->fn->loopDepth - 1].breaks, jump);
 }
@@ -259,6 +275,7 @@ static void msCompilerCompileBreak(struct MsCompiler* c) {
 static void msCompilerCompileContinue(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  msCompilerEmitCloseUpvalsToDepth(c, loop->scopeDepth);
   if (loop->continueIsHead) {
     msCompilerEmitBackEdge(c, loop->loopHead);
   } else {
@@ -1231,6 +1248,10 @@ static void msCompilerPushScope(struct MsCompiler* c) {
 }
 
 static void msCompilerPopScope(struct MsCompiler* c) {
+  int capturedBase = msScopeCapturedBaseAtDepth(&c->fn->scope, c->fn->scope.scopeDepth);
+  if (capturedBase >= 0) {
+    msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
+  }
   msScopeEndBlock(&c->fn->scope);
 }
 
@@ -1548,7 +1569,7 @@ static void msCompilerCompileIf(struct MsCompiler* c, const struct MsAst* node) 
 static void msCompilerCompileWhile(struct MsCompiler* c, const struct MsAst* node) {
   int baseDepth = c->fn->stackDepth;
   int loopHead = msCompilerCurrentPc(c);
-  if (!msCompilerLoopEnter(c, loopHead, true)) {
+  if (!msCompilerLoopEnter(c, loopHead, true, c->fn->scope.scopeDepth)) {
     return;
   }
   msCompilerCompileExpr(c, node->as.whileStmt.cond);
@@ -1563,7 +1584,7 @@ static void msCompilerCompileWhile(struct MsCompiler* c, const struct MsAst* nod
 static void msCompilerCompileBareFor(struct MsCompiler* c, const struct MsAst* node) {
   int baseDepth = c->fn->stackDepth;
   int loopHead = msCompilerCurrentPc(c);
-  if (!msCompilerLoopEnter(c, loopHead, true)) {
+  if (!msCompilerLoopEnter(c, loopHead, true, c->fn->scope.scopeDepth)) {
     return;
   }
   msCompilerCompileStmt(c, node->as.forStmt.body);
@@ -1588,7 +1609,7 @@ static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node)
   }
   msCompilerCompileStmt(c, node->as.forStmt.init);
   int loopHead = msCompilerCurrentPc(c);
-  if (!msCompilerLoopEnter(c, loopHead, false)) {
+  if (!msCompilerLoopEnter(c, loopHead, false, c->fn->scope.scopeDepth - 1)) {
     msCompilerPopScope(c);
     return;
   }
@@ -1600,8 +1621,8 @@ static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node)
   msCompilerCompileStmt(c, node->as.forStmt.post);
   msProtoSetLine(&c->fn->builder, node->line);
   msCompilerEmitBackEdge(c, loopHead);
-  msCompilerLoopLeave(c, exitJump, baseDepth);
   msCompilerPopScope(c);
+  msCompilerLoopLeave(c, exitJump, baseDepth);
 }
 
 static void msCompilerCompileGlobal(struct MsCompiler* c, const struct MsAst* node) {

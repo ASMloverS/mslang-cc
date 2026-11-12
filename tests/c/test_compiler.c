@@ -924,6 +924,39 @@ MS_TEST(compiler, nestedOuterLocalForwardsUpvalue) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, capturedBlockEmitsClose) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func outer() { if true { x := 1; func inner() { return x; } } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(outer != NULL);
+  bool foundClose = false;
+  if (outer != NULL) {
+    for (int pc = 0; pc < outer->codeLen; ++pc) {
+      uint32_t instr = msTestCodeAt(outer, pc);
+      if (msOpDecodeOp(instr) == MS_OP_CLOSE_UPVALS) {
+        foundClose = true;
+        MS_ASSERT_EQ(0, msOpDecodeA(instr));
+      }
+    }
+  }
+  MS_ASSERT_TRUE(foundClose);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "func outer() { if true { x := 1; func inner() { return 1; } } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  outer = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(outer != NULL);
+  if (outer != NULL) {
+    for (int pc = 0; pc < outer->codeLen; ++pc) {
+      MS_ASSERT_TRUE(msOpDecodeOp(msTestCodeAt(outer, pc)) != MS_OP_CLOSE_UPVALS);
+    }
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, replPrintsOnlyLastExpression) {
   MsTestFixture fix;
   msTestCompile(&fix, "1; 2;", MS_COMPILE_REPL);
@@ -1439,6 +1472,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.RequiredParamAfterDefaultIsRejected", testcompilerrequiredParamAfterDefaultIsRejected},
   {"Compiler.OuterLocalCompilesUpvalue", testcompilerouterLocalCompilesUpvalue},
   {"Compiler.NestedOuterLocalForwardsUpvalue", testcompilernestedOuterLocalForwardsUpvalue},
+  {"Compiler.CapturedBlockEmitsClose", testcompilercapturedBlockEmitsClose},
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},

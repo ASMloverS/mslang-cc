@@ -65,6 +65,15 @@ int msScopeResolveLocal(const struct MsScopeCtx* ctx, const struct MsString* nam
   return -1;
 }
 
+int msScopeCapturedBaseAtDepth(const struct MsScopeCtx* ctx, int depth) {
+  for (int i = 0; i < ctx->localCount; ++i) {
+    if (ctx->locals[i].depth == depth && ctx->locals[i].isCaptured) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 bool msScopeHasLocalAtDepth(const struct MsScopeCtx* ctx, const struct MsString* name) {
   for (int i = ctx->localCount - 1; i >= 0; --i) {
     const struct MsLocal* local = &ctx->locals[i];
