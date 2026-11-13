@@ -1294,6 +1294,18 @@ static void msCompilerEmitStoreName(struct MsCompiler* c, struct MsString* name)
   msCompilerEmitABC(c, MS_OP_STORE_GLOBAL, 0, (uint16_t)index, -1);
 }
 
+static int msCompilerAttrNameIndex(struct MsCompiler* c, const struct MsAst* node) {
+  struct MsString* name = msCompilerNameFromSlice(c, node->as.attr.start, node->as.attr.length);
+  if (name == NULL) {
+    return -1;
+  }
+  int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
+  if (index < 0) {
+    msCompilerSyncBuilder(c);
+  }
+  return index;
+}
+
 static const struct MsAst* msCompilerTargetIdent(const struct MsAst* target) {
   if (target->kind == MS_AST_UNARY && target->as.unary.op == MS_TOKEN_STAR) {
     target = target->as.unary.operand;
@@ -1314,6 +1326,20 @@ static int msCompilerStarTarget(const struct MsAstList* targets) {
 static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAstList* targets = &node->as.decl.targets;
   const struct MsAstList* values = &node->as.decl.values;
+  if (node->kind == MS_AST_ASSIGN && targets->count == 1 && targets->items[0]->kind == MS_AST_ATTR) {
+    const struct MsAst* target = targets->items[0];
+    if (values->count != 1) {
+      msCompilerReport(c, node, 307, "attribute assignment requires one value");
+      return;
+    }
+    msCompilerCompileExpr(c, target->as.attr.target);
+    msCompilerCompileExpr(c, values->items[0]);
+    int index = msCompilerAttrNameIndex(c, target);
+    if (index >= 0 && c->sticky == MS_OK) {
+      msCompilerEmitABC(c, MS_OP_SET_ATTR, 0, (uint16_t)index, -2);
+    }
+    return;
+  }
   int starIndex = msCompilerStarTarget(targets);
   if (starIndex >= 0 && targets->count < 2) {
     msCompilerReport(c, node, 307, "lone-star requires at least two unpack targets");
@@ -1424,6 +1450,33 @@ static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsA
 
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAst* target = node->as.augAssign.target;
+  if (target != NULL && target->kind == MS_AST_ATTR) {
+    MsOpCode attrOp = msCompilerBinaryOp(node->as.augAssign.op);
+    if (attrOp == MS_OP_COUNT) {
+      msCompilerReport(c, node, 307, "augmented assignment operator is not implemented");
+      return;
+    }
+    int objectSlot = msCompilerAllocHiddenLocal(c);
+    int valueSlot = msCompilerAllocHiddenLocal(c);
+    if (objectSlot < 0 || valueSlot < 0) {
+      return;
+    }
+    msCompilerCompileExpr(c, target->as.attr.target);
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)objectSlot, 0, -1);
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)objectSlot, 0, 1);
+    int index = msCompilerAttrNameIndex(c, target);
+    if (index < 0) {
+      return;
+    }
+    msCompilerEmitABC(c, MS_OP_GET_ATTR, 0, (uint16_t)index, 0);
+    msCompilerCompileExpr(c, node->as.augAssign.value);
+    msCompilerEmitABC(c, attrOp, 0, 0, -1);
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)valueSlot, 0, -1);
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)objectSlot, 0, 1);
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)valueSlot, 0, 1);
+    msCompilerEmitABC(c, MS_OP_SET_ATTR, 0, (uint16_t)index, -2);
+    return;
+  }
   if (target == NULL || target->kind != MS_AST_IDENT) {
     msCompilerReport(c, node, 307, "indexed/attribute augmented assignment belongs to task 15/16");
     return;
@@ -1539,6 +1592,14 @@ static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node
     case MS_AST_CALL:
       msCompilerCompileCall(c, node, false);
       break;
+    case MS_AST_ATTR: {
+      msCompilerCompileExpr(c, node->as.attr.target);
+      int index = msCompilerAttrNameIndex(c, node);
+      if (index >= 0 && c->sticky == MS_OK) {
+        msCompilerEmitABC(c, MS_OP_GET_ATTR, 0, (uint16_t)index, 0);
+      }
+      break;
+    }
     case MS_AST_LAMBDA:
       msCompilerCompileFunction(c, node);
       break;
@@ -1648,6 +1709,21 @@ static void msCompilerCompileGlobal(struct MsCompiler* c, const struct MsAst* no
   }
 }
 
+static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node) {
+  for (size_t i = 0; i < node->as.delStmt.targets.count; ++i) {
+    const struct MsAst* target = node->as.delStmt.targets.items[i];
+    if (target->kind != MS_AST_ATTR) {
+      msCompilerReport(c, target, 307, "only attribute deletion is implemented");
+      continue;
+    }
+    msCompilerCompileExpr(c, target->as.attr.target);
+    int index = msCompilerAttrNameIndex(c, target);
+    if (index >= 0 && c->sticky == MS_OK) {
+      msCompilerEmitABC(c, MS_OP_DEL_ATTR, 0, (uint16_t)index, -1);
+    }
+  }
+}
+
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
@@ -1708,6 +1784,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_GLOBAL:
       msCompilerCompileGlobal(c, node);
+      break;
+    case MS_AST_DEL:
+      msCompilerCompileDel(c, node);
       break;
     case MS_AST_PASS:
       break;

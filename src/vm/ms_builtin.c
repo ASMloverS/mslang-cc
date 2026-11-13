@@ -483,6 +483,61 @@ static struct MsObject* msBuiltinType(MsState* L, int64_t argc, struct MsObject*
   return (struct MsObject*)argv[0]->header.type;
 }
 
+static struct MsString* msBuiltinAttrName(MsState* L, struct MsObject* value) {
+  if (msObjectTag(value) != MS_TYPE_STRING) {
+    msRaiseTypeError(L, "attribute name must be str");
+    return NULL;
+  }
+  return (struct MsString*)value;
+}
+
+static struct MsObject* msBuiltinHasAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "hasattr", argc, 2, 2)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL) {
+    return NULL;
+  }
+  return msNewBool(L, msObjHasAttr(L, argv[0], name));
+}
+
+static struct MsObject* msBuiltinGetAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "getattr", argc, 2, 3)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL) {
+    return NULL;
+  }
+  if (argc == 3 && !msObjHasAttr(L, argv[0], name)) {
+    return argv[2];
+  }
+  return msObjGetAttr(L, argv[0], name);
+}
+
+static struct MsObject* msBuiltinSetAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "setattr", argc, 3, 3)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL || msObjSetAttr(L, argv[0], name, argv[2]) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
+static struct MsObject* msBuiltinDelAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "delattr", argc, 2, 2)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL || msObjDelAttr(L, argv[0], name) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
 static struct MsObject* msBuiltinBool(MsState* L, int64_t argc, struct MsObject** argv) {
   if (!msBuiltinCheckArgc(L, "bool", argc, 1, 1)) {
     return NULL;
@@ -704,6 +759,10 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"assert", msBuiltinAssert},
   {"len", msBuiltinLen},
   {"type", msBuiltinType},
+  {"hasattr", msBuiltinHasAttr},
+  {"getattr", msBuiltinGetAttr},
+  {"setattr", msBuiltinSetAttr},
+  {"delattr", msBuiltinDelAttr},
   {"int", msBuiltinInt},
   {"float", msBuiltinFloat},
   {"bool", msBuiltinBool},

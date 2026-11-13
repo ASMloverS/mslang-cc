@@ -54,6 +54,10 @@ struct MsObject* msClassFindStatic(struct MsClass* klass, const struct MsString*
 struct MsObject* msNewInstance(MsState* L, struct MsClass* klass);
 struct MsObject* msNewBoundMethod(MsState* L, struct MsObject* receiver, struct MsObject* callable);
 bool msClassIsUserDefined(MsState* L, const struct MsObject* obj);
+struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString* name);
+MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name, struct MsObject* value);
+MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name);
+bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name);
 void msClassReleaseStorage(struct MsClass* klass);
 void msInstanceReleaseStorage(struct MsInstance* instance);
 

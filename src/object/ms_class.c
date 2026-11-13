@@ -211,6 +211,145 @@ bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
   return true;
 }
 
+static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
+  if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
+    struct MsInstance* instance = (struct MsInstance*)obj;
+    struct MsObject* value = msNameTableGet(&instance->attrs, name);
+    if (value != NULL) {
+      return value;
+    }
+    value = msClassFindMethod(instance->klass, name);
+    if (value != NULL) {
+      return value;
+    }
+    return msClassFindStatic(instance->klass, name);
+  }
+  if (msClassIsUserDefined(L, obj)) {
+    struct MsClass* klass = (struct MsClass*)obj;
+    struct MsObject* value = msClassFindStatic(klass, name);
+    if (value != NULL) {
+      return value;
+    }
+    return msClassFindMethod(klass, name);
+  }
+  return NULL;
+}
+
+static const char* msClassObjectName(struct MsObject* obj) {
+  if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
+    return msStringData(((struct MsInstance*)obj)->klass->name);
+  }
+  if (msObjectTag(obj) == MS_TYPE_CLASS) {
+    return "class";
+  }
+  return msTypeTagName(msObjectTag(obj));
+}
+
+static struct MsObject* msClassMissingAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
+  msRaiseRuntimeError(L, "'%s' object has no attribute '%s'", msClassObjectName(obj), msStringData(name));
+  return NULL;
+}
+
+struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
+  MS_ASSERT(L != NULL && obj != NULL && name != NULL);
+  struct MsObject* value = msClassLookupAttr(L, obj, name);
+  return value != NULL ? value : msClassMissingAttr(L, obj, name);
+}
+
+MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name,
+    struct MsObject* value) {
+  MS_ASSERT(L != NULL && obj != NULL && name != NULL && value != NULL);
+  if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
+    msRaiseRuntimeError(L, "cannot set attribute on class object");
+    return msStateErrorResult(L);
+  }
+  return msNameTableSet(L, &((struct MsInstance*)obj)->attrs, name, value);
+}
+
+MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
+  MS_ASSERT(L != NULL && obj != NULL && name != NULL);
+  if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
+    msRaiseRuntimeError(L, "cannot set attribute on class object");
+    return msStateErrorResult(L);
+  }
+  if (!msNameTableDelete(&((struct MsInstance*)obj)->attrs, name)) {
+    msClassMissingAttr(L, obj, name);
+    return msStateErrorResult(L);
+  }
+  return MS_OK;
+}
+
+bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
+  MS_ASSERT(L != NULL && obj != NULL && name != NULL);
+  return msClassLookupAttr(L, obj, name) != NULL;
+}
+
+static struct MsString* msClassPublicName(MsState* L, const char* name) {
+  if (L == NULL || name == NULL) {
+    if (L != NULL) {
+      msRaiseRuntimeError(L, "attribute name must not be null");
+    }
+    return NULL;
+  }
+  struct MsString* string = msStringFromCStr(&L->heap, name);
+  if (string == NULL) {
+    msStateSetOom(L);
+  }
+  return string;
+}
+
+struct MsObject* msGetAttr(MsState* L, struct MsObject* obj, const char* name) {
+  if (L == NULL) {
+    return NULL;
+  }
+  if (obj == NULL) {
+    msRaiseRuntimeError(L, "attribute object must not be null");
+    return NULL;
+  }
+  struct MsString* string = msClassPublicName(L, name);
+  return string == NULL ? NULL : msObjGetAttr(L, obj, string);
+}
+
+void msSetAttr(MsState* L, struct MsObject* obj, const char* name, struct MsObject* value) {
+  if (L == NULL) {
+    return;
+  }
+  if (obj == NULL || value == NULL) {
+    msRaiseRuntimeError(L, "attribute object and value must not be null");
+    return;
+  }
+  struct MsString* string = msClassPublicName(L, name);
+  if (string != NULL) {
+    msObjSetAttr(L, obj, string, value);
+  }
+}
+
+bool msHasAttr(MsState* L, struct MsObject* obj, const char* name) {
+  if (L == NULL) {
+    return false;
+  }
+  if (obj == NULL) {
+    msRaiseRuntimeError(L, "attribute object must not be null");
+    return false;
+  }
+  struct MsString* string = msClassPublicName(L, name);
+  return string != NULL && msObjHasAttr(L, obj, string);
+}
+
+void msDelAttr(MsState* L, struct MsObject* obj, const char* name) {
+  if (L == NULL) {
+    return;
+  }
+  if (obj == NULL) {
+    msRaiseRuntimeError(L, "attribute object must not be null");
+    return;
+  }
+  struct MsString* string = msClassPublicName(L, name);
+  if (string != NULL) {
+    msObjDelAttr(L, obj, string);
+  }
+}
+
 void msClassReleaseStorage(struct MsClass* klass) {
   MS_ASSERT(klass != NULL);
   msNameTableDestroy(NULL, &klass->methods);

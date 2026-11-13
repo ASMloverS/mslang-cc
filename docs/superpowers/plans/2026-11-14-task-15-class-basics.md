@@ -138,11 +138,11 @@ Verified: the basic class script and all three compile negatives pass; all 14 CT
 - Create: `tests/ms/class/instantiate.ms`, `instantiate.out`, `attributes.ms`, `attributes.out`, `err_no_such_attr.ms`, `.exit`, `err_set_class_attr.ms`, `.exit`, `err_del_missing_attr.ms`, `.exit`
 - Modify: `src/object/ms_class.h`, `src/object/ms_class.c`, `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`, `src/vm/ms_builtin.c`, `include/mslang/object.h`
 
-- [ ] **Step 1: Write attribute fixtures and verify red**
+- [x] **Step 1: Write attribute fixtures and verify red**
 
 Create `instantiate.ms` with `Point.__init__(self, x, y)`, two independently initialized instances, an empty class, and `str(point) == "<Point instance>"`; print `instantiate ok`. Cover top-level writes, overwrite, method shadowing, delete, `hasattr`, two/three-argument `getattr`, `setattr`, and `delattr`; use several attributes to exercise table growth and deletion. Add independent missing-read, class-write/delete, and missing-delete negatives with exit 1. Run `python run_tests.py --filter 'class/attributes.ms'` and expect an opcode assertion or compile error.
 
-- [ ] **Step 2: Add the shared attribute protocol**
+- [x] **Step 2: Add the shared attribute protocol**
 
 Implement:
 
@@ -159,15 +159,15 @@ Instance lookup order is attrs, methods, statics; class lookup order is statics,
 
 Add `msGetAttr`, `msSetAttr`, `msHasAttr`, and `msDelAttr` wrappers that intern the C name and forward to the shared protocol. Register the five attribute builtins; `hasattr` uses nonallocating lookup and `getattr` uses it only for the default-value form.
 
-- [ ] **Step 3: Compile and execute attribute operations**
+- [x] **Step 3: Compile and execute attribute operations**
 
 Emit `GET_ATTR Bx` after an attribute target. For a single attribute assignment, emit target then value then `SET_ATTR Bx` with stack delta -2. Emit `DEL_ATTR Bx` after the target with delta -1. For augmented/inc-dec attribute assignment, save the target and resulting value in hidden locals so the target is evaluated once and `SET_ATTR` receives object then value.
 
 VM handlers validate the name constant and stack shape. `GET_ATTR` replaces the object with the result, `SET_ATTR` pops value and object, and `DEL_ATTR` pops the object. Errors propagate through `msVmPropagatedErrorAt`.
 
-- [ ] **Step 4: Verify and commit attributes**
+- [x] **Step 4: Verify and commit attributes**
 
-Run `cmake --build build`, all class attribute filters, and `ctest --test-dir build --output-on-failure`. Expected: all new fixtures pass without leaks. Commit with `✨ feat(class): support dynamic attributes`.
+Verified: attribute, initialization, and all negative class fixtures pass; the full suite passes 106/106 scripts and all 14 CTests. The obsolete attribute-augmentation compile-error fixture was removed after its positive replacement passed.
 
 ### Task 3: Bind instance, static, and first-class methods
 
