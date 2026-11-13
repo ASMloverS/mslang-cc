@@ -19,6 +19,7 @@ struct MsState {
   int globalsLen;
   int globalsCap;
   struct MsString* error;
+  struct MsString* initName;
   MsResult errorResult;
   int64_t cKeywordCount;
 };

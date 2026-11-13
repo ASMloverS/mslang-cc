@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [13 函数与调用](13-functions-calls.md) |
+| v0.1 | ✅ | [13 函数与调用](13-functions-calls.md) |
 
 ## 任务目标
 
@@ -250,14 +250,20 @@ MsObject* msClassInstantiate(MsState* L, struct MsClass* klass, int64_t argc, Ms
 
 ## 验收标准
 
-- [ ] `src/object/ms_class.{c,h}` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_CLASS_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsClass`/`struct MsInstance`/`struct MsBoundMethod`/`struct MsNameTable` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
-- [ ] 方法表与属性表用本模块私有 `struct MsNameTable`（不依赖任务 16 的 `MsDict`）；空表零分配，扩容压实正确。
-- [ ] 类定义编译：类体仅允许 `func`/`static func`/`pass`；实例方法首参必须为 `self`（编译错误，退出码 2）；继承子句报明确的「未支持」编译错误；`MAKE_CLASS` 的 `A`=实例方法数、栈顶 int=静态方法数的栈布局约定与任务 05/08 文档对齐落实。
-- [ ] 属性协议：实例属性动态创建/覆盖/删除，查找顺序为实例属性 → 实例方法 → 静态方法；实例属性遮蔽同名方法；类对象的 `SET_ATTR`/`DEL_ATTR` 报运行时错误。
-- [ ] 方法绑定：`obj.m(args)` 走 `LOAD_METHOD`/`CALL_METHOD` 免分配路径且语义与「先 GET 再 CALL」一致；`f := obj.m; f()` 经 `MsBoundMethod` 正确绑定；静态方法经类名与实例调用均不绑定接收者。
-- [ ] `__init__` 协议：带参构造转发实参、返回值被忽略恒产出实例；无 `__init__` 时零参构造成功、带参构造报运行时错误；构造期间实例已可用（`__init__` 内可调用本实例方法）。
-- [ ] 内建接线：`type`/`isinstance`/`hasattr`/`getattr`（含默认值）/`setattr`/`delattr` 对类与实例行为如本文；实例 `==`/`is` 按身份、恒为真、注册身份哈希；缺位表示为 `<ClassName instance>` / `<class 'Name'>`（不含地址）。
-- [ ] 跨分配存活的局部 `MsObject*` 全部遵守根纪律；`msCloseState` 后无残余分配计数；Debug 构建（ASAN / `/RTC`）无内存错误与泄漏报告；构建产物只落在 `build/`。
-- [ ] `tests/ms/class/` 下「测试方案」全部清单项实现并全数通过（不含 list/dict 用法），`python run_tests.py` 退出码为 0；负例脚本以各自预期退出码（1 或 2）失败。
+- [x] `src/object/ms_class.{c,h}` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_CLASS_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsClass`/`struct MsInstance`/`struct MsBoundMethod`/`struct MsNameTable` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
+- [x] 方法表与属性表用本模块私有 `struct MsNameTable`（不依赖任务 16 的 `MsDict`）；空表零分配，扩容压实正确。
+- [x] 类定义编译：类体仅允许 `func`/`static func`/`pass`；实例方法首参必须为 `self`（编译错误，退出码 2）；继承子句报明确的「未支持」编译错误；`MAKE_CLASS` 的 `A`=实例方法数、栈顶 int=静态方法数的栈布局约定与任务 05/08 文档对齐落实。
+- [x] 属性协议：实例属性动态创建/覆盖/删除，查找顺序为实例属性 → 实例方法 → 静态方法；实例属性遮蔽同名方法；类对象的 `SET_ATTR`/`DEL_ATTR` 报运行时错误。
+- [x] 方法绑定：`obj.m(args)` 走 `LOAD_METHOD`/`CALL_METHOD` 免分配路径且语义与「先 GET 再 CALL」一致；`f := obj.m; f()` 经 `MsBoundMethod` 正确绑定；静态方法经类名与实例调用均不绑定接收者。
+- [x] `__init__` 协议：带参构造转发实参、返回值被忽略恒产出实例；无 `__init__` 时零参构造成功、带参构造报运行时错误；构造期间实例已可用（`__init__` 内可调用本实例方法）。
+- [x] 内建接线：`type`/`isinstance`/`hasattr`/`getattr`（含默认值）/`setattr`/`delattr` 对类与实例行为如本文；实例 `==`/`is` 按身份、恒为真、注册身份哈希；缺位表示为 `<ClassName instance>` / `<class 'Name'>`（不含地址）。
+- [x] 跨分配存活的局部 `MsObject*` 全部遵守根纪律；`msCloseState` 后无残余分配计数；Debug 构建（ASAN / `/RTC`）无内存错误与泄漏报告；构建产物只落在 `build/`。
+- [x] `tests/ms/class/` 下「测试方案」全部清单项实现并全数通过（不含 list/dict 用法），`python run_tests.py` 退出码为 0；负例脚本以各自预期退出码（1 或 2）失败。
 - [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过。
-- [ ] 无 TBD/TODO 占位；与任务 05/07/13 的接口假定（`msVmCallValue`、编译器挂接点、`MAKE_CLASS` 的 `A` 操作数与栈布局等）在实现时已按对应任务文档对齐；继承与 `__init__` 之外的魔术方法仍属任务 25 范围。
+- [x] 无 TBD/TODO 占位；与任务 05/07/13 的接口假定（`msVmCallValue`、编译器挂接点、`MAKE_CLASS` 的 `A` 操作数与栈布局等）在实现时已按对应任务文档对齐；继承与 `__init__` 之外的魔术方法仍属任务 25 范围。
+
+## 实现验证记录
+
+- Windows MSVC Debug 与 Release 均完成构建；两种配置下 `python run_tests.py` 均为 115/115 通过，`ctest --test-dir <build>` 均为 14/14 通过。Debug 使用 `/RTC`，C 回归包含对象 28 项与 VM 70 项，`msCloseState` 后分配计数归零。
+- `tests/ms/class/` 共 20 个脚本，覆盖设计清单中的全部正例与负例，并额外拆分类属性读取/删除、初始化实参个数与 `isinstance` 类型错误，确保每个错误路径独立执行。未使用 list/dict 字面量。
+- `python tools/check_build_artifacts.py .` 与 `git diff --check` 通过。当前环境未验证 Linux、macOS 或 ASAN，因此跨平台验收项保持未勾选。

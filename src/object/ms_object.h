@@ -55,7 +55,7 @@ struct MsFloat {
   double value;              // IEEE 754 double
 };
 
-// Minimal type object; methods, MRO and instance layout are tasks 15/25.
+// Builtin type object; user-defined classes live in ms_class, and MRO is task 25.
 struct MsType {
   struct MsObjectHeader header;   // tag == MS_TYPE_CLASS; type == &heap->types[MS_TYPE_CLASS]
   struct MsString* name;          // interned type name ("int", "str", ...)
@@ -131,8 +131,7 @@ const char* msTypeTagName(MsTypeTag tag);                          // static nam
 bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b);
 
 // Hash consistent with msObjectValueEquals: equal values hash equal.
-// Hashable scalars only in this task (nil/bool/int/float/string); other tags
-// MS_ASSERT in debug (identity hashing for instances is a later task).
+// Hashable scalars plus class/instance identity hashes; other tags MS_ASSERT in debug.
 uint32_t msObjectHash(const struct MsObject* obj);
 
 // Truthiness per 02-types section 2: nil, false, numeric zero and empty

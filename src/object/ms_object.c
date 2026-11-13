@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
@@ -53,6 +54,12 @@ struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size) 
 
 static void msObjectReleaseStorage(struct MsObject* obj) {
   switch (obj->header.tag) {
+    case MS_TYPE_CLASS:
+      msClassReleaseStorage((struct MsClass*)obj);
+      break;
+    case MS_TYPE_INSTANCE:
+      msInstanceReleaseStorage((struct MsInstance*)obj);
+      break;
     case MS_TYPE_LIST:
       msListReleaseStorage((struct MsList*)obj);
       break;
@@ -324,8 +331,11 @@ uint32_t msObjectHash(const struct MsObject* obj) {
     }
     case MS_TYPE_STRING:
       return ((const struct MsString*)obj)->hash;
+    case MS_TYPE_CLASS:
+    case MS_TYPE_INSTANCE:
+      return msHashMix64((uint64_t)(uintptr_t)obj);
     default:
-      // Identity hashing for instances/containers is a later task.
+      // Identity hashing for containers is a later task.
       MS_ASSERT(!"msObjectHash: tag not hashable in this task");
       return 0;
   }

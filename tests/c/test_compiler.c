@@ -1441,8 +1441,24 @@ MS_TEST(compiler, controlFlowJumpLinesUseOwningNodes) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, emptyClassShape) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "class Empty { pass }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_CONST, MS_OP_MAKE_CLASS, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, expected, sizeof(expected) / sizeof(expected[0]));
+  uint32_t makeClass = msTestCodeAt(fix.proto, 1);
+  MS_ASSERT_EQ(0, msOpDecodeA(makeClass));
+  msTestConstAt(fix.proto, msOpDecodeBx(msTestCodeAt(fix.proto, 0)), MS_TYPE_INT);
+  msTestConstAt(fix.proto, msOpDecodeBx(makeClass), MS_TYPE_STRING);
+  msTestFixtureDestroy(&fix);
+}
+
 static const MsTestCase msTestCases[] = {
   {"Compiler.EmptyModule", testcompileremptyModule},
+  {"Compiler.EmptyClassShape", testcompileremptyClassShape},
   {"Compiler.ScalarLiteralsAndDedup", testcompilerscalarLiteralsAndDedup},
   {"Compiler.NumericLiteralBasesAndUnderscores", testcompilernumericLiteralBasesAndUnderscores},
   {"Compiler.StringLiteralDecoding", testcompilerstringLiteralDecoding},

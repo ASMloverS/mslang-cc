@@ -76,7 +76,12 @@ MsState* msNewState(void) {
     return NULL;
   }
   msCoroutineInit(&L->main);
-  msBuiltinRegisterAll(L);
+  L->initName = msStringFromCStr(&L->heap, "__init__");
+  if (L->initName == NULL) {
+    msStateSetOom(L);
+  } else {
+    msBuiltinRegisterAll(L);
+  }
   if (L->errorResult != MS_OK) {
     msCloseState(L);
     return NULL;

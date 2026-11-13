@@ -1,12 +1,16 @@
 #include "object/ms_object.h"
 
 #include <math.h>
+#include <mslang/object.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/ms_memory.h"
 #include "ms_test.h"
+#include "object/ms_class.h"
 #include "object/ms_string.h"
+#include "vm/ms_state_internal.h"
 
 MS_TEST(object, typeTagCountIs20) {
   MS_ASSERT_EQ(20, MS_TYPE_COUNT);
@@ -594,6 +598,102 @@ MS_TEST(object, truthinessTable) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+static void msTestClassChildVisit(struct MsObject* child, void* context) {
+  MS_ASSERT_TRUE(child != NULL);
+  int* count = (int*)context;
+  ++*count;
+}
+
+MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsNameTable table;
+  msNameTableInit(&table);
+  MS_ASSERT_TRUE(table.entries == NULL);
+  MS_ASSERT_EQ(-1, table.mask);
+  struct MsString* keys[12];
+  for (int i = 0; i < 12; ++i) {
+    char name[16];
+    snprintf(name, sizeof(name), "field_%d", i);
+    keys[i] = msStringFromCStr(&L->heap, name);
+    MS_ASSERT_TRUE(keys[i] != NULL);
+    MS_ASSERT_EQ(MS_OK, msNameTableSet(L, &table, keys[i], msNewInt(L, i)));
+  }
+  MS_ASSERT_EQ(12, table.used);
+  MS_ASSERT_EQ(31, table.mask);
+  for (int i = 0; i < 12; ++i) {
+    MS_ASSERT_EQ(i, msIntWordValue(msNameTableGet(&table, keys[i])));
+  }
+  MS_ASSERT_TRUE(msNameTableDelete(&table, keys[2]));
+  MS_ASSERT_TRUE(msNameTableDelete(&table, keys[5]));
+  MS_ASSERT_TRUE(msNameTableDelete(&table, keys[8]));
+  MS_ASSERT_TRUE(!msNameTableDelete(&table, keys[8]));
+  MS_ASSERT_EQ(9, table.used);
+  MS_ASSERT_EQ(12, table.fill);
+  for (int i = 0; i < 12; ++i) {
+    if (i == 2 || i == 5 || i == 8) {
+      MS_ASSERT_EQ(MS_OK, msNameTableSet(L, &table, keys[i], msNewInt(L, 100 + i)));
+    }
+  }
+  MS_ASSERT_EQ(12, table.used);
+  MS_ASSERT_EQ(12, table.fill);
+  MS_ASSERT_EQ(102, msIntWordValue(msNameTableGet(&table, keys[2])));
+  MS_ASSERT_EQ(MS_OK, msNameTableSet(L, &table, keys[2], msNewInt(L, 202)));
+  MS_ASSERT_EQ(202, msIntWordValue(msNameTableGet(&table, keys[2])));
+  msNameTableDestroy(L, &table);
+  MS_ASSERT_TRUE(table.entries == NULL);
+
+  struct MsObject* klass = msNewClass(L, msStringFromCStr(&L->heap, "Identity"));
+  struct MsObject* first = msNewInstance(L, (struct MsClass*)klass);
+  struct MsObject* second = msNewInstance(L, (struct MsClass*)klass);
+  MS_ASSERT_TRUE(klass != NULL && first != NULL && second != NULL);
+  MS_ASSERT_EQ((long long)msObjectHash(first), (long long)msObjectHash(first));
+  MS_ASSERT_EQ((long long)msObjectHash(klass), (long long)msObjectHash(klass));
+  MS_ASSERT_TRUE(msObjectValueEquals(first, first));
+  MS_ASSERT_TRUE(!msObjectValueEquals(first, second));
+  const char* longName = "attribute-name-that-is-longer-than-the-intern-limit";
+  msSetAttr(L, first, longName, msNewInt(L, 77));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  struct MsObject* attr = msGetAttr(L, first, longName);
+  MS_ASSERT_TRUE(attr != NULL && msIntWordValue(attr) == 77);
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_TRUE(msHasAttr(L, first, longName));
+  msDelAttr(L, first, longName);
+  MS_ASSERT_TRUE(!msHasAttr(L, first, longName));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msSetAttr(L, first, NULL, msNewInt(L, 0));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msStateClearError(L);
+  msCoroutineDestroy(&L->main);
+  msCoroutineInit(&L->main);
+  msMemSetFailAfter(0);
+  msSetAttr(L, first, longName, msNewInt(L, 0));
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, (struct MsClass*)klass,
+      msStringFromCStr(&L->heap, "method-name-that-is-longer-than-the-intern-limit"), msNewInt(L, 1)));
+  MS_ASSERT_EQ(MS_OK, msClassAddStatic(L, (struct MsClass*)klass, msStringFromCStr(&L->heap, "static"),
+      msNewInt(L, 2)));
+  MS_ASSERT_EQ(MS_OK, msObjSetAttr(L, first, msStringFromCStr(&L->heap, "field"), msNewInt(L, 3)));
+  struct MsObject* bound = msNewBoundMethod(L, first, msNewInt(L, 4));
+  int childCount = 0;
+  msClassVisitChildren(L, klass, msTestClassChildVisit, &childCount);
+  msClassVisitChildren(L, first, msTestClassChildVisit, &childCount);
+  msClassVisitChildren(L, bound, msTestClassChildVisit, &childCount);
+  MS_ASSERT_EQ(10, childCount);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 static const MsTestCase msTestCases[] = {
   {"object.typeTagCountIs20", testobjecttypeTagCountIs20},
   {"object.typeTagNamesCompleteDistinctOrdered", testobjecttypeTagNamesCompleteDistinctOrdered},
@@ -622,6 +722,7 @@ static const MsTestCase msTestCases[] = {
   {"object.hashConsistentWithEquals", testobjecthashConsistentWithEquals},
   {"object.valueEqualsLargeIntPrecision", testobjectvalueEqualsLargeIntPrecision},
   {"object.truthinessTable", testobjecttruthinessTable},
+  {"object.classNameTableGrowthDeleteAndIdentityHash", testobjectclassNameTableGrowthDeleteAndIdentityHash},
 };
 
 MS_TEST_MAIN(msTestCases)

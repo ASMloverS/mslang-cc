@@ -249,7 +249,7 @@ MsResult msParserParse(struct MsParser* parser, struct MsAst** out);
 - `++`/`--`：仅在三分 `for` 子句后置语句位置接受（生成 `MS_AST_INC_DEC`），其余位置报 E206。
 - 语境检查用 `loopDepth`/`funcDepth`/`funcIsAsync`/`classDepth` 计数器，进入函数体时保存并复位（循环内的闭包不允许 `break` 穿透）：`break`/`continue` 在 `loopDepth == 0` 报 E209；`return` 在 `funcDepth == 0`（模块顶层）报 E210；`await` 在非 async 函数内报 E210；`self`/`super` 在 class 方法外报 E210。
 - `func` 参数表：解析后校验次序（普通参数（可带默认值）→ `*ident` → `**ident`，03-syntax §4 固定次序）与重名，违例分别报 E207/E208；`lambda` 参数仅为标识符列表。
-- class 体：成员为 `[static] func`（`static` 上下文关键字判定：当前 token 是标识符 `"static"` 且 `msLexerPeek` 为 `MS_TOKEN_KW_FUNC`）；`<` 后为任意表达式（超类）。`self`/`super` 的可用性由 `classDepth` 与「当前处于方法内」联合判定。
+- class 体：成员为 `[static] func` 或 `pass`（`static` 上下文关键字判定：当前 token 是标识符 `"static"` 且 `msLexerPeek` 为 `MS_TOKEN_KW_FUNC`）；`<` 后为任意表达式（超类）。实例方法允许 `self`/`super`；静态方法首参名为 `self` 时仅把该名字作为普通参数放行，`super` 仍报 E210。
 - `try`：`except` 子句的类型表达式、`as` 绑定均可空（裸 `except`）；`finally` 至多一个。`with`：`as` 绑定可空。`select`：按 06-concurrency §3 解析 `case`（recv 可带 `identList :=/=` 前缀，`send` 带实参）与 `default`。
 - import：`import` 后必须是 `MS_TOKEN_STRING`（模块路径），可带 `as` 别名；`from` 形式的名字列表支持括号包围与尾逗号（03-syntax §7）。
 
@@ -374,7 +374,7 @@ panic 模式（与诊断收集器协同）：
 - 推导式：list/set/dict 三种、单 `if` 过滤、多重 `for` 级联、负例（`for` 缺 `in`）。
 - f-string：空串、纯文本、单插值、多插值、带格式说明、格式说明原文含嵌套 `{...}` 时存原样切片、插值内嵌套 f-string、插值内任意表达式（调用/切片）。
 - 语句：`if`/`else if`/`else` 全形态；`for` 三形态与 `i++` 后置；`while`；`try` 多 `except` + `finally`、裸 `except`、`except T as e`；`with ... as`；`select` 的 recv/send/default case；`return` 多值、`raise ... from ...`、`del` 多目标、`global` 多名字；多重赋值与交换、复合赋值全运算符、解包声明。
-- 声明：`func` 默认参数/`*`/`**` 组合与次序违例 E207、重名 E208；`async func`；`lambda` 空参与多参；`class` 无超类/有超类/`static func`；`static` 在 class 体外是普通标识符（`static := 1` 合法）。
+- 声明：`func` 默认参数/`*`/`**` 组合与次序违例 E207、重名 E208；`async func`；`lambda` 空参与多参；`class` 无超类/有超类/`static func`/`pass`；`static` 在 class 体外是普通标识符（`static := 1` 合法）。
 - 语境检查：顶层 `return` E210、循环外 `break` E209、函数内闭包重置（循环中的 `func` 体内 `break` 报 E209）、非 async 内 `await` E210、方法外 `self` E210；`for` 外 `i++` E206。
 - 错误恢复：一条坏语句后后续语句正常解析且树完整（含 `MS_AST_INVALID`）；级联抑制（一行内连续错误只报首条）；块内错误同步到 `}` 后外层继续；21+ 处错误时仅 20 条诊断且解析中止；lexer 产出 `INVALID` 的位置 parser 不重复报错。
 

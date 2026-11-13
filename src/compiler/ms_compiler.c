@@ -458,6 +458,8 @@ static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node)
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node);
+static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node);
+static int msCompilerAttrNameIndex(struct MsCompiler* c, const struct MsAst* node);
 
 static bool msCompilerIntAddOverflows(int64_t a, int64_t b) {
   return (b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b);
@@ -992,7 +994,17 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
       }
     }
   }
-  msCompilerCompileExpr(c, node->as.call.callee);
+  bool methodCall = keywordCount == 0 && !tail && node->as.call.callee->kind == MS_AST_ATTR;
+  if (methodCall) {
+    const struct MsAst* attr = node->as.call.callee;
+    msCompilerCompileExpr(c, attr->as.attr.target);
+    int nameIndex = msCompilerAttrNameIndex(c, attr);
+    if (nameIndex >= 0 && c->sticky == MS_OK) {
+      msCompilerEmitABC(c, MS_OP_LOAD_METHOD, 0, (uint16_t)nameIndex, 1);
+    }
+  } else {
+    msCompilerCompileExpr(c, node->as.call.callee);
+  }
   if (c->sticky != MS_OK) {
     return;
   }
@@ -1005,7 +1017,12 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
   }
   MsOpCode callOp = tail ? MS_OP_TAIL_CALL : MS_OP_CALL;
   if (keywordCount == 0) {
-    msCompilerEmitABC(c, callOp, (uint8_t)positionalCount, 0, -(int)positionalCount);
+    if (methodCall) {
+      msCompilerEmitABC(c, MS_OP_CALL_METHOD, (uint8_t)positionalCount, 0,
+          -(int)positionalCount - 1);
+    } else {
+      msCompilerEmitABC(c, callOp, (uint8_t)positionalCount, 0, -(int)positionalCount);
+    }
     return;
   }
   struct MsObject* names = msCompilerMakeKeywordNames(c, node, keywordCount);
@@ -1293,6 +1310,18 @@ static void msCompilerEmitStoreName(struct MsCompiler* c, struct MsString* name)
   msCompilerEmitABC(c, MS_OP_STORE_GLOBAL, 0, (uint16_t)index, -1);
 }
 
+static int msCompilerAttrNameIndex(struct MsCompiler* c, const struct MsAst* node) {
+  struct MsString* name = msCompilerNameFromSlice(c, node->as.attr.start, node->as.attr.length);
+  if (name == NULL) {
+    return -1;
+  }
+  int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
+  if (index < 0) {
+    msCompilerSyncBuilder(c);
+  }
+  return index;
+}
+
 static const struct MsAst* msCompilerTargetIdent(const struct MsAst* target) {
   if (target->kind == MS_AST_UNARY && target->as.unary.op == MS_TOKEN_STAR) {
     target = target->as.unary.operand;
@@ -1313,6 +1342,20 @@ static int msCompilerStarTarget(const struct MsAstList* targets) {
 static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAstList* targets = &node->as.decl.targets;
   const struct MsAstList* values = &node->as.decl.values;
+  if (node->kind == MS_AST_ASSIGN && targets->count == 1 && targets->items[0]->kind == MS_AST_ATTR) {
+    const struct MsAst* target = targets->items[0];
+    if (values->count != 1) {
+      msCompilerReport(c, node, 307, "attribute assignment requires one value");
+      return;
+    }
+    msCompilerCompileExpr(c, target->as.attr.target);
+    msCompilerCompileExpr(c, values->items[0]);
+    int index = msCompilerAttrNameIndex(c, target);
+    if (index >= 0 && c->sticky == MS_OK) {
+      msCompilerEmitABC(c, MS_OP_SET_ATTR, 0, (uint16_t)index, -2);
+    }
+    return;
+  }
   int starIndex = msCompilerStarTarget(targets);
   if (starIndex >= 0 && targets->count < 2) {
     msCompilerReport(c, node, 307, "lone-star requires at least two unpack targets");
@@ -1320,7 +1363,7 @@ static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsA
   }
   for (size_t i = 0; i < targets->count; ++i) {
     if (msCompilerTargetIdent(targets->items[i]) == NULL) {
-      msCompilerReport(c, targets->items[i], 301, "indexed/attribute assignment belongs to task 15/16");
+      msCompilerReport(c, targets->items[i], 301, "unsupported assignment target (attribute requires one target; indexing belongs to task 16)");
       return;
     }
   }
@@ -1423,8 +1466,35 @@ static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsA
 
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAst* target = node->as.augAssign.target;
+  if (target != NULL && target->kind == MS_AST_ATTR) {
+    MsOpCode attrOp = msCompilerBinaryOp(node->as.augAssign.op);
+    if (attrOp == MS_OP_COUNT) {
+      msCompilerReport(c, node, 307, "augmented assignment operator is not implemented");
+      return;
+    }
+    int objectSlot = msCompilerAllocHiddenLocal(c);
+    int valueSlot = msCompilerAllocHiddenLocal(c);
+    if (objectSlot < 0 || valueSlot < 0) {
+      return;
+    }
+    msCompilerCompileExpr(c, target->as.attr.target);
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)objectSlot, 0, -1);
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)objectSlot, 0, 1);
+    int index = msCompilerAttrNameIndex(c, target);
+    if (index < 0) {
+      return;
+    }
+    msCompilerEmitABC(c, MS_OP_GET_ATTR, 0, (uint16_t)index, 0);
+    msCompilerCompileExpr(c, node->as.augAssign.value);
+    msCompilerEmitABC(c, attrOp, 0, 0, -1);
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)valueSlot, 0, -1);
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)objectSlot, 0, 1);
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)valueSlot, 0, 1);
+    msCompilerEmitABC(c, MS_OP_SET_ATTR, 0, (uint16_t)index, -2);
+    return;
+  }
   if (target == NULL || target->kind != MS_AST_IDENT) {
-    msCompilerReport(c, node, 307, "indexed/attribute augmented assignment belongs to task 15/16");
+    msCompilerReport(c, node, 307, "indexed augmented assignment belongs to task 16");
     return;
   }
   MsOpCode op = msCompilerBinaryOp(node->as.augAssign.op);
@@ -1445,7 +1515,7 @@ static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst*
 static void msCompilerCompileIncDec(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAst* target = node->as.augAssign.target;
   if (target == NULL || target->kind != MS_AST_IDENT) {
-    msCompilerReport(c, node, 307, "indexed/attribute inc/dec belongs to task 15/16");
+    msCompilerReport(c, node, 307, "indexed/attribute inc/dec is not implemented");
     return;
   }
   struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start, target->as.literal.length);
@@ -1538,6 +1608,14 @@ static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node
     case MS_AST_CALL:
       msCompilerCompileCall(c, node, false);
       break;
+    case MS_AST_ATTR: {
+      msCompilerCompileExpr(c, node->as.attr.target);
+      int index = msCompilerAttrNameIndex(c, node);
+      if (index >= 0 && c->sticky == MS_OK) {
+        msCompilerEmitABC(c, MS_OP_GET_ATTR, 0, (uint16_t)index, 0);
+      }
+      break;
+    }
     case MS_AST_LAMBDA:
       msCompilerCompileFunction(c, node);
       break;
@@ -1647,6 +1725,21 @@ static void msCompilerCompileGlobal(struct MsCompiler* c, const struct MsAst* no
   }
 }
 
+static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node) {
+  for (size_t i = 0; i < node->as.delStmt.targets.count; ++i) {
+    const struct MsAst* target = node->as.delStmt.targets.items[i];
+    if (target->kind != MS_AST_ATTR) {
+      msCompilerReport(c, target, 307, "only attribute deletion is implemented");
+      continue;
+    }
+    msCompilerCompileExpr(c, target->as.attr.target);
+    int index = msCompilerAttrNameIndex(c, target);
+    if (index >= 0 && c->sticky == MS_OK) {
+      msCompilerEmitABC(c, MS_OP_DEL_ATTR, 0, (uint16_t)index, -1);
+    }
+  }
+}
+
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
@@ -1708,6 +1801,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
     case MS_AST_GLOBAL:
       msCompilerCompileGlobal(c, node);
       break;
+    case MS_AST_DEL:
+      msCompilerCompileDel(c, node);
+      break;
     case MS_AST_PASS:
       break;
     case MS_AST_BREAK:
@@ -1721,6 +1817,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_FUNC_DECL:
       msCompilerCompileFunction(c, node);
+      break;
+    case MS_AST_CLASS_DECL:
+      msCompilerCompileClass(c, node);
       break;
     default:
       msCompilerReport(c, node, 307, "statement construct is not implemented in task 07");
@@ -1914,10 +2013,7 @@ static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAs
     struct MsProto** out) {
   *out = NULL;
   struct MsParamCounts counts = {0};
-  if (node->as.func.isStatic || !msCompilerValidateParams(c, node, &counts)) {
-    if (node->as.func.isStatic) {
-      msCompilerReport(c, node, 307, "static methods belong to task 15");
-    }
+  if (!msCompilerValidateParams(c, node, &counts)) {
     return false;
   }
   if (node->kind == MS_AST_LAMBDA && counts.defaults != 0) {
@@ -1965,8 +2061,9 @@ static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAs
   return msCompilerPopFunc(c, out) == MS_OK;
 }
 
-static void msCompilerBindFunctionName(struct MsCompiler* c, const struct MsAst* node) {
-  struct MsString* name = msCompilerNameFromSlice(c, node->as.func.name, node->as.func.nameLen);
+static void msCompilerBindName(struct MsCompiler* c, const char* start, size_t length,
+    const struct MsAst* node) {
+  struct MsString* name = msCompilerNameFromSlice(c, start, length);
   if (name == NULL) {
     return;
   }
@@ -2000,7 +2097,7 @@ static void msCompilerBindFunctionName(struct MsCompiler* c, const struct MsAst*
   }
 }
 
-static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node) {
+static void msCompilerEmitFunction(struct MsCompiler* c, const struct MsAst* node) {
   struct MsProto* child = NULL;
   if (!msCompilerBuildFunctionProto(c, node, &child)) {
     if (node->kind == MS_AST_LAMBDA && c->sticky == MS_OK) {
@@ -2022,9 +2119,88 @@ static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* 
   }
   MsOpCode op = node->kind == MS_AST_LAMBDA ? MS_OP_MAKE_LAMBDA : MS_OP_MAKE_FUNCTION;
   msCompilerEmitABC(c, op, 0, (uint16_t)index, 1 - child->defaultCount);
+}
+
+static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node) {
+  msCompilerEmitFunction(c, node);
   if (node->kind == MS_AST_FUNC_DECL && c->sticky == MS_OK) {
-    msCompilerBindFunctionName(c, node);
+    msCompilerBindName(c, node->as.func.name, node->as.func.nameLen, node);
   }
+}
+
+static bool msCompilerIsInstanceMethod(const struct MsAst* node) {
+  if (node->kind != MS_AST_FUNC_DECL || node->as.func.isStatic) {
+    return false;
+  }
+  if (node->as.func.params.count == 0) {
+    return false;
+  }
+  const struct MsAst* self = node->as.func.params.items[0];
+  return self->as.param.paramKind == MS_PARAM_NORMAL && self->as.param.nameLen == 4
+      && memcmp(self->as.param.name, "self", 4) == 0;
+}
+
+static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node) {
+  if (node->as.classDecl.superclass != NULL) {
+    msCompilerReport(c, node, 307, "inheritance is not supported yet (task 25)");
+    return;
+  }
+  int methodCount = 0;
+  int staticCount = 0;
+  for (size_t i = 0; i < node->as.classDecl.body->as.block.count; ++i) {
+    const struct MsAst* member = node->as.classDecl.body->as.block.items[i];
+    if (member->kind == MS_AST_PASS) {
+      continue;
+    }
+    if (member->kind != MS_AST_FUNC_DECL) {
+      msCompilerReport(c, member, 307, "class body only allows methods and pass");
+      return;
+    }
+    if (member->as.func.isStatic) {
+      ++staticCount;
+      continue;
+    }
+    ++methodCount;
+    if (!msCompilerIsInstanceMethod(member)) {
+      msCompilerReport(c, member, 307, "instance method first parameter must be self");
+      return;
+    }
+  }
+  if (methodCount > 255) {
+    msCompilerReport(c, node, 312, "more than 255 instance methods");
+    return;
+  }
+  for (int pass = 0; pass < 2 && c->sticky == MS_OK; ++pass) {
+    for (size_t i = 0; i < node->as.classDecl.body->as.block.count && c->sticky == MS_OK; ++i) {
+      const struct MsAst* method = node->as.classDecl.body->as.block.items[i];
+      if (method->kind != MS_AST_FUNC_DECL || (pass == 0) == method->as.func.isStatic) {
+        continue;
+      }
+      struct MsString* name = msCompilerNameFromSlice(c, method->as.func.name, method->as.func.nameLen);
+      if (name == NULL) {
+        return;
+      }
+      msCompilerEmitConstObject(c, (struct MsObject*)name);
+      msCompilerEmitFunction(c, method);
+    }
+  }
+  if (c->sticky != MS_OK) {
+    return;
+  }
+  msCompilerEmitConstObject(c, (struct MsObject*)msIntNew(c->heap, staticCount));
+  struct MsString* className = msCompilerNameFromSlice(c, node->as.classDecl.name,
+      node->as.classDecl.nameLen);
+  if (className == NULL) {
+    return;
+  }
+  int classNameIndex = msProtoAddConst(&c->fn->builder, (struct MsObject*)className);
+  if (classNameIndex < 0) {
+    msCompilerSyncBuilder(c);
+    return;
+  }
+  msCompilerEmitABC(c, MS_OP_MAKE_CLASS, (uint8_t)methodCount, (uint16_t)classNameIndex,
+      -2 * (methodCount + staticCount));
+  msCompilerBindName(c, node->as.classDecl.name, node->as.classDecl.nameLen, node);
 }
 
 void msCompilerInit(struct MsCompiler* c, struct MsHeap* heap, struct MsDiagList* diags,

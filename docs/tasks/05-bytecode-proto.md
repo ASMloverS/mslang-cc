@@ -150,13 +150,15 @@ v0.1 子集共 63 条（枚举中标注 v0.1 的全部条目），格式与操�
 | | `LOAD_METHOD` | ABC | `Bx` = 方法名的常量池下标（压入方法与接收者） |
 | | `RETURN` | ABC | 无（返回值在栈顶，编译器保证空栈时补 nil） |
 | 函数/类 | `MAKE_FUNCTION` `MAKE_LAMBDA` | ABC | `Bx` = 子 Proto 的常量池下标（默认值自栈弹出；upvalue 按子 Proto 描述符装配） |
-| | `MAKE_CLASS` | ABC | `Bx` = 类名的常量池下标（方法表自栈弹出） |
+| | `MAKE_CLASS` | ABC | `A` = 实例方法数，`Bx` = 类名常量池下标（实例/静态方法对及静态方法数自栈弹出） |
 | 属性 | `GET_ATTR` `SET_ATTR` `DEL_ATTR` | ABC | `Bx` = 属性名的常量池下标 |
 | 迭代 | `GET_ITER` | ABC | 无（弹可迭代对象压迭代器） |
 | | `ITER_NEXT` | sAx | 迭代器在栈顶；耗尽时按 `sAx` 跳转，否则压入下一元素（对齐 §2.2「失败时跳转」） |
 | | `UNPACK` | ABC | `A` = 解包目标个数 |
 | 其他 | `PRINT_EXPR` | ABC | 无（REPL：弹栈顶，非 nil 则打印表示） |
 | | `NOP` | ABC | 无 |
+
+任务 15 定稿类与方法栈形：`MAKE_CLASS` 执行前自底向上为 `name_0, fn_0, …, 静态名_0, 静态函数_0, …, INT(静态方法数)`；`A` 给出实例方法数，VM 依次装配静态方法表与实例方法表并压入类对象。`LOAD_METHOD` 把 `[obj]` 变为 `[recvSlot, callable]`，实例方法保留接收者，字段/静态方法/类方法以 `nil` 占位；`CALL_METHOD A` 消费该二元组及 `A` 个位置实参，仅在接收者非 `nil` 时插入 `self`。关键字调用与尾调用使用 `GET_ATTR` 加通用调用指令，保持绑定语义。
 
 v0.2 启用：`IMPORT` `IMPORT_FROM`（`Bx` = 模块名常量下标）、`BUILD_TUPLE` `BUILD_SET`（同 `BUILD_LIST`）、`SLICE`、`SETUP_TRY`（`Bx` = `tryBlocks` 下标，运行时装配异常处理器）、`POP_TRY`、`RAISE`、`RERAISE`。v0.3 启用：并发类 10 条。这些条目本任务只定枚举、格式与元数据，不定义语义细节（由对应阶段任务文档定稿）。
 

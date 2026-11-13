@@ -10,6 +10,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -188,9 +189,17 @@ static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
     }
     case MS_TYPE_CLASS: {
       const struct MsType* type = (const struct MsType*)value;
-      return msBuiltinBufferAppend(L, buffer, "<type '", 7)
+      const char* prefix = msClassIsUserDefined(L, value) ? "<class '" : "<type '";
+      return msBuiltinBufferAppend(L, buffer, prefix, strlen(prefix))
           && msBuiltinBufferAppend(L, buffer, msStringData(type->name), msStringLen(type->name))
           && msBuiltinBufferAppend(L, buffer, "'>", 2);
+    }
+    case MS_TYPE_INSTANCE: {
+      const struct MsInstance* instance = (const struct MsInstance*)value;
+      return msBuiltinBufferAppendChar(L, buffer, '<')
+          && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->name),
+              msStringLen(instance->klass->name))
+          && msBuiltinBufferAppend(L, buffer, " instance>", 10);
     }
     default:
       return msBuiltinBufferAppendChar(L, buffer, '<')
@@ -471,7 +480,79 @@ static struct MsObject* msBuiltinType(MsState* L, int64_t argc, struct MsObject*
   if (!msBuiltinCheckArgc(L, "type", argc, 1, 1)) {
     return NULL;
   }
+  if (msObjectTag(argv[0]) == MS_TYPE_INSTANCE) {
+    return (struct MsObject*)((struct MsInstance*)argv[0])->klass;
+  }
   return (struct MsObject*)argv[0]->header.type;
+}
+
+static struct MsObject* msBuiltinIsInstance(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "isinstance", argc, 2, 2)) {
+    return NULL;
+  }
+  if (msObjectTag(argv[1]) != MS_TYPE_CLASS) {
+    msRaiseTypeError(L, "isinstance() second argument must be a class");
+    return NULL;
+  }
+  const struct MsObject* actualType = msObjectTag(argv[0]) == MS_TYPE_INSTANCE
+      ? (const struct MsObject*)((struct MsInstance*)argv[0])->klass
+      : (const struct MsObject*)argv[0]->header.type;
+  return msNewBool(L, actualType == argv[1]);
+}
+
+static struct MsString* msBuiltinAttrName(MsState* L, struct MsObject* value) {
+  if (msObjectTag(value) != MS_TYPE_STRING) {
+    msRaiseTypeError(L, "attribute name must be str");
+    return NULL;
+  }
+  return (struct MsString*)value;
+}
+
+static struct MsObject* msBuiltinHasAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "hasattr", argc, 2, 2)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL) {
+    return NULL;
+  }
+  return msNewBool(L, msObjHasAttr(L, argv[0], name));
+}
+
+static struct MsObject* msBuiltinGetAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "getattr", argc, 2, 3)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL) {
+    return NULL;
+  }
+  if (argc == 3 && !msObjHasAttr(L, argv[0], name)) {
+    return argv[2];
+  }
+  return msObjGetAttr(L, argv[0], name);
+}
+
+static struct MsObject* msBuiltinSetAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "setattr", argc, 3, 3)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL || msObjSetAttr(L, argv[0], name, argv[2]) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
+static struct MsObject* msBuiltinDelAttr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "delattr", argc, 2, 2)) {
+    return NULL;
+  }
+  struct MsString* name = msBuiltinAttrName(L, argv[1]);
+  if (name == NULL || msObjDelAttr(L, argv[0], name) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
 }
 
 static struct MsObject* msBuiltinBool(MsState* L, int64_t argc, struct MsObject** argv) {
@@ -695,6 +776,11 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"assert", msBuiltinAssert},
   {"len", msBuiltinLen},
   {"type", msBuiltinType},
+  {"isinstance", msBuiltinIsInstance},
+  {"hasattr", msBuiltinHasAttr},
+  {"getattr", msBuiltinGetAttr},
+  {"setattr", msBuiltinSetAttr},
+  {"delattr", msBuiltinDelAttr},
   {"int", msBuiltinInt},
   {"float", msBuiltinFloat},
   {"bool", msBuiltinBool},

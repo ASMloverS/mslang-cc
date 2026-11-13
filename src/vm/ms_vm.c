@@ -8,6 +8,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -126,6 +127,27 @@ static MsResult msVmEnsureStack(MsState* L, struct MsCoroutine* co, int needed) 
   co->stackCap = newCap;
   msUpvalueFixStack(co, oldStack);
   return MS_OK;
+}
+
+MsResult msVmRootPush(MsState* L, struct MsObject* value) {
+  if (L == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (value == NULL) {
+    return msVmRuntimeError(L, "invalid root value");
+  }
+  struct MsCoroutine* co = &L->main;
+  MsResult result = msVmEnsureStack(L, co, co->stackTop + 1);
+  if (result != MS_OK) {
+    return result;
+  }
+  co->stack[co->stackTop++] = value;
+  return MS_OK;
+}
+
+void msVmRootPop(MsState* L) {
+  MS_ASSERT(L != NULL && L->main.stackTop > 0);
+  --L->main.stackTop;
 }
 
 static MsResult msVmEnsureFrames(MsState* L, struct MsCoroutine* co, int needed) {
@@ -397,6 +419,135 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   frame->baseIndex = base;
   frame->upvalues = function->upvalues;
   frame->upvalueCount = function->upvalueCount;
+  return MS_OK;
+}
+
+static MsResult msVmCallValue(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
+    const struct MsCallArgs* args, struct MsObject** out) {
+  if (out == NULL) {
+    return msVmRuntimeError(L, "null return slot");
+  }
+  *out = NULL;
+  if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
+    MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
+    if (result == MS_OK && *out == NULL) {
+      if (msStateErrorResult(L) == MS_OK) {
+        return msVmRuntimeError(L, "C function returned no value");
+      }
+      return msStateErrorResult(L);
+    }
+    return result;
+  }
+  if (msObjectTag(callable) != MS_TYPE_FUNCTION) {
+    const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
+    msRaiseTypeError(L, "'%s' object is not callable", msStringData(typeName));
+    return msStateErrorResult(L);
+  }
+  struct MsFunction* function = (struct MsFunction*)callable;
+  if (function->proto != NULL && function->proto->isAsync) {
+    return msVmRuntimeError(L, "RuntimeError: async call requires the scheduler (v0.3)");
+  }
+  int entryFrames = co->frameCount;
+  int entryTop = co->stackTop;
+  MsResult result = msVmPushFrameAt(L, co, function, args, false, entryTop + 1);
+  if (result != MS_OK) {
+    return result;
+  }
+  result = msVmRun(L, co, entryFrames);
+  if (result != MS_OK) {
+    return result;
+  }
+  *out = co->stack[entryTop];
+  co->stackTop = entryTop;
+  return MS_OK;
+}
+
+static MsResult msVmCallBoundMethod(MsState* L, struct MsCoroutine* co,
+    struct MsBoundMethod* method, const struct MsCallArgs* args, struct MsObject** out) {
+  if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    return msVmOom(L);
+  }
+  int positionalCount = args->posLen + 1;
+  struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
+  if (positional == NULL) {
+    return msVmOom(L);
+  }
+  positional[0] = method->receiver;
+  if (args->posLen > 0) {
+    memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
+  }
+  struct MsCallArgs boundArgs = *args;
+  boundArgs.pos = positional;
+  boundArgs.posLen = positionalCount;
+  MsResult result = msVmCallValue(L, co, method->callable, &boundArgs, out);
+  msFree(positional);
+  return result;
+}
+
+static MsResult msVmTailCallBoundFunction(MsState* L, struct MsCoroutine* co,
+    struct MsBoundMethod* method, const struct MsCallArgs* args) {
+  struct MsFunction* function = (struct MsFunction*)method->callable;
+  if (function->proto != NULL && function->proto->isAsync) {
+    return msVmRuntimeError(L, "RuntimeError: async call requires the scheduler (v0.3)");
+  }
+  if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    return msVmOom(L);
+  }
+  int positionalCount = args->posLen + 1;
+  struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
+  if (positional == NULL) {
+    return msVmOom(L);
+  }
+  positional[0] = method->receiver;
+  if (args->posLen > 0) {
+    memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
+  }
+  struct MsCallArgs boundArgs = *args;
+  boundArgs.pos = positional;
+  boundArgs.posLen = positionalCount;
+  MsResult result = msVmTailCallFunctionAt(L, co, function, &boundArgs);
+  msFree(positional);
+  return result;
+}
+
+static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
+    const struct MsCallArgs* args, int base, struct MsObject** out) {
+  struct MsObject* instance = msNewInstance(L, klass);
+  if (instance == NULL) {
+    return msStateErrorResult(L);
+  }
+  co->stack[base - 1] = instance;
+  struct MsObject* init = msClassFindMethod(klass, L->initName);
+  if (init == NULL) {
+    if (args->posLen != 0 || args->kwLen != 0) {
+      msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->name));
+      return msStateErrorResult(L);
+    }
+    *out = instance;
+    return MS_OK;
+  }
+  if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    return msVmOom(L);
+  }
+  int positionalCount = args->posLen + 1;
+  struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
+  if (positional == NULL) {
+    return msVmOom(L);
+  }
+  positional[0] = instance;
+  if (args->posLen > 0) {
+    memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
+  }
+  struct MsCallArgs initArgs = *args;
+  initArgs.pos = positional;
+  initArgs.posLen = positionalCount;
+  struct MsObject* ignored = NULL;
+  MsResult result = msVmCallValue(L, co, init, &initArgs, &ignored);
+  msFree(positional);
+  if (result != MS_OK) {
+    return result;
+  }
+  *out = instance;
   return MS_OK;
 }
 
@@ -1124,6 +1275,136 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         co->stackTop = sourceIndex + count;
         break;
       }
+      case MS_OP_LOAD_METHOD: {
+        struct MsObject* nameObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (nameObject == NULL) {
+          break;
+        }
+        if (msObjectTag(nameObject) != MS_TYPE_STRING || !msVmCanPop(co, frame)
+            || !msVmCanPush(co, frame, windowEnd)) {
+          result = msVmErrorAt(L, frame, "invalid method load");
+          break;
+        }
+        struct MsObject* receiver = NULL;
+        struct MsObject* callable = msObjLoadMethod(L, co->stack[co->stackTop - 1],
+            (struct MsString*)nameObject, &receiver);
+        if (callable == NULL) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stack[co->stackTop - 1] = receiver;
+        co->stack[co->stackTop++] = callable;
+        break;
+      }
+      case MS_OP_GET_ATTR:
+      case MS_OP_SET_ATTR:
+      case MS_OP_DEL_ATTR: {
+        struct MsObject* nameObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (nameObject == NULL) {
+          break;
+        }
+        if (msObjectTag(nameObject) != MS_TYPE_STRING) {
+          result = msVmErrorAt(L, frame, "invalid attribute name");
+          break;
+        }
+        MsOpCode op = msOpDecodeOp(instr);
+        int required = op == MS_OP_SET_ATTR ? 2 : 1;
+        if (co->stackTop < frame->baseIndex + frame->proto->localCount + required) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
+          break;
+        }
+        struct MsString* name = (struct MsString*)nameObject;
+        if (op == MS_OP_GET_ATTR) {
+          struct MsObject* value = msObjGetAttr(L, co->stack[co->stackTop - 1], name);
+          if (value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+          } else {
+            co->stack[co->stackTop - 1] = value;
+          }
+        } else if (op == MS_OP_SET_ATTR) {
+          struct MsObject* obj = co->stack[co->stackTop - 2];
+          struct MsObject* value = co->stack[co->stackTop - 1];
+          result = msObjSetAttr(L, obj, name, value);
+          if (result == MS_OK) {
+            co->stackTop -= 2;
+          }
+        } else {
+          struct MsObject* obj = co->stack[co->stackTop - 1];
+          result = msObjDelAttr(L, obj, name);
+          if (result == MS_OK) {
+            --co->stackTop;
+          }
+        }
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+        }
+        break;
+      }
+      case MS_OP_MAKE_CLASS: {
+        struct MsObject* nameObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (nameObject == NULL) {
+          break;
+        }
+        if (msObjectTag(nameObject) != MS_TYPE_STRING) {
+          result = msVmErrorAt(L, frame, "invalid class name");
+          break;
+        }
+        int methodCount = msOpDecodeA(instr);
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        if (!msVmCanPop(co, frame) || msObjectTag(co->stack[co->stackTop - 1]) != MS_TYPE_INT) {
+          result = msVmErrorAt(L, frame, "invalid class static count");
+          break;
+        }
+        int64_t staticCount = msIntWordValue(co->stack[co->stackTop - 1]);
+        int64_t availablePairs = (int64_t)(co->stackTop - evaluationBase - 1) / 2;
+        if (staticCount < 0 || staticCount > availablePairs
+            || (int64_t)methodCount > availablePairs - staticCount) {
+          result = msVmErrorAt(L, frame, "invalid class stack");
+          break;
+        }
+        int64_t pairCount = (int64_t)methodCount + staticCount;
+        int base = co->stackTop - (int)(2 * pairCount + 1);
+        result = msVmEnsureStack(L, co, co->stackTop + 1);
+        if (result != MS_OK) {
+          break;
+        }
+        struct MsObject* klass = msNewClass(L, (struct MsString*)nameObject);
+        if (klass == NULL) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stack[co->stackTop++] = klass;
+        int staticBase = base + 2 * methodCount;
+        for (int64_t i = 0; i < pairCount && result == MS_OK; ++i) {
+          int offset = (int)(2 * i);
+          struct MsString* methodName = NULL;
+          struct MsObject* function = NULL;
+          if (i < methodCount) {
+            methodName = (struct MsString*)co->stack[base + offset];
+            function = co->stack[base + offset + 1];
+          } else {
+            methodName = (struct MsString*)co->stack[staticBase + offset - 2 * methodCount];
+            function = co->stack[staticBase + offset - 2 * methodCount + 1];
+          }
+          if (methodName == NULL || msObjectTag((struct MsObject*)methodName) != MS_TYPE_STRING
+              || function == NULL) {
+            result = msVmErrorAt(L, frame, "invalid class method entry");
+            break;
+          }
+          if (i < methodCount) {
+            result = msClassAddMethod(L, (struct MsClass*)klass, methodName, function);
+          } else {
+            result = msClassAddStatic(L, (struct MsClass*)klass, methodName, function);
+          }
+        }
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stackTop = base;
+        co->stack[co->stackTop++] = klass;
+        break;
+      }
       case MS_OP_MAKE_FUNCTION:
       case MS_OP_MAKE_LAMBDA: {
         const struct MsProto* proto = msProtoConstProto(frame->proto, msOpDecodeBx(instr));
@@ -1177,14 +1458,39 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
       }
       case MS_OP_CALL:
       case MS_OP_CALL_KW:
+      case MS_OP_CALL_METHOD:
       case MS_OP_TAIL_CALL: {
         // safepoint: scheduler preemption and GC handshake.
         bool tail = msOpDecodeOp(instr) == MS_OP_TAIL_CALL;
+        bool methodCall = msOpDecodeOp(instr) == MS_OP_CALL_METHOD;
         struct MsCallArgs args;
         int base = 0;
-        result = msVmDecodeCallArgs(L, co, frame, instr, &args, &base);
-        if (result != MS_OK) {
-          break;
+        if (methodCall) {
+          int argc = msOpDecodeA(instr);
+          int evaluationBase = frame->baseIndex + frame->proto->localCount;
+          base = co->stackTop - argc;
+          if (base - 2 < evaluationBase) {
+            result = msVmErrorAt(L, frame, "invalid method call stack");
+            break;
+          }
+          struct MsObject* receiver = co->stack[base - 2];
+          struct MsObject* method = co->stack[base - 1];
+          co->stack[base - 2] = method;
+          bool bind = msObjectTag(receiver) != MS_TYPE_NIL;
+          if (bind) {
+            co->stack[base - 1] = receiver;
+            ++argc;
+          } else {
+            memmove(co->stack + base - 1, co->stack + base, (size_t)argc * sizeof(*co->stack));
+            --co->stackTop;
+          }
+          --base;
+          args = (struct MsCallArgs){.pos = co->stack + base, .posLen = argc};
+        } else {
+          result = msVmDecodeCallArgs(L, co, frame, instr, &args, &base);
+          if (result != MS_OK) {
+            break;
+          }
         }
         struct MsObject* callable = co->stack[base - 1];
         if (msObjectTag(callable) == MS_TYPE_FUNCTION) {
@@ -1202,6 +1508,52 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           }
           if (result == MS_OK) {
             frame = &co->frames[co->frameCount - 1];
+          }
+          break;
+        }
+        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD && tail
+            && msObjectTag(((struct MsBoundMethod*)callable)->callable) == MS_TYPE_FUNCTION) {
+          result = msVmTailCallBoundFunction(L, co, (struct MsBoundMethod*)callable, &args);
+          if (result == MS_OK) {
+            frame = &co->frames[co->frameCount - 1];
+          } else {
+            result = msVmPropagatedErrorAt(L, frame);
+          }
+          break;
+        }
+        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD) {
+          struct MsObject* value = NULL;
+          result = msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, &args, &value);
+          if (result != MS_OK || value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          frame = &co->frames[co->frameCount - 1];
+          if (tail) {
+            if (msVmReturnValue(co, frame, value, stopAt)) {
+              return MS_OK;
+            }
+          } else {
+            co->stackTop = base - 1;
+            co->stack[co->stackTop++] = value;
+          }
+          break;
+        }
+        if (msObjectTag(callable) == MS_TYPE_CLASS && msClassIsUserDefined(L, callable)) {
+          struct MsObject* instance = NULL;
+          result = msVmInstantiateClass(L, co, (struct MsClass*)callable, &args, base, &instance);
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          frame = &co->frames[co->frameCount - 1];
+          if (tail) {
+            if (msVmReturnValue(co, frame, instance, stopAt)) {
+              return MS_OK;
+            }
+          } else {
+            co->stackTop = base - 1;
+            co->stack[co->stackTop++] = instance;
           }
           break;
         }
