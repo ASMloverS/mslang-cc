@@ -665,8 +665,20 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   msDelAttr(L, first, longName);
   MS_ASSERT_TRUE(!msHasAttr(L, first, longName));
   MS_ASSERT_EQ(0, L->main.stackTop);
-  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, (struct MsClass*)klass, msStringFromCStr(&L->heap, "method"),
-      msNewInt(L, 1)));
+  msSetAttr(L, first, NULL, msNewInt(L, 0));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msStateClearError(L);
+  msCoroutineDestroy(&L->main);
+  msCoroutineInit(&L->main);
+  msMemSetFailAfter(0);
+  msSetAttr(L, first, longName, msNewInt(L, 0));
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, (struct MsClass*)klass,
+      msStringFromCStr(&L->heap, "method-name-that-is-longer-than-the-intern-limit"), msNewInt(L, 1)));
   MS_ASSERT_EQ(MS_OK, msClassAddStatic(L, (struct MsClass*)klass, msStringFromCStr(&L->heap, "static"),
       msNewInt(L, 2)));
   MS_ASSERT_EQ(MS_OK, msObjSetAttr(L, first, msStringFromCStr(&L->heap, "field"), msNewInt(L, 3)));
@@ -675,7 +687,7 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   msClassVisitChildren(L, klass, msTestClassChildVisit, &childCount);
   msClassVisitChildren(L, first, msTestClassChildVisit, &childCount);
   msClassVisitChildren(L, bound, msTestClassChildVisit, &childCount);
-  MS_ASSERT_EQ(7, childCount);
+  MS_ASSERT_EQ(10, childCount);
   msCloseState(L);
   struct MsMemStats stats;
   msMemGetStats(&stats);

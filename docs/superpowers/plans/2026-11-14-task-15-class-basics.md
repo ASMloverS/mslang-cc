@@ -276,7 +276,7 @@ python tools/check_build_artifacts.py .
 git diff --check
 ```
 
-Verified after review fixes: 115/115 MS scripts and all 14 CTests pass in Debug; artifact and whitespace checks produce no failures. Deep bound-method tail recursion, C initializer errors, extreme class metadata, temporary roots, and child visitation have explicit regressions.
+Verified after review fixes: 115/115 MS scripts and all 14 CTests pass in Debug; artifact and whitespace checks produce no failures. Deep bound-method tail recursion, C initializer errors, extreme class metadata, temporary roots, and table-key/child visitation have explicit regressions.
 
 - [x] **Step 3: Run complete Release verification**
 

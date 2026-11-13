@@ -404,9 +404,11 @@ void msDelAttr(MsState* L, struct MsObject* obj, const char* name) {
 static void msClassVisitTable(const struct MsNameTable* table, MsClassChildVisitor visitor,
     void* context) {
   for (int64_t i = 0; i <= table->mask; ++i) {
-    if (table->entries[i].key != NULL && table->entries[i].key != MS_NAMETABLE_TOMBSTONE
-        && table->entries[i].value != NULL) {
-      visitor(table->entries[i].value, context);
+    if (table->entries[i].key != NULL && table->entries[i].key != MS_NAMETABLE_TOMBSTONE) {
+      visitor((struct MsObject*)table->entries[i].key, context);
+      if (table->entries[i].value != NULL) {
+        visitor(table->entries[i].value, context);
+      }
     }
   }
 }
