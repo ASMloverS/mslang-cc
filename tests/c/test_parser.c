@@ -1079,6 +1079,14 @@ MS_TEST(parser, classDecl) {
       "        MS_AST_BLOCK\n");
 }
 
+MS_TEST(parser, classPass) {
+  msTestExpectDump("class Empty {\n  pass\n}",
+      "MS_AST_SOURCE_FILE\n"
+      "  MS_AST_CLASS_DECL \"Empty\"\n"
+      "    MS_AST_BLOCK\n"
+      "      MS_AST_PASS\n");
+}
+
 MS_TEST(parser, staticOutsideClassIsIdent) {
   msTestExpectDump("static := 1",
       "MS_AST_SOURCE_FILE\n"
@@ -1516,6 +1524,7 @@ static const MsTestCase msTests[] = {
     {"parser.paramOrderViolation", testparserparamOrderViolation},
     {"parser.paramDuplicate", testparserparamDuplicate},
     {"parser.classDecl", testparserclassDecl},
+    {"parser.classPass", testparserclassPass},
     {"parser.staticOutsideClassIsIdent", testparserstaticOutsideClassIsIdent},
     {"parser.breakOutsideLoop", testparserbreakOutsideLoop},
     {"parser.breakInLoopClosureBarrier", testparserbreakInLoopClosureBarrier},

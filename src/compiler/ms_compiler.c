@@ -458,6 +458,7 @@ static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node)
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node);
+static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node);
 
 static bool msCompilerIntAddOverflows(int64_t a, int64_t b) {
   return (b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b);
@@ -1722,6 +1723,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
     case MS_AST_FUNC_DECL:
       msCompilerCompileFunction(c, node);
       break;
+    case MS_AST_CLASS_DECL:
+      msCompilerCompileClass(c, node);
+      break;
     default:
       msCompilerReport(c, node, 307, "statement construct is not implemented in task 07");
       break;
@@ -1914,10 +1918,7 @@ static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAs
     struct MsProto** out) {
   *out = NULL;
   struct MsParamCounts counts = {0};
-  if (node->as.func.isStatic || !msCompilerValidateParams(c, node, &counts)) {
-    if (node->as.func.isStatic) {
-      msCompilerReport(c, node, 307, "static methods belong to task 15");
-    }
+  if (!msCompilerValidateParams(c, node, &counts)) {
     return false;
   }
   if (node->kind == MS_AST_LAMBDA && counts.defaults != 0) {
@@ -1965,8 +1966,9 @@ static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAs
   return msCompilerPopFunc(c, out) == MS_OK;
 }
 
-static void msCompilerBindFunctionName(struct MsCompiler* c, const struct MsAst* node) {
-  struct MsString* name = msCompilerNameFromSlice(c, node->as.func.name, node->as.func.nameLen);
+static void msCompilerBindName(struct MsCompiler* c, const char* start, size_t length,
+    const struct MsAst* node) {
+  struct MsString* name = msCompilerNameFromSlice(c, start, length);
   if (name == NULL) {
     return;
   }
@@ -2000,7 +2002,7 @@ static void msCompilerBindFunctionName(struct MsCompiler* c, const struct MsAst*
   }
 }
 
-static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node) {
+static void msCompilerEmitFunction(struct MsCompiler* c, const struct MsAst* node) {
   struct MsProto* child = NULL;
   if (!msCompilerBuildFunctionProto(c, node, &child)) {
     if (node->kind == MS_AST_LAMBDA && c->sticky == MS_OK) {
@@ -2022,9 +2024,88 @@ static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* 
   }
   MsOpCode op = node->kind == MS_AST_LAMBDA ? MS_OP_MAKE_LAMBDA : MS_OP_MAKE_FUNCTION;
   msCompilerEmitABC(c, op, 0, (uint16_t)index, 1 - child->defaultCount);
+}
+
+static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node) {
+  msCompilerEmitFunction(c, node);
   if (node->kind == MS_AST_FUNC_DECL && c->sticky == MS_OK) {
-    msCompilerBindFunctionName(c, node);
+    msCompilerBindName(c, node->as.func.name, node->as.func.nameLen, node);
   }
+}
+
+static bool msCompilerIsInstanceMethod(const struct MsAst* node) {
+  if (node->kind != MS_AST_FUNC_DECL || node->as.func.isStatic) {
+    return false;
+  }
+  if (node->as.func.params.count == 0) {
+    return false;
+  }
+  const struct MsAst* self = node->as.func.params.items[0];
+  return self->as.param.paramKind == MS_PARAM_NORMAL && self->as.param.nameLen == 4
+      && memcmp(self->as.param.name, "self", 4) == 0;
+}
+
+static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node) {
+  if (node->as.classDecl.superclass != NULL) {
+    msCompilerReport(c, node, 307, "inheritance is not supported yet (task 25)");
+    return;
+  }
+  int methodCount = 0;
+  int staticCount = 0;
+  for (size_t i = 0; i < node->as.classDecl.body->as.block.count; ++i) {
+    const struct MsAst* member = node->as.classDecl.body->as.block.items[i];
+    if (member->kind == MS_AST_PASS) {
+      continue;
+    }
+    if (member->kind != MS_AST_FUNC_DECL) {
+      msCompilerReport(c, member, 307, "class body only allows methods and pass");
+      return;
+    }
+    if (member->as.func.isStatic) {
+      ++staticCount;
+      continue;
+    }
+    ++methodCount;
+    if (!msCompilerIsInstanceMethod(member)) {
+      msCompilerReport(c, member, 307, "instance method first parameter must be self");
+      return;
+    }
+  }
+  if (methodCount > 255) {
+    msCompilerReport(c, node, 312, "more than 255 instance methods");
+    return;
+  }
+  for (int pass = 0; pass < 2 && c->sticky == MS_OK; ++pass) {
+    for (size_t i = 0; i < node->as.classDecl.body->as.block.count && c->sticky == MS_OK; ++i) {
+      const struct MsAst* method = node->as.classDecl.body->as.block.items[i];
+      if (method->kind != MS_AST_FUNC_DECL || (pass == 0) == method->as.func.isStatic) {
+        continue;
+      }
+      struct MsString* name = msCompilerNameFromSlice(c, method->as.func.name, method->as.func.nameLen);
+      if (name == NULL) {
+        return;
+      }
+      msCompilerEmitConstObject(c, (struct MsObject*)name);
+      msCompilerEmitFunction(c, method);
+    }
+  }
+  if (c->sticky != MS_OK) {
+    return;
+  }
+  msCompilerEmitConstObject(c, (struct MsObject*)msIntNew(c->heap, staticCount));
+  struct MsString* className = msCompilerNameFromSlice(c, node->as.classDecl.name,
+      node->as.classDecl.nameLen);
+  if (className == NULL) {
+    return;
+  }
+  int classNameIndex = msProtoAddConst(&c->fn->builder, (struct MsObject*)className);
+  if (classNameIndex < 0) {
+    msCompilerSyncBuilder(c);
+    return;
+  }
+  msCompilerEmitABC(c, MS_OP_MAKE_CLASS, (uint8_t)methodCount, (uint16_t)classNameIndex,
+      -2 * (methodCount + staticCount));
+  msCompilerBindName(c, node->as.classDecl.name, node->as.classDecl.nameLen, node);
 }
 
 void msCompilerInit(struct MsCompiler* c, struct MsHeap* heap, struct MsDiagList* diags,

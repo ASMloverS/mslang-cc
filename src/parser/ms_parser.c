@@ -182,6 +182,7 @@ static struct MsAst* parseBraceLiteral(struct MsParser* p, bool canAssign);
 static struct MsAst* parseFString(struct MsParser* p, bool canAssign);
 static struct MsAst* parsePrecedence(struct MsParser* p, MsPrecedence minPrec);
 static struct MsAst* parseStatement(struct MsParser* p);
+static struct MsAst* parsePass(struct MsParser* p);
 static struct MsAst* parseBlock(struct MsParser* p);
 static struct MsAst* parseSimpleStatement(struct MsParser* p);
 
@@ -1828,6 +1829,16 @@ static struct MsAst* parseClassDecl(struct MsParser* p) {
   node->as.classDecl.body = body;
   ++p->classDepth;
   while (!parserCheck(p, MS_TOKEN_RIGHT_BRACE) && !parserCheck(p, MS_TOKEN_EOF)) {
+    if (parserCheck(p, MS_TOKEN_KW_PASS)) {
+      struct MsAst* pass = parsePass(p);
+      if (pass == NULL || !msAstListPush(p->arena, &body->as.block, pass)) {
+        parserErrorAt(p, &keyword, 0, "out of memory");
+        --p->classDepth;
+        return NULL;
+      }
+      consumeOptionalStatementEnd(p);
+      continue;
+    }
     bool isStatic = parserCheck(p, MS_TOKEN_IDENTIFIER)
         && p->current.length == 6
         && memcmp(p->current.start, "static", 6) == 0

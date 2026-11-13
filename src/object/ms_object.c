@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
@@ -53,6 +54,12 @@ struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size) 
 
 static void msObjectReleaseStorage(struct MsObject* obj) {
   switch (obj->header.tag) {
+    case MS_TYPE_CLASS:
+      msClassReleaseStorage((struct MsClass*)obj);
+      break;
+    case MS_TYPE_INSTANCE:
+      msInstanceReleaseStorage((struct MsInstance*)obj);
+      break;
     case MS_TYPE_LIST:
       msListReleaseStorage((struct MsList*)obj);
       break;

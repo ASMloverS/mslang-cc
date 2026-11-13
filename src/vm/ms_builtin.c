@@ -10,6 +10,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -188,9 +189,17 @@ static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
     }
     case MS_TYPE_CLASS: {
       const struct MsType* type = (const struct MsType*)value;
-      return msBuiltinBufferAppend(L, buffer, "<type '", 7)
+      const char* prefix = msClassIsUserDefined(L, value) ? "<class '" : "<type '";
+      return msBuiltinBufferAppend(L, buffer, prefix, strlen(prefix))
           && msBuiltinBufferAppend(L, buffer, msStringData(type->name), msStringLen(type->name))
           && msBuiltinBufferAppend(L, buffer, "'>", 2);
+    }
+    case MS_TYPE_INSTANCE: {
+      const struct MsInstance* instance = (const struct MsInstance*)value;
+      return msBuiltinBufferAppendChar(L, buffer, '<')
+          && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->name),
+              msStringLen(instance->klass->name))
+          && msBuiltinBufferAppend(L, buffer, " instance>", 10);
     }
     default:
       return msBuiltinBufferAppendChar(L, buffer, '<')

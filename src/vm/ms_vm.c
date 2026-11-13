@@ -8,6 +8,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -1124,6 +1125,69 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         co->stackTop = sourceIndex + count;
         break;
       }
+      case MS_OP_MAKE_CLASS: {
+        struct MsObject* nameObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (nameObject == NULL) {
+          break;
+        }
+        if (msObjectTag(nameObject) != MS_TYPE_STRING) {
+          result = msVmErrorAt(L, frame, "invalid class name");
+          break;
+        }
+        int methodCount = msOpDecodeA(instr);
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        if (!msVmCanPop(co, frame) || msObjectTag(co->stack[co->stackTop - 1]) != MS_TYPE_INT) {
+          result = msVmErrorAt(L, frame, "invalid class static count");
+          break;
+        }
+        int64_t staticCount = msIntWordValue(co->stack[co->stackTop - 1]);
+        int64_t pairCount = (int64_t)methodCount + staticCount;
+        if (staticCount < 0 || pairCount > (int64_t)(co->stackTop - evaluationBase - 1) / 2) {
+          result = msVmErrorAt(L, frame, "invalid class stack");
+          break;
+        }
+        int base = co->stackTop - (int)(2 * pairCount + 1);
+        result = msVmEnsureStack(L, co, co->stackTop + 1);
+        if (result != MS_OK) {
+          break;
+        }
+        struct MsObject* klass = msNewClass(L, (struct MsString*)nameObject);
+        if (klass == NULL) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stack[co->stackTop++] = klass;
+        int staticBase = base + 2 * methodCount;
+        for (int64_t i = 0; i < pairCount && result == MS_OK; ++i) {
+          int offset = (int)(2 * i);
+          struct MsString* methodName = NULL;
+          struct MsObject* function = NULL;
+          if (i < methodCount) {
+            methodName = (struct MsString*)co->stack[base + offset];
+            function = co->stack[base + offset + 1];
+          } else {
+            methodName = (struct MsString*)co->stack[staticBase + offset - 2 * methodCount];
+            function = co->stack[staticBase + offset - 2 * methodCount + 1];
+          }
+          if (methodName == NULL || msObjectTag((struct MsObject*)methodName) != MS_TYPE_STRING
+              || function == NULL) {
+            result = msVmErrorAt(L, frame, "invalid class method entry");
+            break;
+          }
+          if (i < methodCount) {
+            result = msClassAddMethod(L, (struct MsClass*)klass, methodName, function);
+          } else {
+            result = msClassAddStatic(L, (struct MsClass*)klass, methodName, function);
+          }
+        }
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stackTop = base;
+        co->stack[co->stackTop++] = klass;
+        break;
+      }
       case MS_OP_MAKE_FUNCTION:
       case MS_OP_MAKE_LAMBDA: {
         const struct MsProto* proto = msProtoConstProto(frame->proto, msOpDecodeBx(instr));
@@ -1202,6 +1266,28 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           }
           if (result == MS_OK) {
             frame = &co->frames[co->frameCount - 1];
+          }
+          break;
+        }
+        if (msObjectTag(callable) == MS_TYPE_CLASS && msClassIsUserDefined(L, callable)) {
+          struct MsClass* klass = (struct MsClass*)callable;
+          if (args.posLen != 0 || args.kwLen != 0) {
+            msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->name));
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsObject* instance = msNewInstance(L, klass);
+          if (instance == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          if (tail) {
+            if (msVmReturnValue(co, frame, instance, stopAt)) {
+              return MS_OK;
+            }
+          } else {
+            co->stackTop = base - 1;
+            co->stack[co->stackTop++] = instance;
           }
           break;
         }
