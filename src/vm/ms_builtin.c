@@ -480,7 +480,24 @@ static struct MsObject* msBuiltinType(MsState* L, int64_t argc, struct MsObject*
   if (!msBuiltinCheckArgc(L, "type", argc, 1, 1)) {
     return NULL;
   }
+  if (msObjectTag(argv[0]) == MS_TYPE_INSTANCE) {
+    return (struct MsObject*)((struct MsInstance*)argv[0])->klass;
+  }
   return (struct MsObject*)argv[0]->header.type;
+}
+
+static struct MsObject* msBuiltinIsInstance(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "isinstance", argc, 2, 2)) {
+    return NULL;
+  }
+  if (msObjectTag(argv[1]) != MS_TYPE_CLASS) {
+    msRaiseTypeError(L, "isinstance() second argument must be a class");
+    return NULL;
+  }
+  const struct MsObject* actualType = msObjectTag(argv[0]) == MS_TYPE_INSTANCE
+      ? (const struct MsObject*)((struct MsInstance*)argv[0])->klass
+      : (const struct MsObject*)argv[0]->header.type;
+  return msNewBool(L, actualType == argv[1]);
 }
 
 static struct MsString* msBuiltinAttrName(MsState* L, struct MsObject* value) {
@@ -759,6 +776,7 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"assert", msBuiltinAssert},
   {"len", msBuiltinLen},
   {"type", msBuiltinType},
+  {"isinstance", msBuiltinIsInstance},
   {"hasattr", msBuiltinHasAttr},
   {"getattr", msBuiltinGetAttr},
   {"setattr", msBuiltinSetAttr},

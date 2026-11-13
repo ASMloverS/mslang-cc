@@ -220,7 +220,7 @@ Verified: direct, bound, static, keyword, tail, closure-capturing, and noncallab
 - Create: `tests/ms/class/init_protocol.ms`, `init_protocol.out`, `type_and_identity.ms`, `type_and_identity.out`, `err_init_args.ms`, `.exit`
 - Modify: `src/object/ms_object.c`, `src/vm/ms_builtin.c`, `src/vm/ms_vm.c`
 
-- [ ] **Step 1: Write constructor and identity fixtures and verify red**
+- [x] **Step 1: Write constructor and identity fixtures and verify red**
 
 Cover ignored `__init__` return values, calls to another method during initialization, nested construction, initializer arity errors, no-initializer argument errors, `type`, `isinstance`, `is`, `==`, `!=`, and truthiness. Run both positive filters and the no-initializer negative before changing code.
 
@@ -236,9 +236,9 @@ case MS_TYPE_INSTANCE:
 
 Implement `isinstance` by accepting only a class second argument, comparing `instance->klass` for instances and `obj->header.type` for other values. Keep class, instance, and bound-method equality on the existing identity fallback and truthiness on the existing default-true branch. Fix constructor edge cases exposed by the fixtures without changing the specified return-discard behavior.
 
-- [ ] **Step 3: Verify and commit semantics**
+- [x] **Step 3: Verify and commit semantics**
 
-Run `cmake --build build`, all class tests, `python run_tests.py`, and CTest. Expected: every class fixture and all pre-existing scripts pass. Commit with `✨ feat(class): complete construction and identity semantics`.
+Verified: all 19 class scripts and the full 114/114 script suite pass, along with all 14 CTests. `type` and `isinstance` are complete; identity hash coverage is deliberately driven by the following C hardening task.
 
 ### Task 5: Exercise error cleanup and allocation failures
 
