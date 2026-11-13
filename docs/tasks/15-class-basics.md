@@ -264,6 +264,6 @@ MsObject* msClassInstantiate(MsState* L, struct MsClass* klass, int64_t argc, Ms
 
 ## 实现验证记录
 
-- Windows MSVC Debug 与 Release 均完成构建；两种配置下 `python run_tests.py` 均为 114/114 通过，`ctest --test-dir <build>` 均为 14/14 通过。Debug 使用 `/RTC`，C 回归包含对象 28 项与 VM 68 项，`msCloseState` 后分配计数归零。
-- `tests/ms/class/` 共 19 个脚本，覆盖设计清单中的全部正例与负例，并额外拆分类属性读取/删除、初始化实参个数与 `isinstance` 类型错误，确保每个错误路径独立执行。未使用 list/dict 字面量。
+- Windows MSVC Debug 与 Release 均完成构建；两种配置下 `python run_tests.py` 均为 115/115 通过，`ctest --test-dir <build>` 均为 14/14 通过。Debug 使用 `/RTC`，C 回归包含对象 28 项与 VM 70 项，`msCloseState` 后分配计数归零。
+- `tests/ms/class/` 共 20 个脚本，覆盖设计清单中的全部正例与负例，并额外拆分类属性读取/删除、初始化实参个数与 `isinstance` 类型错误，确保每个错误路径独立执行。未使用 list/dict 字面量。
 - `python tools/check_build_artifacts.py .` 与 `git diff --check` 通过。当前环境未验证 Linux、macOS 或 ASAN，因此跨平台验收项保持未勾选。

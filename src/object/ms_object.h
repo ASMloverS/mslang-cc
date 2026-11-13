@@ -55,7 +55,7 @@ struct MsFloat {
   double value;              // IEEE 754 double
 };
 
-// Minimal type object; methods, MRO and instance layout are tasks 15/25.
+// Builtin type object; user-defined classes live in ms_class, and MRO is task 25.
 struct MsType {
   struct MsObjectHeader header;   // tag == MS_TYPE_CLASS; type == &heap->types[MS_TYPE_CLASS]
   struct MsString* name;          // interned type name ("int", "str", ...)

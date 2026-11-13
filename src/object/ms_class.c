@@ -307,18 +307,28 @@ struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsStri
   return value;
 }
 
-static struct MsString* msClassPublicName(MsState* L, const char* name) {
-  if (L == NULL || name == NULL) {
-    if (L != NULL) {
-      msRaiseRuntimeError(L, "attribute name must not be null");
-    }
-    return NULL;
+static MsResult msClassPublicName(MsState* L, const char* name, struct MsString** out) {
+  MsResult result = msVmRootPush(L, msNewNil(L));
+  if (result != MS_OK) {
+    return result;
   }
-  struct MsString* string = msStringFromCStr(&L->heap, name);
-  if (string == NULL) {
+  if (name == NULL) {
+    msRaiseRuntimeError(L, "attribute name must not be null");
+    return msStateErrorResult(L);
+  }
+  *out = msStringFromCStr(&L->heap, name);
+  if (*out == NULL) {
     msStateSetOom(L);
+    return MS_ERROR_OOM;
   }
-  return string;
+  L->main.stack[L->main.stackTop - 1] = (struct MsObject*)*out;
+  return MS_OK;
+}
+
+static void msClassPublicNamePop(MsState* L, int rootTop) {
+  if (L->main.stackTop > rootTop) {
+    msVmRootPop(L);
+  }
 }
 
 struct MsObject* msGetAttr(MsState* L, struct MsObject* obj, const char* name) {
@@ -329,8 +339,15 @@ struct MsObject* msGetAttr(MsState* L, struct MsObject* obj, const char* name) {
     msRaiseRuntimeError(L, "attribute object must not be null");
     return NULL;
   }
-  struct MsString* string = msClassPublicName(L, name);
-  return string == NULL ? NULL : msObjGetAttr(L, obj, string);
+  struct MsString* string = NULL;
+  int rootTop = L->main.stackTop;
+  if (msClassPublicName(L, name, &string) != MS_OK) {
+    msClassPublicNamePop(L, rootTop);
+    return NULL;
+  }
+  struct MsObject* value = msObjGetAttr(L, obj, string);
+  msClassPublicNamePop(L, rootTop);
+  return value;
 }
 
 void msSetAttr(MsState* L, struct MsObject* obj, const char* name, struct MsObject* value) {
@@ -341,10 +358,12 @@ void msSetAttr(MsState* L, struct MsObject* obj, const char* name, struct MsObje
     msRaiseRuntimeError(L, "attribute object and value must not be null");
     return;
   }
-  struct MsString* string = msClassPublicName(L, name);
-  if (string != NULL) {
+  struct MsString* string = NULL;
+  int rootTop = L->main.stackTop;
+  if (msClassPublicName(L, name, &string) == MS_OK) {
     msObjSetAttr(L, obj, string, value);
   }
+  msClassPublicNamePop(L, rootTop);
 }
 
 bool msHasAttr(MsState* L, struct MsObject* obj, const char* name) {
@@ -355,8 +374,15 @@ bool msHasAttr(MsState* L, struct MsObject* obj, const char* name) {
     msRaiseRuntimeError(L, "attribute object must not be null");
     return false;
   }
-  struct MsString* string = msClassPublicName(L, name);
-  return string != NULL && msObjHasAttr(L, obj, string);
+  struct MsString* string = NULL;
+  int rootTop = L->main.stackTop;
+  if (msClassPublicName(L, name, &string) != MS_OK) {
+    msClassPublicNamePop(L, rootTop);
+    return false;
+  }
+  bool found = msObjHasAttr(L, obj, string);
+  msClassPublicNamePop(L, rootTop);
+  return found;
 }
 
 void msDelAttr(MsState* L, struct MsObject* obj, const char* name) {
@@ -367,9 +393,62 @@ void msDelAttr(MsState* L, struct MsObject* obj, const char* name) {
     msRaiseRuntimeError(L, "attribute object must not be null");
     return;
   }
-  struct MsString* string = msClassPublicName(L, name);
-  if (string != NULL) {
+  struct MsString* string = NULL;
+  int rootTop = L->main.stackTop;
+  if (msClassPublicName(L, name, &string) == MS_OK) {
     msObjDelAttr(L, obj, string);
+  }
+  msClassPublicNamePop(L, rootTop);
+}
+
+static void msClassVisitTable(const struct MsNameTable* table, MsClassChildVisitor visitor,
+    void* context) {
+  for (int64_t i = 0; i <= table->mask; ++i) {
+    if (table->entries[i].key != NULL && table->entries[i].key != MS_NAMETABLE_TOMBSTONE
+        && table->entries[i].value != NULL) {
+      visitor(table->entries[i].value, context);
+    }
+  }
+}
+
+static void msClassVisitClassChildren(const struct MsClass* klass, MsClassChildVisitor visitor,
+    void* context) {
+  visitor((struct MsObject*)klass->name, context);
+  msClassVisitTable(&klass->methods, visitor, context);
+  msClassVisitTable(&klass->statics, visitor, context);
+}
+
+static void msClassVisitInstanceChildren(const struct MsInstance* instance,
+    MsClassChildVisitor visitor, void* context) {
+  visitor((struct MsObject*)instance->klass, context);
+  msClassVisitTable(&instance->attrs, visitor, context);
+}
+
+static void msClassVisitBoundChildren(const struct MsBoundMethod* method,
+    MsClassChildVisitor visitor, void* context) {
+  visitor(method->receiver, context);
+  visitor(method->callable, context);
+}
+
+void msClassVisitChildren(MsState* L, struct MsObject* obj, MsClassChildVisitor visitor,
+    void* context) {
+  MS_ASSERT(L != NULL && obj != NULL && visitor != NULL);
+  switch (msObjectTag(obj)) {
+    case MS_TYPE_CLASS:
+      if (msClassIsUserDefined(L, obj)) {
+        msClassVisitClassChildren((const struct MsClass*)obj, visitor, context);
+      } else {
+        visitor((struct MsObject*)((struct MsType*)obj)->name, context);
+      }
+      break;
+    case MS_TYPE_INSTANCE:
+      msClassVisitInstanceChildren((const struct MsInstance*)obj, visitor, context);
+      break;
+    case MS_TYPE_BOUND_METHOD:
+      msClassVisitBoundChildren((const struct MsBoundMethod*)obj, visitor, context);
+      break;
+    default:
+      break;
   }
 }
 

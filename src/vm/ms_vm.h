@@ -39,6 +39,8 @@ void msCoroutineDestroy(struct MsCoroutine* co);
 MsResult msVmPushFrame(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
     int argc, struct MsObject** argv);
 MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt);
+MsResult msVmRootPush(MsState* L, struct MsObject* value);
+void msVmRootPop(MsState* L);
 // Raw Proto calls require full ordinary arity and do not synthesize function-object defaults.
 MsResult msCallProto(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
     int argc, struct MsObject** argv, struct MsObject** out);

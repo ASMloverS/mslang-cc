@@ -40,6 +40,8 @@ struct MsBoundMethod {
   struct MsObject* callable;
 };
 
+typedef void (*MsClassChildVisitor)(struct MsObject* child, void* context);
+
 void msNameTableInit(struct MsNameTable* table);
 void msNameTableDestroy(MsState* L, struct MsNameTable* table);
 struct MsObject* msNameTableGet(const struct MsNameTable* table, const struct MsString* key);
@@ -60,6 +62,7 @@ MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name);
 bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name);
 struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsString* name,
     struct MsObject** receiver);
+void msClassVisitChildren(MsState* L, struct MsObject* obj, MsClassChildVisitor visitor, void* context);
 void msClassReleaseStorage(struct MsClass* klass);
 void msInstanceReleaseStorage(struct MsInstance* instance);
 

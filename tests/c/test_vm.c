@@ -3164,10 +3164,56 @@ MS_TEST(vm, classAllocationFailuresRestore) {
   msVmFixtureDestroy(&fixture);
 }
 
+static struct MsObject* msVmTestCInitFailure(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_UNUSED(argc);
+  MS_UNUSED(argv);
+  msRaiseRuntimeError(L, "initializer failed");
+  return NULL;
+}
+
+MS_TEST(vm, classCInitializerErrorPropagates) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* klass = msNewClass(fixture.L, msStringFromCStr(&fixture.L->heap, "Failing"));
+  struct MsObject* init = msNewCFunction(fixture.L, fixture.L->initName, msVmTestCInitFailure);
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(fixture.L, (struct MsClass*)klass, fixture.L->initName, init));
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, klass));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "initializer failed") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, makeClassRejectsExtremeStaticCount) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+      (struct MsObject*)msStringFromCStr(&fixture.L->heap, "Broken")));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, INT64_MAX)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_MAKE_CLASS, 1, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "invalid class stack") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
 static const MsTestCase msTestCases[] = {
   {"Vm.StateLifecycleGlobalsAndErrors", testvmstateLifecycleGlobalsAndErrors},
   {"Vm.ClassOpcodesRejectMalformedStacks", testvmclassOpcodesRejectMalformedStacks},
   {"Vm.ClassAllocationFailuresRestore", testvmclassAllocationFailuresRestore},
+  {"Vm.ClassCInitializerErrorPropagates", testvmclassCInitializerErrorPropagates},
+  {"Vm.MakeClassRejectsExtremeStaticCount", testvmmakeClassRejectsExtremeStaticCount},
   {"Vm.FunctionObjects", testvmfunctionObjects},
   {"Vm.FunctionBindArgsUsesDefaultsAndReportsPositionals", testvmfunctionBindArgsUsesDefaultsAndReportsPositionals},
   {"Vm.FunctionBindArgsBindsKeywordsAndReportsErrors", testvmfunctionBindArgsBindsKeywordsAndReportsErrors},

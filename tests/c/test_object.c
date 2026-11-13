@@ -1,6 +1,7 @@
 #include "object/ms_object.h"
 
 #include <math.h>
+#include <mslang/object.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -597,6 +598,12 @@ MS_TEST(object, truthinessTable) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+static void msTestClassChildVisit(struct MsObject* child, void* context) {
+  MS_ASSERT_TRUE(child != NULL);
+  int* count = (int*)context;
+  ++*count;
+}
+
 MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -648,6 +655,27 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   MS_ASSERT_EQ((long long)msObjectHash(klass), (long long)msObjectHash(klass));
   MS_ASSERT_TRUE(msObjectValueEquals(first, first));
   MS_ASSERT_TRUE(!msObjectValueEquals(first, second));
+  const char* longName = "attribute-name-that-is-longer-than-the-intern-limit";
+  msSetAttr(L, first, longName, msNewInt(L, 77));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  struct MsObject* attr = msGetAttr(L, first, longName);
+  MS_ASSERT_TRUE(attr != NULL && msIntWordValue(attr) == 77);
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_TRUE(msHasAttr(L, first, longName));
+  msDelAttr(L, first, longName);
+  MS_ASSERT_TRUE(!msHasAttr(L, first, longName));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, (struct MsClass*)klass, msStringFromCStr(&L->heap, "method"),
+      msNewInt(L, 1)));
+  MS_ASSERT_EQ(MS_OK, msClassAddStatic(L, (struct MsClass*)klass, msStringFromCStr(&L->heap, "static"),
+      msNewInt(L, 2)));
+  MS_ASSERT_EQ(MS_OK, msObjSetAttr(L, first, msStringFromCStr(&L->heap, "field"), msNewInt(L, 3)));
+  struct MsObject* bound = msNewBoundMethod(L, first, msNewInt(L, 4));
+  int childCount = 0;
+  msClassVisitChildren(L, klass, msTestClassChildVisit, &childCount);
+  msClassVisitChildren(L, first, msTestClassChildVisit, &childCount);
+  msClassVisitChildren(L, bound, msTestClassChildVisit, &childCount);
+  MS_ASSERT_EQ(7, childCount);
   msCloseState(L);
   struct MsMemStats stats;
   msMemGetStats(&stats);

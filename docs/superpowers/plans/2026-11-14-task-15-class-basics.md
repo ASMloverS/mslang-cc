@@ -276,7 +276,7 @@ python tools/check_build_artifacts.py .
 git diff --check
 ```
 
-Verified: 114/114 MS scripts and all 14 CTests pass in Debug; artifact and whitespace checks produce no failures.
+Verified after review fixes: 115/115 MS scripts and all 14 CTests pass in Debug; artifact and whitespace checks produce no failures. Deep bound-method tail recursion, C initializer errors, extreme class metadata, temporary roots, and child visitation have explicit regressions.
 
 - [x] **Step 3: Run complete Release verification**
 
@@ -288,9 +288,9 @@ ctest --test-dir build/release --output-on-failure
 python tools/check_build_artifacts.py .
 ```
 
-Verified: the same 114/114 MS scripts and all 14 CTests pass in Release; all outputs remain under `build/`.
+Verified after review fixes: the same 115/115 MS scripts and all 14 CTests pass in Release; all outputs remain under `build/`.
 
-- [ ] **Step 4: Review and commit the verified change set**
+- [x] **Step 4: Review and commit the verified change set**
 
 Inspect `git status --short --branch`, `git diff --stat main...HEAD`, `git diff --check main...HEAD`, and the full diff. Confirm no direct `malloc`, no `MsDict` dependency in `ms_class`, no inheritance/magic-method expansion, no list/dict usage in new class fixtures, and balanced storage cleanup. Record actual test counts and implementation deviations in this plan. Commit documentation with `📝 docs(class): complete task 15`.
 

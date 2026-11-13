@@ -129,6 +129,27 @@ static MsResult msVmEnsureStack(MsState* L, struct MsCoroutine* co, int needed) 
   return MS_OK;
 }
 
+MsResult msVmRootPush(MsState* L, struct MsObject* value) {
+  if (L == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (value == NULL) {
+    return msVmRuntimeError(L, "invalid root value");
+  }
+  struct MsCoroutine* co = &L->main;
+  MsResult result = msVmEnsureStack(L, co, co->stackTop + 1);
+  if (result != MS_OK) {
+    return result;
+  }
+  co->stack[co->stackTop++] = value;
+  return MS_OK;
+}
+
+void msVmRootPop(MsState* L) {
+  MS_ASSERT(L != NULL && L->main.stackTop > 0);
+  --L->main.stackTop;
+}
+
 static MsResult msVmEnsureFrames(MsState* L, struct MsCoroutine* co, int needed) {
   if (needed < 0 || needed > MS_VM_FRAMES_MAX) {
     return msVmRuntimeError(L, "call stack overflow");
@@ -409,8 +430,11 @@ static MsResult msVmCallValue(MsState* L, struct MsCoroutine* co, struct MsObjec
   *out = NULL;
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
-    if (result == MS_OK && *out == NULL && msStateErrorResult(L) == MS_OK) {
-      return msVmRuntimeError(L, "C function returned no value");
+    if (result == MS_OK && *out == NULL) {
+      if (msStateErrorResult(L) == MS_OK) {
+        return msVmRuntimeError(L, "C function returned no value");
+      }
+      return msStateErrorResult(L);
     }
     return result;
   }
@@ -456,6 +480,32 @@ static MsResult msVmCallBoundMethod(MsState* L, struct MsCoroutine* co,
   boundArgs.pos = positional;
   boundArgs.posLen = positionalCount;
   MsResult result = msVmCallValue(L, co, method->callable, &boundArgs, out);
+  msFree(positional);
+  return result;
+}
+
+static MsResult msVmTailCallBoundFunction(MsState* L, struct MsCoroutine* co,
+    struct MsBoundMethod* method, const struct MsCallArgs* args) {
+  struct MsFunction* function = (struct MsFunction*)method->callable;
+  if (function->proto != NULL && function->proto->isAsync) {
+    return msVmRuntimeError(L, "RuntimeError: async call requires the scheduler (v0.3)");
+  }
+  if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    return msVmOom(L);
+  }
+  int positionalCount = args->posLen + 1;
+  struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
+  if (positional == NULL) {
+    return msVmOom(L);
+  }
+  positional[0] = method->receiver;
+  if (args->posLen > 0) {
+    memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
+  }
+  struct MsCallArgs boundArgs = *args;
+  boundArgs.pos = positional;
+  boundArgs.posLen = positionalCount;
+  MsResult result = msVmTailCallFunctionAt(L, co, function, &boundArgs);
   msFree(positional);
   return result;
 }
@@ -1272,12 +1322,18 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             co->stack[co->stackTop - 1] = value;
           }
         } else if (op == MS_OP_SET_ATTR) {
-          struct MsObject* value = co->stack[--co->stackTop];
-          struct MsObject* obj = co->stack[--co->stackTop];
+          struct MsObject* obj = co->stack[co->stackTop - 2];
+          struct MsObject* value = co->stack[co->stackTop - 1];
           result = msObjSetAttr(L, obj, name, value);
+          if (result == MS_OK) {
+            co->stackTop -= 2;
+          }
         } else {
-          struct MsObject* obj = co->stack[--co->stackTop];
+          struct MsObject* obj = co->stack[co->stackTop - 1];
           result = msObjDelAttr(L, obj, name);
+          if (result == MS_OK) {
+            --co->stackTop;
+          }
         }
         if (result != MS_OK) {
           result = msVmPropagatedErrorAt(L, frame);
@@ -1300,11 +1356,13 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         int64_t staticCount = msIntWordValue(co->stack[co->stackTop - 1]);
-        int64_t pairCount = (int64_t)methodCount + staticCount;
-        if (staticCount < 0 || pairCount > (int64_t)(co->stackTop - evaluationBase - 1) / 2) {
+        int64_t availablePairs = (int64_t)(co->stackTop - evaluationBase - 1) / 2;
+        if (staticCount < 0 || staticCount > availablePairs
+            || (int64_t)methodCount > availablePairs - staticCount) {
           result = msVmErrorAt(L, frame, "invalid class stack");
           break;
         }
+        int64_t pairCount = (int64_t)methodCount + staticCount;
         int base = co->stackTop - (int)(2 * pairCount + 1);
         result = msVmEnsureStack(L, co, co->stackTop + 1);
         if (result != MS_OK) {
@@ -1450,6 +1508,16 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           }
           if (result == MS_OK) {
             frame = &co->frames[co->frameCount - 1];
+          }
+          break;
+        }
+        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD && tail
+            && msObjectTag(((struct MsBoundMethod*)callable)->callable) == MS_TYPE_FUNCTION) {
+          result = msVmTailCallBoundFunction(L, co, (struct MsBoundMethod*)callable, &args);
+          if (result == MS_OK) {
+            frame = &co->frames[co->frameCount - 1];
+          } else {
+            result = msVmPropagatedErrorAt(L, frame);
           }
           break;
         }
