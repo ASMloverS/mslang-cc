@@ -1363,7 +1363,7 @@ static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsA
   }
   for (size_t i = 0; i < targets->count; ++i) {
     if (msCompilerTargetIdent(targets->items[i]) == NULL) {
-      msCompilerReport(c, targets->items[i], 301, "indexed/attribute assignment belongs to task 15/16");
+      msCompilerReport(c, targets->items[i], 301, "unsupported assignment target (attribute requires one target; indexing belongs to task 16)");
       return;
     }
   }
@@ -1494,7 +1494,7 @@ static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst*
     return;
   }
   if (target == NULL || target->kind != MS_AST_IDENT) {
-    msCompilerReport(c, node, 307, "indexed/attribute augmented assignment belongs to task 15/16");
+    msCompilerReport(c, node, 307, "indexed augmented assignment belongs to task 16");
     return;
   }
   MsOpCode op = msCompilerBinaryOp(node->as.augAssign.op);
@@ -1515,7 +1515,7 @@ static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst*
 static void msCompilerCompileIncDec(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAst* target = node->as.augAssign.target;
   if (target == NULL || target->kind != MS_AST_IDENT) {
-    msCompilerReport(c, node, 307, "indexed/attribute inc/dec belongs to task 15/16");
+    msCompilerReport(c, node, 307, "indexed/attribute inc/dec is not implemented");
     return;
   }
   struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start, target->as.literal.length);

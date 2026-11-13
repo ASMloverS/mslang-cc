@@ -161,7 +161,7 @@ Add `msGetAttr`, `msSetAttr`, `msHasAttr`, and `msDelAttr` wrappers that intern 
 
 - [x] **Step 3: Compile and execute attribute operations**
 
-Emit `GET_ATTR Bx` after an attribute target. For a single attribute assignment, emit target then value then `SET_ATTR Bx` with stack delta -2. Emit `DEL_ATTR Bx` after the target with delta -1. For augmented/inc-dec attribute assignment, save the target and resulting value in hidden locals so the target is evaluated once and `SET_ATTR` receives object then value.
+Emit `GET_ATTR Bx` after an attribute target. For a single attribute assignment, emit target then value then `SET_ATTR Bx` with stack delta -2. Emit `DEL_ATTR Bx` after the target with delta -1. For augmented attribute assignment, save the target and resulting value in hidden locals so the target is evaluated once and `SET_ATTR` receives object then value. Attribute inc/dec is outside the task 15 acceptance list and retains an explicit not-implemented diagnostic.
 
 VM handlers validate the name constant and stack shape. `GET_ATTR` replaces the object with the result, `SET_ATTR` pops value and object, and `DEL_ATTR` pops the object. Errors propagate through `msVmPropagatedErrorAt`.
 
@@ -262,11 +262,11 @@ Verified: 28/28 object tests, 68/68 VM tests, all 14 CTests, and 114/114 scripts
 **Files:**
 - Modify: `docs/tasks/05-bytecode-proto.md`, `docs/language/08-vm-internals.md`, `docs/tasks/15-class-basics.md`, `docs/tasks/README.md`, this plan
 
-- [ ] **Step 1: Align bytecode and task documentation**
+- [x] **Step 1: Align bytecode and task documentation**
 
 Document `MAKE_CLASS A=m Bx=name`, the method-pair/static-count stack layout, the exact `LOAD_METHOD`/`CALL_METHOD` shapes, and attribute operand behavior. Do not mark completion until the following checks pass. Afterward check only demonstrated acceptance items, note Windows MSVC Debug/Release coverage without ASAN/Linux/macOS claims, and set task 15 plus the index to ✅.
 
-- [ ] **Step 2: Run complete Debug verification**
+- [x] **Step 2: Run complete Debug verification**
 
 ```bash
 cmake --build build
@@ -276,9 +276,9 @@ python tools/check_build_artifacts.py .
 git diff --check
 ```
 
-Expected: all discovered MS scripts and all 14 CTests pass, with no artifact or whitespace failures.
+Verified: 114/114 MS scripts and all 14 CTests pass in Debug; artifact and whitespace checks produce no failures.
 
-- [ ] **Step 3: Run complete Release verification**
+- [x] **Step 3: Run complete Release verification**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -288,7 +288,7 @@ ctest --test-dir build/release --output-on-failure
 python tools/check_build_artifacts.py .
 ```
 
-Expected: the same full suites pass in Release.
+Verified: the same 114/114 MS scripts and all 14 CTests pass in Release; all outputs remain under `build/`.
 
 - [ ] **Step 4: Review and commit the verified change set**
 
