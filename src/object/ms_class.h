@@ -58,6 +58,8 @@ struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString*
 MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name, struct MsObject* value);
 MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name);
 bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name);
+struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsString* name,
+    struct MsObject** receiver);
 void msClassReleaseStorage(struct MsClass* klass);
 void msInstanceReleaseStorage(struct MsInstance* instance);
 

@@ -175,11 +175,11 @@ Verified: attribute, initialization, and all negative class fixtures pass; the f
 - Create: `tests/ms/class/methods.ms`, `methods.out`, `static_methods.ms`, `static_methods.out`, `err_call_noncallable_attr.ms`, `.exit`
 - Modify: `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`
 
-- [ ] **Step 1: Write method fixtures and verify red**
+- [x] **Step 1: Write method fixtures and verify red**
 
 Cover direct calls, explicit `self` reads/writes, locals versus attributes, bound-method extraction, passing bound methods to functions, binding before later attribute shadowing, static calls through class and instance, and same-named static/instance methods. Include a keyword call through an attribute to exercise the generic fallback. Run both positive filters and expect missing `LOAD_METHOD` support.
 
-- [ ] **Step 2: Emit fast positional and generic keyword method calls**
+- [x] **Step 2: Emit fast positional and generic keyword method calls**
 
 When `CALL` has an `MS_AST_ATTR` callee, no keywords, and `tail == false`, compile only the target, emit `LOAD_METHOD` with delta +1, compile arguments, then emit:
 
@@ -189,7 +189,7 @@ msCompilerEmitABC(c, MS_OP_CALL_METHOD, (uint8_t)positionalCount, 0, -(int)posit
 
 For keyword or tail calls, compile the attribute with `GET_ATTR` and retain `CALL_KW`/`TAIL_CALL`, preserving existing calling conventions.
 
-- [ ] **Step 3: Execute stack-only method binding**
+- [x] **Step 3: Execute stack-only method binding**
 
 `LOAD_METHOD` replaces `[obj]` with `[recvSlot, callable]` without allocating. `CALL_METHOD` normalizes both bound and unbound shapes to a callable immediately before contiguous arguments:
 
@@ -210,9 +210,9 @@ args.pos = co->stack + base;
 
 Then share the ordinary function/C-function dispatch. A field containing nil or a noncallable value reaches the normal not-callable error.
 
-- [ ] **Step 4: Verify and commit methods**
+- [x] **Step 4: Verify and commit methods**
 
-Run `cmake --build build`, `python run_tests.py --filter 'class/*methods.ms'`, the noncallable negative, all class tests, and CTest. Commit with `✨ feat(class): bind and call methods`.
+Verified: direct, bound, static, keyword, tail, closure-capturing, and noncallable method cases pass. The full suite passes 109/109 scripts and all 14 CTests. Static methods with an ordinary first parameter named `self` required a narrow parser context adjustment.
 
 ### Task 4: Complete initialization, identity, and hashing semantics
 

@@ -459,6 +459,7 @@ static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst*
 static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node);
+static int msCompilerAttrNameIndex(struct MsCompiler* c, const struct MsAst* node);
 
 static bool msCompilerIntAddOverflows(int64_t a, int64_t b) {
   return (b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b);
@@ -993,7 +994,17 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
       }
     }
   }
-  msCompilerCompileExpr(c, node->as.call.callee);
+  bool methodCall = keywordCount == 0 && !tail && node->as.call.callee->kind == MS_AST_ATTR;
+  if (methodCall) {
+    const struct MsAst* attr = node->as.call.callee;
+    msCompilerCompileExpr(c, attr->as.attr.target);
+    int nameIndex = msCompilerAttrNameIndex(c, attr);
+    if (nameIndex >= 0 && c->sticky == MS_OK) {
+      msCompilerEmitABC(c, MS_OP_LOAD_METHOD, 0, (uint16_t)nameIndex, 1);
+    }
+  } else {
+    msCompilerCompileExpr(c, node->as.call.callee);
+  }
   if (c->sticky != MS_OK) {
     return;
   }
@@ -1006,7 +1017,12 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
   }
   MsOpCode callOp = tail ? MS_OP_TAIL_CALL : MS_OP_CALL;
   if (keywordCount == 0) {
-    msCompilerEmitABC(c, callOp, (uint8_t)positionalCount, 0, -(int)positionalCount);
+    if (methodCall) {
+      msCompilerEmitABC(c, MS_OP_CALL_METHOD, (uint8_t)positionalCount, 0,
+          -(int)positionalCount - 1);
+    } else {
+      msCompilerEmitABC(c, callOp, (uint8_t)positionalCount, 0, -(int)positionalCount);
+    }
     return;
   }
   struct MsObject* names = msCompilerMakeKeywordNames(c, node, keywordCount);

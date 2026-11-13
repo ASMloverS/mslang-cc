@@ -673,12 +673,13 @@ static struct MsAst* parseLambda(struct MsParser* p, bool canAssign) {
   return node;
 }
 
-// Prefix: self / super. Both parse as plain IDENT nodes; the context check
-// (E210) fires outside a class method.
+// Prefix: self / super. Both parse as plain IDENT nodes. super requires an
+// instance method; self also accepts a static method's ordinary self parameter.
 static struct MsAst* parseSelfSuper(struct MsParser* p, bool canAssign) {
   MS_UNUSED(canAssign);
   struct MsToken token = p->previous;
-  if (!p->inMethod) {
+  bool allowed = token.type == MS_TOKEN_KW_SELF ? p->inMethod || p->allowSelf : p->inMethod;
+  if (!allowed) {
     parserErrorAt(p, &token, 210, "'self'/'super' outside class method");
   }
   struct MsAst* node = parserNewNode(p, MS_AST_IDENT, &token);
@@ -1755,8 +1756,8 @@ static bool parseParams(struct MsParser* p, struct MsAst* func) {
 // "func" identifier "(" [ params ] ")" block ('async'/'static' are consumed
 // by the caller and passed in as flags). Entering the body is a closure
 // barrier: loopDepth resets (a nested function cannot break an outer loop)
-// and funcDepth/funcIsAsync/inMethod are saved and restored. Static methods
-// get inMethod == false (no self), instance methods true.
+// and funcDepth/funcIsAsync/inMethod/allowSelf are saved and restored. Static methods
+// get inMethod == false; an ordinary first parameter named self sets allowSelf.
 static struct MsAst* parseFuncDecl(struct MsParser* p, bool isAsync, bool isStatic, bool inMethod) {
   struct MsToken keyword = p->current;
   parserAdvance(p);   // 'func'
@@ -1782,15 +1783,20 @@ static struct MsAst* parseFuncDecl(struct MsParser* p, bool isAsync, bool isStat
   int savedFuncDepth = p->funcDepth;
   bool savedFuncIsAsync = p->funcIsAsync;
   bool savedInMethod = p->inMethod;
+  bool savedAllowSelf = p->allowSelf;
   p->loopDepth = 0;
   p->funcDepth = savedFuncDepth + 1;
   p->funcIsAsync = isAsync;
   p->inMethod = inMethod;
+  p->allowSelf = isStatic && node->as.func.params.count > 0
+      && node->as.func.params.items[0]->as.param.nameLen == 4
+      && memcmp(node->as.func.params.items[0]->as.param.name, "self", 4) == 0;
   node->as.func.body = parseRequiredBlock(p);
   p->loopDepth = savedLoopDepth;
   p->funcDepth = savedFuncDepth;
   p->funcIsAsync = savedFuncIsAsync;
   p->inMethod = savedInMethod;
+  p->allowSelf = savedAllowSelf;
   if (node->as.func.body == NULL) {
     return NULL;
   }

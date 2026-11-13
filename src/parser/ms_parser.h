@@ -25,12 +25,10 @@ struct MsParser {
   int loopDepth;                // break/continue context check
   int funcDepth;                // return context check
   bool funcIsAsync;             // await context check (innermost function)
-  // Maintained around class bodies per the spec struct, but not read by any
-  // check: the self/super context check is based on inMethod alone.
   int classDepth;
-  // Additive beyond the spec struct: true while parsing a class method body;
-  // the self/super context check (E210) tests this flag alone.
+  // inMethod permits self/super; allowSelf permits a static method's ordinary self parameter.
   bool inMethod;
+  bool allowSelf;
   // Additive beyond the spec struct: true while parsing the post segment of
   // a three-part for clause, the only place '++'/'--' statements are legal
   // (elsewhere E206).

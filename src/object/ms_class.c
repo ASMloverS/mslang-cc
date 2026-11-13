@@ -211,7 +211,11 @@ bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
   return true;
 }
 
-static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
+static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, struct MsString* name,
+    bool* bind) {
+  if (bind != NULL) {
+    *bind = false;
+  }
   if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
     struct MsInstance* instance = (struct MsInstance*)obj;
     struct MsObject* value = msNameTableGet(&instance->attrs, name);
@@ -220,6 +224,9 @@ static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, stru
     }
     value = msClassFindMethod(instance->klass, name);
     if (value != NULL) {
+      if (bind != NULL) {
+        *bind = true;
+      }
       return value;
     }
     return msClassFindStatic(instance->klass, name);
@@ -252,8 +259,12 @@ static struct MsObject* msClassMissingAttr(MsState* L, struct MsObject* obj, str
 
 struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
-  struct MsObject* value = msClassLookupAttr(L, obj, name);
-  return value != NULL ? value : msClassMissingAttr(L, obj, name);
+  bool bind = false;
+  struct MsObject* value = msClassLookupAttr(L, obj, name, &bind);
+  if (value == NULL) {
+    return msClassMissingAttr(L, obj, name);
+  }
+  return bind ? msNewBoundMethod(L, obj, value) : value;
 }
 
 MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name,
@@ -281,7 +292,19 @@ MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
 
 bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
-  return msClassLookupAttr(L, obj, name) != NULL;
+  return msClassLookupAttr(L, obj, name, NULL) != NULL;
+}
+
+struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsString* name,
+    struct MsObject** receiver) {
+  MS_ASSERT(L != NULL && obj != NULL && name != NULL && receiver != NULL);
+  bool bind = false;
+  struct MsObject* value = msClassLookupAttr(L, obj, name, &bind);
+  if (value == NULL) {
+    return msClassMissingAttr(L, obj, name);
+  }
+  *receiver = bind ? obj : msNewNil(L);
+  return value;
 }
 
 static struct MsString* msClassPublicName(MsState* L, const char* name) {
