@@ -331,8 +331,11 @@ uint32_t msObjectHash(const struct MsObject* obj) {
     }
     case MS_TYPE_STRING:
       return ((const struct MsString*)obj)->hash;
+    case MS_TYPE_CLASS:
+    case MS_TYPE_INSTANCE:
+      return msHashMix64((uint64_t)(uintptr_t)obj);
     default:
-      // Identity hashing for instances/containers is a later task.
+      // Identity hashing for containers is a later task.
       MS_ASSERT(!"msObjectHash: tag not hashable in this task");
       return 0;
   }

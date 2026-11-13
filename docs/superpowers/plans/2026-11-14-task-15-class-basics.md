@@ -224,7 +224,7 @@ Verified: direct, bound, static, keyword, tail, closure-capturing, and noncallab
 
 Cover ignored `__init__` return values, calls to another method during initialization, nested construction, initializer arity errors, no-initializer argument errors, `type`, `isinstance`, `is`, `==`, `!=`, and truthiness. Run both positive filters and the no-initializer negative before changing code.
 
-- [ ] **Step 2: Finish value dispatch**
+- [x] **Step 2: Finish value dispatch**
 
 Add identity hash cases:
 
@@ -245,17 +245,17 @@ Verified: all 19 class scripts and the full 114/114 script suite pass, along wit
 **Files:**
 - Modify: `tests/c/test_vm.c`, `tests/c/test_object.c`, `src/object/ms_class.c`, `src/vm/ms_vm.c`
 
-- [ ] **Step 1: Add focused C regression cases to existing test files**
+- [x] **Step 1: Add focused C regression cases to existing test files**
 
 Add table growth/tombstone/replacement and close-state allocation-balance checks to `test_object.c`. Add malformed `MAKE_CLASS`, method-stack underflow, and constructor OOM cases to the existing VM allocation-failure tests. Each check must call the public/internal operation directly and assert `L->errorResult` plus balanced allocations after fixture teardown.
 
-- [ ] **Step 2: Verify the new failure cases and fix only demonstrated defects**
+- [x] **Step 2: Verify the new failure cases and fix only demonstrated defects**
 
 Run `./build/test_object.exe` and `./build/test_vm.exe`. If a case fails, trace the owning stack slot or table buffer and make the smallest cleanup correction. Do not alter the unrelated `PushFrameGrowsScratchWithAliasedArguments` address-change assertion.
 
-- [ ] **Step 3: Verify and commit hardening**
+- [x] **Step 3: Verify and commit hardening**
 
-Run `cmake --build build && ctest --test-dir build --output-on-failure && python run_tests.py`. Commit demonstrated cleanup fixes and their regressions with `🐛 fix(class): balance class allocation failures`; if no implementation defect is found, commit only the added coverage with `✅ test(class): cover storage and failure paths`.
+Verified: 28/28 object tests, 68/68 VM tests, all 14 CTests, and 114/114 scripts pass. Identity hashing was implemented after its new assertion failed; malformed stack and OOM cases found no additional cleanup defect.
 
 ### Task 6: Align documentation and run final verification
 

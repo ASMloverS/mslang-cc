@@ -131,8 +131,7 @@ const char* msTypeTagName(MsTypeTag tag);                          // static nam
 bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b);
 
 // Hash consistent with msObjectValueEquals: equal values hash equal.
-// Hashable scalars only in this task (nil/bool/int/float/string); other tags
-// MS_ASSERT in debug (identity hashing for instances is a later task).
+// Hashable scalars plus class/instance identity hashes; other tags MS_ASSERT in debug.
 uint32_t msObjectHash(const struct MsObject* obj);
 
 // Truthiness per 02-types section 2: nil, false, numeric zero and empty

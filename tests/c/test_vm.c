@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
@@ -3080,8 +3081,93 @@ MS_TEST(vm, unsupportedOpcodeRestores) {
 }
 #endif
 
+MS_TEST(vm, classOpcodesRejectMalformedStacks) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+      (struct MsObject*)msStringFromCStr(&fixture.L->heap, "Broken")));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 0)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_MAKE_CLASS, 1, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "invalid class stack") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_CALL_METHOD, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "invalid method call stack") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, classAllocationFailuresRestore) {
+  for (int64_t failAfter = 0; failAfter <= 1; ++failAfter) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, "Methodful")));
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 0)));
+    MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, "method")));
+    struct MsProto* methodProto = msVmTestRawProto();
+    struct MsObject* method = msNewFunction(fixture.L, methodProto);
+    MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, method));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 3));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_MAKE_CLASS, 1, 0));
+    MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_OK, fixture.status);
+    fixture.co.stackTop = 0;
+    fixture.result = NULL;
+
+    msMemSetFailAfter(failAfter);
+    fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 0, NULL, &fixture.result);
+    msMemSetFailAfter(-1);
+    MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
+    MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(fixture.L));
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msProtoFree(methodProto);
+    msVmFixtureDestroy(&fixture);
+  }
+
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* klass = msNewClass(fixture.L, msStringFromCStr(&fixture.L->heap, "Empty"));
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, klass));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  fixture.co.stackTop = 0;
+  fixture.result = NULL;
+  msMemSetFailAfter(0);
+  fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 0, NULL, &fixture.result);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(fixture.L));
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
 static const MsTestCase msTestCases[] = {
   {"Vm.StateLifecycleGlobalsAndErrors", testvmstateLifecycleGlobalsAndErrors},
+  {"Vm.ClassOpcodesRejectMalformedStacks", testvmclassOpcodesRejectMalformedStacks},
+  {"Vm.ClassAllocationFailuresRestore", testvmclassAllocationFailuresRestore},
   {"Vm.FunctionObjects", testvmfunctionObjects},
   {"Vm.FunctionBindArgsUsesDefaultsAndReportsPositionals", testvmfunctionBindArgsUsesDefaultsAndReportsPositionals},
   {"Vm.FunctionBindArgsBindsKeywordsAndReportsErrors", testvmfunctionBindArgsBindsKeywordsAndReportsErrors},
