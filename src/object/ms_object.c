@@ -8,6 +8,7 @@
 #include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
+#include "vm/ms_state_internal.h"
 
 static const char* const msTypeTagNames[MS_TYPE_COUNT] = {
   "MS_TYPE_NIL", "MS_TYPE_BOOL", "MS_TYPE_INT", "MS_TYPE_FLOAT",
@@ -249,12 +250,24 @@ bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b) {
     return false;
   }
   if (a->header.tag != b->header.tag) {
-    // Cross-tag numeric compare (02-types section 6). (double)X is always an
-    // integral double, so equality can only hold when the float side is
-    // integral-valued and in int64 range; compare exactly as int64 so that
-    // msObjectValueEquals and msObjectHash agree by construction (e.g. int
-    // 2^53+1 must NOT equal float 2^53, or their hashes would diverge).
-    // Bigint promotion (task 31) must keep this discipline.
+    const struct MsBool* boolSide = NULL;
+    const struct MsObject* other = NULL;
+    if (a->header.tag == MS_TYPE_BOOL) {
+      boolSide = (const struct MsBool*)a;
+      other = b;
+    } else if (b->header.tag == MS_TYPE_BOOL) {
+      boolSide = (const struct MsBool*)b;
+      other = a;
+    }
+    if (boolSide != NULL) {
+      if (other->header.tag == MS_TYPE_INT) {
+        return (boolSide->value ? 1 : 0) == ((const struct MsInt*)other)->value;
+      }
+      if (other->header.tag == MS_TYPE_FLOAT) {
+        return (boolSide->value ? 1.0 : 0.0) == ((const struct MsFloat*)other)->value;
+      }
+      return false;
+    }
     const struct MsInt* intSide;
     const struct MsFloat* floatSide;
     if (a->header.tag == MS_TYPE_INT && b->header.tag == MS_TYPE_FLOAT) {
@@ -306,38 +319,44 @@ bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b) {
   }
 }
 
-uint32_t msObjectHash(const struct MsObject* obj) {
-  MS_ASSERT(obj != NULL);
+bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out) {
+  MS_ASSERT(L != NULL && obj != NULL && out != NULL);
   switch (obj->header.tag) {
     case MS_TYPE_NIL:
-      return 0x27d4eb2fu;        // fixed constant; any stable value works
+      *out = 0x27d4eb2fu;
+      return true;
     case MS_TYPE_BOOL:
-      return ((const struct MsBool*)obj)->value ? 0x9e3779b9u : 0x85ebca6bu;
+      *out = msHashMix64(((const struct MsBool*)obj)->value ? 1u : 0u);
+      return true;
     case MS_TYPE_INT:
-      return msHashMix64((uint64_t)((const struct MsInt*)obj)->value);
+      *out = msHashMix64((uint64_t)((const struct MsInt*)obj)->value);
+      return true;
     case MS_TYPE_FLOAT: {
       double v = ((const struct MsFloat*)obj)->value;
-      // Integral doubles hash as ints so hash(42) == hash(42.0); required for
-      // numeric dict keys (task 16). Bounds guard the int64 conversion.
       if (v >= -9223372036854775808.0 && v < 9223372036854775808.0) {
         int64_t iv = (int64_t)v;
         if ((double)iv == v) {
-          return msHashMix64((uint64_t)iv);
+          *out = msHashMix64((uint64_t)iv);
+          return true;
         }
       }
       uint64_t bits;
       memcpy(&bits, &v, sizeof(bits));
-      return msHashMix64(bits);
+      *out = msHashMix64(bits);
+      return true;
     }
     case MS_TYPE_STRING:
-      return ((const struct MsString*)obj)->hash;
+      *out = ((const struct MsString*)obj)->hash;
+      return true;
     case MS_TYPE_CLASS:
     case MS_TYPE_INSTANCE:
-      return msHashMix64((uint64_t)(uintptr_t)obj);
-    default:
-      // Identity hashing for containers is a later task.
-      MS_ASSERT(!"msObjectHash: tag not hashable in this task");
-      return 0;
+      *out = msHashMix64((uint64_t)(uintptr_t)obj);
+      return true;
+    default: {
+      const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(obj))->name;
+      msRaiseTypeError(L, "unhashable type: '%s'", msStringData(typeName));
+      return false;
+    }
   }
 }
 

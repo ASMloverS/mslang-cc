@@ -421,11 +421,9 @@ MS_TEST(vm, functionBindArgsKwArgAllocationFailuresPropagate) {
       }
       if (failAfter == 2 && slots[0] != NULL) {
         struct MsDict* dict = (struct MsDict*)slots[0];
-        MS_ASSERT_EQ(1, msDictLen(dict));
-        if (msDictLen(dict) == 1) {
-          MS_ASSERT_TRUE(dict->entries[0].key == (struct MsObject*)kwNames[0]);
-          MS_ASSERT_TRUE(dict->entries[0].value == kwValues[0]);
-        }
+        MS_ASSERT_EQ(0, msDictLen(dict));
+        MS_ASSERT_TRUE(dict->entries == NULL);
+        MS_ASSERT_TRUE(dict->indices == NULL);
       }
     } else {
       MS_ASSERT_EQ(MS_OK, result);
@@ -2269,7 +2267,7 @@ MS_TEST(vm, cCallsKeepArgvStableAcrossSameCoroutineReentry) {
   }
 }
 
-MS_TEST(vm, keywordCallSecondDictInsertionOomRestores) {
+MS_TEST(vm, keywordCallDictStorageOomRestores) {
   const int64_t failurePoints[] = {5, 6};
   for (int i = 0; i < 2; ++i) {
     struct MsVmFixture fixture;
@@ -2313,11 +2311,9 @@ MS_TEST(vm, keywordCallSecondDictInsertionOomRestores) {
         struct MsDict* dict = (struct MsDict*)fixture.co.scratch[0];
         MS_ASSERT_TRUE(dict != NULL);
         if (dict != NULL) {
-          MS_ASSERT_EQ(1, msDictLen(dict));
-          if (msDictLen(dict) == 1) {
-            MS_ASSERT_TRUE(dict->entries[0].key == names->items[0]);
-            MS_ASSERT_TRUE(dict->entries[0].value == first);
-          }
+          MS_ASSERT_EQ(0, msDictLen(dict));
+          MS_ASSERT_TRUE(dict->entries == NULL);
+          MS_ASSERT_TRUE(dict->indices == NULL);
         }
       }
     } else {
@@ -2768,7 +2764,7 @@ MS_TEST(vm, tailCallAllocationFailuresRestore) {
       MS_ASSERT_TRUE(fixture.result == NULL);
       MS_ASSERT_EQ(0, fixture.co.stackTop);
     }
-    if (failAfter == 7) {
+    if (failAfter == 8) {
       sawPostBindingStackOom = true;
       MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
       MS_ASSERT_EQ(64, fixture.co.stackCap);
@@ -3371,7 +3367,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.CKeywordCallArgvOomRestores", testvmcKeywordCallArgvOomRestores},
   {"Vm.NestedCCallsRestoreKeywordCount", testvmnestedCCallsRestoreKeywordCount},
   {"Vm.CCallsKeepArgvStableAcrossSameCoroutineReentry", testvmcCallsKeepArgvStableAcrossSameCoroutineReentry},
-  {"Vm.KeywordCallSecondDictInsertionOomRestores", testvmkeywordCallSecondDictInsertionOomRestores},
+  {"Vm.KeywordCallDictStorageOomRestores", testvmkeywordCallDictStorageOomRestores},
   {"Vm.KeywordAndTailCallsRejectMalformedTablesAndUnderflow",
     testvmkeywordAndTailCallsRejectMalformedTablesAndUnderflow},
   {"Vm.CallValidationReportsLocationAndRestores", testvmcallValidationReportsLocationAndRestores},

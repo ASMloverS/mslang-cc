@@ -162,12 +162,6 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
         return msFunctionErrorResult(L);
       }
       slots[kwSlot] = (struct MsObject*)keywordDict;
-      keywordDict->entries = msAlloc(sizeof(*keywordDict->entries));
-      if (keywordDict->entries == NULL) {
-        msStateSetOom(L);
-        return MS_ERROR_OOM;
-      }
-      keywordDict->capacity = 1;
     }
     MsResult result = msDictSetValue(L, keywordDict, (struct MsObject*)name, args->kwValues[i]);
     if (result != MS_OK) {

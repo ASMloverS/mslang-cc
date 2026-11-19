@@ -888,6 +888,13 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
     *out = msListContains(L, (struct MsList*)rhs, lhs);
     return MS_OK;
   }
+  if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_DICT) {
+    *out = msDictContainsKey(L, (struct MsDict*)rhs, lhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return msVmPropagatedErrorAt(L, frame);
+    }
+    return MS_OK;
+  }
 
   struct MsObject* value = msObjectBinaryOp(L, op, lhs, rhs);
   if (value == NULL) {
@@ -1224,6 +1231,36 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         struct MsObject* target = co->stack[co->stackTop - required];
+        if (op != MS_OP_APPEND && msObjectTag(target) == MS_TYPE_DICT) {
+          struct MsDict* dict = (struct MsDict*)target;
+          struct MsObject* key = co->stack[co->stackTop - required + 1];
+          if (op == MS_OP_INDEX) {
+            struct MsObject* value = msDictGetValue(L, dict, key);
+            if (value == NULL) {
+              if (msStateErrorResult(L) == MS_OK) {
+                msRaiseRuntimeError(L, "KeyError");
+              }
+              result = msVmPropagatedErrorAt(L, frame);
+              break;
+            }
+            co->stack[co->stackTop - 2] = value;
+            --co->stackTop;
+          } else if (op == MS_OP_SET_INDEX) {
+            result = msDictSetValue(L, dict, key, co->stack[co->stackTop - 1]);
+            if (result == MS_OK) {
+              co->stackTop -= 3;
+            }
+          } else {
+            result = msDictDeleteKey(L, dict, key);
+            if (result == MS_OK) {
+              co->stackTop -= 2;
+            }
+          }
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+          }
+          break;
+        }
         if (msObjectTag(target) != MS_TYPE_LIST) {
           msRaiseTypeError(L, "list operation requires a list target");
           result = msVmPropagatedErrorAt(L, frame);
