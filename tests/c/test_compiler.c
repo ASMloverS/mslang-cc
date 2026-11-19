@@ -1007,6 +1007,54 @@ MS_TEST(compiler, indexReadAndWriteShapes) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, indexedAugAssignReusesHiddenLocals) {
+  enum { statementCount = 90 };
+  char source[statementCount * 14 + 1];
+  size_t used = 0;
+  for (int i = 0; i < statementCount; ++i) {
+    used += (size_t)snprintf(source + used, sizeof(source) - used, "xs[0] += 1;");
+  }
+  MsTestFixture fix;
+  msTestCompile(&fix, source, MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  MS_ASSERT_TRUE(fix.proto != NULL);
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(3, fix.proto->localCount);
+    MS_ASSERT_EQ(3, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, unsupportedAugAssignTargetDiagnostic) {
+  MsTestFixture fix;
+  memset(&fix, 0, sizeof(fix));
+  msMemResetStats();
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.heap));
+  MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
+  msAstArenaInit(&fix.arena);
+  const char* source = "xs[0] += 1;";
+  msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
+  msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
+  msCompilerInit(&fix.compiler, &fix.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
+  fix.result = msParserParse(&fix.parser, &fix.root);
+  msLexerDestroy(&fix.lexer);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  fix.root->as.block.items[0]->as.augAssign.target->kind = MS_AST_SLICE;
+  fix.result = msCompilerCompile(&fix.compiler, fix.root, &fix.proto);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
+  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
+  if (msDiagListCount(&fix.diags) > 0) {
+    const struct MsDiag* diag = msDiagListAt(&fix.diags, 0);
+    MS_ASSERT_TRUE(diag != NULL);
+    if (diag != NULL) {
+      MS_ASSERT_EQ(307, (long long)diag->code);
+      MS_ASSERT_EQ(0, strcmp(diag->message, "unsupported augmented assignment target"));
+    }
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, lineTableFollowsStatements) {
   MsTestFixture fix;
   msTestCompile(&fix, "1;\n2;\n", MS_COMPILE_DEFAULT);
@@ -1513,6 +1561,8 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
   {"Compiler.IndexReadAndWriteShapes", testcompilerindexReadAndWriteShapes},
+  {"Compiler.IndexedAugAssignReusesHiddenLocals", testcompilerindexedAugAssignReusesHiddenLocals},
+  {"Compiler.UnsupportedAugAssignTargetDiagnostic", testcompilerunsupportedAugAssignTargetDiagnostic},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},
   {"Compiler.ControlFlowJumpLinesUseOwningNodes", testcompilercontrolFlowJumpLinesUseOwningNodes},
   {"Compiler.UnsupportedAndLimitDiagnostics", testcompilerunsupportedAndLimitDiagnostics},

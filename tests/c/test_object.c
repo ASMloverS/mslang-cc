@@ -609,6 +609,9 @@ MS_TEST(object, listNormalizeIndexAndMutation) {
   MS_ASSERT_TRUE(msListNormalizeIndex(3, 0, &normalized));
   MS_ASSERT_EQ(0, normalized);
   MS_ASSERT_TRUE(!msListNormalizeIndex(3, 3, &normalized));
+  MS_ASSERT_TRUE(!msListNormalizeIndex(0, 0, &normalized));
+  MS_ASSERT_TRUE(!msListNormalizeIndex(0, -1, &normalized));
+  MS_ASSERT_TRUE(!msListNormalizeIndex(3, INT64_MIN, &normalized));
 
   msMemResetStats();
   MsState* L = msNewState();

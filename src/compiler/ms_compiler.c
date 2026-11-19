@@ -1512,10 +1512,12 @@ static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst*
       msCompilerReport(c, node, 307, "augmented assignment operator is not implemented");
       return;
     }
+    int savedLocals = c->fn->scope.localCount;
     int targetSlot = msCompilerAllocHiddenLocal(c);
     int indexSlot = msCompilerAllocHiddenLocal(c);
     int valueSlot = msCompilerAllocHiddenLocal(c);
     if (targetSlot < 0 || indexSlot < 0 || valueSlot < 0) {
+      c->fn->scope.localCount = savedLocals;
       return;
     }
     msCompilerCompileExpr(c, target->as.index.target);
@@ -1532,10 +1534,11 @@ static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst*
     msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)indexSlot, 0, 1);
     msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)valueSlot, 0, 1);
     msCompilerEmitABC(c, MS_OP_SET_INDEX, 0, 0, -3);
+    c->fn->scope.localCount = savedLocals;
     return;
   }
   if (target == NULL || target->kind != MS_AST_IDENT) {
-    msCompilerReport(c, node, 307, "indexed augmented assignment belongs to task 16");
+    msCompilerReport(c, node, 307, "unsupported augmented assignment target");
     return;
   }
   MsOpCode op = msCompilerBinaryOp(node->as.augAssign.op);
