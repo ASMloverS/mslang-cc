@@ -20,6 +20,7 @@ struct MsState {
   int globalsCap;
   struct MsString* error;
   struct MsString* initName;
+  struct MsObject* listMethods[4];
   MsResult errorResult;
   int64_t cKeywordCount;
 };

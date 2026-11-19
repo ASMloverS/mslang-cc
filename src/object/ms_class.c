@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
@@ -259,6 +260,15 @@ static struct MsObject* msClassMissingAttr(MsState* L, struct MsObject* obj, str
 
 struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
+  if (msObjectTag(obj) == MS_TYPE_LIST) {
+    struct MsObject* method = msListMethod(L, name, true);
+    if (method != NULL) {
+      return msNewBoundMethod(L, obj, method);
+    }
+    if (msStateErrorResult(L) != MS_OK) {
+      return NULL;
+    }
+  }
   bool bind = false;
   struct MsObject* value = msClassLookupAttr(L, obj, name, &bind);
   if (value == NULL) {
@@ -292,12 +302,25 @@ MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
 
 bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
+  if (msObjectTag(obj) == MS_TYPE_LIST) {
+    return msListMethod(L, name, false) != NULL;
+  }
   return msClassLookupAttr(L, obj, name, NULL) != NULL;
 }
 
 struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsString* name,
     struct MsObject** receiver) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL && receiver != NULL);
+  if (msObjectTag(obj) == MS_TYPE_LIST) {
+    struct MsObject* method = msListMethod(L, name, true);
+    if (method != NULL) {
+      *receiver = obj;
+      return method;
+    }
+    if (msStateErrorResult(L) != MS_OK) {
+      return NULL;
+    }
+  }
   bool bind = false;
   struct MsObject* value = msClassLookupAttr(L, obj, name, &bind);
   if (value == NULL) {

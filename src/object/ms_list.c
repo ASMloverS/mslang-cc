@@ -7,6 +7,7 @@
 #include "core/ms_memory.h"
 #include "object/ms_dict.h"
 #include "object/ms_string.h"
+#include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
 struct MsObject* msNewList(MsState* L, int64_t capacity) {
@@ -62,6 +63,159 @@ MsResult msListAppendValue(MsState* L, struct MsList* list, struct MsObject* val
   }
   list->items[list->len++] = value;
   return MS_OK;
+}
+
+MsResult msListInsert(MsState* L, struct MsList* list, int64_t index, struct MsObject* value) {
+  MS_ASSERT(list != NULL);
+  MS_ASSERT(value != NULL);
+  if (index < 0) {
+    index = index < -list->len ? 0 : index + list->len;
+  } else if (index > list->len) {
+    index = list->len;
+  }
+  MsResult result = msListAppendValue(L, list, value);
+  if (result != MS_OK) {
+    return result;
+  }
+  int64_t remaining = list->len - index - 1;
+  if (remaining > 0) {
+    memmove(list->items + index + 1, list->items + index, (size_t)remaining * sizeof(*list->items));
+  }
+  list->items[index] = value;
+  return MS_OK;
+}
+
+struct MsObject* msListPop(MsState* L, struct MsList* list) {
+  MS_ASSERT(list != NULL);
+  if (list->len == 0) {
+    msRaiseRuntimeError(L, "pop from empty list");
+    return NULL;
+  }
+  --list->len;
+  struct MsObject* value = list->items[list->len];
+  list->items[list->len] = NULL;
+  return value;
+}
+
+bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value) {
+  MS_ASSERT(list != NULL);
+  MS_ASSERT(value != NULL);
+  for (int64_t i = 0; i < list->len; ++i) {
+    if (!msObjectValueEquals(list->items[i], value)) {
+      continue;
+    }
+    int64_t remaining = list->len - i - 1;
+    memmove(list->items + i, list->items + i + 1, (size_t)remaining * sizeof(*list->items));
+    --list->len;
+    list->items[list->len] = NULL;
+    return true;
+  }
+  msRaiseRuntimeError(L, "list.remove(x): x not in list");
+  return false;
+}
+
+bool msListContains(MsState* L, struct MsList* list, struct MsObject* value) {
+  MS_UNUSED(L);
+  MS_ASSERT(list != NULL);
+  MS_ASSERT(value != NULL);
+  for (int64_t i = 0; i < list->len; ++i) {
+    if (msObjectValueEquals(list->items[i], value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static struct MsList* msListMethodSelf(MsState* L, const char* name, int64_t argc,
+    struct MsObject** argv, int64_t expected) {
+  if (argc != expected) {
+    int64_t visible = expected - 1;
+    msRaiseTypeError(L, "%s() takes exactly %lld argument%s", name, (long long)visible,
+        visible == 1 ? "" : "s");
+    return NULL;
+  }
+  if (argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_LIST) {
+    msRaiseTypeError(L, "%s() requires a list receiver", name);
+    return NULL;
+  }
+  return (struct MsList*)argv[0];
+}
+
+static struct MsObject* msListAppendMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsList* list = msListMethodSelf(L, "list.append", argc, argv, 2);
+  if (list == NULL || msListAppendValue(L, list, argv[1]) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
+static struct MsObject* msListInsertMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsList* list = msListMethodSelf(L, "list.insert", argc, argv, 3);
+  if (list == NULL) {
+    return NULL;
+  }
+  if (msObjectTag(argv[1]) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "list.insert() index must be int");
+    return NULL;
+  }
+  if (msListInsert(L, list, msIntWordValue(argv[1]), argv[2]) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
+static struct MsObject* msListPopMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsList* list = msListMethodSelf(L, "list.pop", argc, argv, 1);
+  return list == NULL ? NULL : msListPop(L, list);
+}
+
+static struct MsObject* msListRemoveMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsList* list = msListMethodSelf(L, "list.remove", argc, argv, 2);
+  if (list == NULL || !msListRemove(L, list, argv[1])) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
+struct MsListMethodEntry {
+  const char* name;
+  MsCFunction func;
+};
+
+static const struct MsListMethodEntry msListMethodTable[] = {
+  {"append", msListAppendMethod},
+  {"insert", msListInsertMethod},
+  {"pop", msListPopMethod},
+  {"remove", msListRemoveMethod},
+};
+
+struct MsObject* msListMethod(MsState* L, struct MsString* name, bool create) {
+  MS_ASSERT(L != NULL && name != NULL);
+  for (size_t i = 0; i < MS_ARRAY_LEN(msListMethodTable); ++i) {
+    const struct MsListMethodEntry* entry = &msListMethodTable[i];
+    if (msStringLen(name) != strlen(entry->name)
+        || memcmp(msStringData(name), entry->name, msStringLen(name)) != 0) {
+      continue;
+    }
+    if (!create) {
+      return (struct MsObject*)name;
+    }
+    if (L->listMethods[i] != NULL) {
+      return L->listMethods[i];
+    }
+    struct MsString* methodName = msStringFromCStr(&L->heap, entry->name);
+    if (methodName == NULL) {
+      msStateSetOom(L);
+      return NULL;
+    }
+    struct MsObject* method = msNewCFunction(L, methodName, entry->func);
+    if (method == NULL) {
+      return NULL;
+    }
+    L->listMethods[i] = method;
+    return method;
+  }
+  return NULL;
 }
 
 bool msListNormalizeIndex(int64_t len, int64_t index, int64_t* out) {

@@ -884,6 +884,10 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
     *out = op == MS_OP_EQ ? equal : !equal;
     return MS_OK;
   }
+  if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_LIST) {
+    *out = msListContains(L, (struct MsList*)rhs, lhs);
+    return MS_OK;
+  }
 
   struct MsObject* value = msObjectBinaryOp(L, op, lhs, rhs);
   if (value == NULL) {

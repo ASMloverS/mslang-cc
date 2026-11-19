@@ -20,6 +20,11 @@ bool msListNormalizeIndex(int64_t len, int64_t index, int64_t* out);
 struct MsObject* msListGetValue(MsState* L, struct MsList* list, int64_t index);
 MsResult msListSetValue(MsState* L, struct MsList* list, int64_t index, struct MsObject* value);
 MsResult msListAppendValue(MsState* L, struct MsList* list, struct MsObject* value);
+MsResult msListInsert(MsState* L, struct MsList* list, int64_t index, struct MsObject* value);
+struct MsObject* msListPop(MsState* L, struct MsList* list);
+bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value);
+bool msListContains(MsState* L, struct MsList* list, struct MsObject* value);
+struct MsObject* msListMethod(MsState* L, struct MsString* name, bool create);
 MsResult msListDelete(MsState* L, struct MsList* list, int64_t index);
 void msListReleaseStorage(struct MsList* list);
 
