@@ -1207,8 +1207,14 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
       case MS_OP_DEL_INDEX:
       case MS_OP_APPEND: {
         MsOpCode op = msOpDecodeOp(instr);
-        int required = op == MS_OP_SET_INDEX ? 3 : 2;
         int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        int appendDepth = msOpDecodeA(instr);
+        if (op == MS_OP_APPEND
+            && (appendDepth < 1 || co->stackTop - evaluationBase < appendDepth + 1)) {
+          result = msVmErrorAt(L, frame, "invalid append depth");
+          break;
+        }
+        int required = op == MS_OP_APPEND ? appendDepth + 1 : op == MS_OP_SET_INDEX ? 3 : 2;
         if (co->stackTop - evaluationBase < required) {
           result = msVmErrorAt(L, frame, "evaluation stack underflow");
           break;

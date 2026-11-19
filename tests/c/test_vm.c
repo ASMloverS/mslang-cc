@@ -2501,7 +2501,7 @@ MS_TEST(vm, appendExtendsList) {
   MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
   MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_LIST, 0, 0));
   MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
-  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, 1, 0));
   MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
   msVmFixtureRun(&fixture);
   MS_ASSERT_EQ(MS_OK, fixture.status);
@@ -2514,6 +2514,53 @@ MS_TEST(vm, appendExtendsList) {
     MS_ASSERT_TRUE(false);
   }
   msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, appendUsesDepthTwoTarget) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* list = msNewList(fixture.L, 0);
+  struct MsObject* sentinel = msVmFixtureTestInt(&fixture, 99);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, list));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, sentinel));
+  MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, 2, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == sentinel);
+  MS_ASSERT_EQ(1, msListLen((struct MsList*)list));
+  if (msListLen((struct MsList*)list) == 1) {
+    MS_ASSERT_EQ(7, msIntWordValue(((struct MsList*)list)->items[0]));
+  }
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, appendRejectsInvalidDepth) {
+  for (int depth = 0; depth <= 2; depth += 2) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewList(fixture.L, 0)));
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, (uint8_t)depth, 0));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    const char* errorMessage = msStateErrorMessage(fixture.L);
+    MS_ASSERT_TRUE(errorMessage != NULL);
+    if (errorMessage != NULL) {
+      MS_ASSERT_TRUE(strstr(errorMessage, "invalid append depth") != NULL);
+    }
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
 }
 
 MS_TEST(vm, tailCallReusesCurrentFrame) {
@@ -3287,6 +3334,8 @@ static const MsTestCase msTestCases[] = {
   {"Vm.CallRejectsUnsupportedFunctionKinds", testvmcallRejectsUnsupportedFunctionKinds},
   {"Vm.MultiReturnBuildsList", testvmmultiReturnBuildsList},
   {"Vm.AppendExtendsList", testvmappendExtendsList},
+  {"Vm.AppendUsesDepthTwoTarget", testvmappendUsesDepthTwoTarget},
+  {"Vm.AppendRejectsInvalidDepth", testvmappendRejectsInvalidDepth},
   {"Vm.TailCallReusesCurrentFrame", testvmtailCallReusesCurrentFrame},
   {"Vm.TailCallBindsDefaultsVarArgsAndKwArgs", testvmtailCallBindsDefaultsVarArgsAndKwArgs},
   {"Vm.TailCallAllocationFailuresRestore", testvmtailCallAllocationFailuresRestore},
