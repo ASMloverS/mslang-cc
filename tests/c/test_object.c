@@ -773,6 +773,62 @@ MS_TEST(object, dictHashStorageGrowthTombstonesAndIteration) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, dictProbeVisitsAllSlots) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsDict* dict = (struct MsDict*)msNewDict(L);
+  struct MsString* firstKey = msStringFromCStr(&L->heap, "probe_first");
+  struct MsString* secondKey = msStringFromCStr(&L->heap, "probe_second");
+  firstKey->hash = 3;
+  secondKey->hash = 3;
+  struct MsObject* firstValue = msNewInt(L, 1);
+  struct MsObject* secondValue = msNewInt(L, 2);
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, (struct MsObject*)firstKey, firstValue));
+  msMemSetFailAfter(0);
+  MsResult secondResult = msDictSetValue(L, dict, (struct MsObject*)secondKey, secondValue);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_OK, secondResult);
+  msStateClearError(L);
+  MS_ASSERT_EQ(2, dict->used);
+  MS_ASSERT_EQ(2, dict->entriesLen);
+  MS_ASSERT_EQ(2, dict->fill);
+  MS_ASSERT_EQ(7, dict->mask);
+  MS_ASSERT_TRUE(msDictGetValue(L, dict, (struct MsObject*)firstKey) == firstValue);
+  MS_ASSERT_TRUE(msDictGetValue(L, dict, (struct MsObject*)secondKey) == secondValue);
+
+  MS_ASSERT_EQ(MS_OK, msDictDeleteKey(L, dict, (struct MsObject*)firstKey));
+  MS_ASSERT_EQ(1, dict->used);
+  MS_ASSERT_EQ(2, dict->fill);
+  MS_ASSERT_TRUE(dict->entries[0].key == NULL);
+  MS_ASSERT_TRUE(msDictGetValue(L, dict, (struct MsObject*)firstKey) == NULL);
+  MS_ASSERT_TRUE(msDictGetValue(L, dict, (struct MsObject*)secondKey) == secondValue);
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, (struct MsObject*)firstKey, firstValue));
+  MS_ASSERT_EQ(2, dict->used);
+  MS_ASSERT_EQ(2, dict->entriesLen);
+  MS_ASSERT_EQ(2, dict->fill);
+  MS_ASSERT_EQ(7, dict->mask);
+  MS_ASSERT_TRUE(dict->entries[0].key == (struct MsObject*)firstKey);
+  MS_ASSERT_TRUE(dict->entries[1].key == (struct MsObject*)secondKey);
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
+  MS_ASSERT_TRUE(key == (struct MsObject*)firstKey && value == firstValue);
+  MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
+  MS_ASSERT_TRUE(key == (struct MsObject*)secondKey && value == secondValue);
+  MS_ASSERT_TRUE(!msDictNext(dict, &cursor, &key, &value));
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 MS_TEST(object, dictGrowthOomPreservesStorage) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -1049,6 +1105,7 @@ static const MsTestCase msTestCases[] = {
   {"object.truthinessTable", testobjecttruthinessTable},
   {"object.listNormalizeIndexAndMutation", testobjectlistNormalizeIndexAndMutation},
   {"object.dictHashStorageGrowthTombstonesAndIteration", testobjectdictHashStorageGrowthTombstonesAndIteration},
+  {"object.dictProbeVisitsAllSlots", testobjectdictProbeVisitsAllSlots},
   {"object.dictGrowthOomPreservesStorage", testobjectdictGrowthOomPreservesStorage},
   {"object.unhashableKeysSetErrors", testobjectunhashableKeysSetErrors},
   {"object.publicContainerApi", testobjectpublicContainerApi},

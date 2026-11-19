@@ -7,8 +7,8 @@
 #include "core/ms_memory.h"
 #include "vm/ms_state_internal.h"
 
-static int64_t msDictNextSlot(int64_t slot, uint32_t hash, int64_t mask) {
-  return (int64_t)(((uint64_t)slot * 5u + hash + 1u) & (uint64_t)mask);
+static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
+  return (slot + 1) & mask;
 }
 
 static int64_t msDictFindEntry(const struct MsDict* dict, const struct MsObject* key, uint32_t hash,
@@ -30,7 +30,7 @@ static int64_t msDictFindEntry(const struct MsDict* dict, const struct MsObject*
         return entryIndex;
       }
     }
-    slot = msDictNextSlot(slot, hash, dict->mask);
+    slot = msDictNextSlot(slot, dict->mask);
   }
   return -1;
 }
@@ -69,7 +69,7 @@ static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
     }
     int64_t slot = (int64_t)(entry.hash & (uint32_t)newMask);
     for (int64_t probes = 0; probes < newSize && indices[slot] != 0; ++probes) {
-      slot = msDictNextSlot(slot, entry.hash, newMask);
+      slot = msDictNextSlot(slot, newMask);
     }
     if (indices[slot] != 0) {
       msFree(entries);
@@ -148,7 +148,7 @@ MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, s
           return MS_OK;
         }
       }
-      slot = msDictNextSlot(slot, hash, dict->mask);
+      slot = msDictNextSlot(slot, dict->mask);
     }
     if (dict->indices[slot] == 0) {
       break;
