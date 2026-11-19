@@ -466,7 +466,7 @@ static struct MsObject* msBuiltinRange(MsState* L, int64_t argc, struct MsObject
     if (item == NULL) {
       return NULL;
     }
-    if (msListAppend(L, (struct MsList*)list, item) != MS_OK) {
+    if (msListAppendValue(L, (struct MsList*)list, item) != MS_OK) {
       return NULL;
     }
     if (i + 1 < count) {

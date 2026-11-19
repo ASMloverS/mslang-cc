@@ -1,6 +1,7 @@
 #ifndef MSLANG_SRC_OBJECT_MS_LIST_H_
 #define MSLANG_SRC_OBJECT_MS_LIST_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <mslang/state.h>
@@ -15,7 +16,11 @@ struct MsList {
 };
 
 struct MsObject* msNewList(MsState* L, int64_t capacity);
-MsResult msListAppend(MsState* L, struct MsList* list, struct MsObject* value);
+bool msListNormalizeIndex(int64_t len, int64_t index, int64_t* out);
+struct MsObject* msListGetValue(MsState* L, struct MsList* list, int64_t index);
+MsResult msListSetValue(MsState* L, struct MsList* list, int64_t index, struct MsObject* value);
+MsResult msListAppendValue(MsState* L, struct MsList* list, struct MsObject* value);
+MsResult msListDelete(MsState* L, struct MsList* list, int64_t index);
 void msListReleaseStorage(struct MsList* list);
 
 static inline int64_t msListLen(const struct MsList* list) {

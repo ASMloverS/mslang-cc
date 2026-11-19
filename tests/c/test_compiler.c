@@ -986,6 +986,27 @@ MS_TEST(compiler, assignmentUsesResolvedStore) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, indexReadAndWriteShapes) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "xs[-1];", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode readExpected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_CONST, MS_OP_INDEX,
+    MS_OP_STORE_LOCAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, readExpected, sizeof(readExpected) / sizeof(readExpected[0]));
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "xs[i] = v;", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode writeExpected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_GLOBAL, MS_OP_LOAD_GLOBAL,
+    MS_OP_SET_INDEX, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, writeExpected, sizeof(writeExpected) / sizeof(writeExpected[0]));
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, lineTableFollowsStatements) {
   MsTestFixture fix;
   msTestCompile(&fix, "1;\n2;\n", MS_COMPILE_DEFAULT);
@@ -1491,6 +1512,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.CapturedBlockEmitsClose", testcompilercapturedBlockEmitsClose},
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
+  {"Compiler.IndexReadAndWriteShapes", testcompilerindexReadAndWriteShapes},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},
   {"Compiler.ControlFlowJumpLinesUseOwningNodes", testcompilercontrolFlowJumpLinesUseOwningNodes},
   {"Compiler.UnsupportedAndLimitDiagnostics", testcompilerunsupportedAndLimitDiagnostics},

@@ -15,7 +15,7 @@ struct MsObject* msNewDict(MsState* L) {
   return (struct MsObject*)dict;
 }
 
-MsResult msDictSet(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value) {
+MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value) {
   MS_ASSERT(dict != NULL);
   MS_ASSERT(key != NULL);
   MS_ASSERT(value != NULL);

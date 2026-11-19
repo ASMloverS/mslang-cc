@@ -1,6 +1,7 @@
 #include "object/ms_object.h"
 
 #include <math.h>
+#include <mslang/container.h>
 #include <mslang/object.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +10,8 @@
 #include "core/ms_memory.h"
 #include "ms_test.h"
 #include "object/ms_class.h"
+#include "object/ms_dict.h"
+#include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
@@ -598,6 +601,91 @@ MS_TEST(object, truthinessTable) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, listNormalizeIndexAndMutation) {
+  int64_t normalized = 0;
+  MS_ASSERT_TRUE(msListNormalizeIndex(3, -1, &normalized));
+  MS_ASSERT_EQ(2, normalized);
+  MS_ASSERT_TRUE(!msListNormalizeIndex(3, -4, &normalized));
+  MS_ASSERT_TRUE(msListNormalizeIndex(3, 0, &normalized));
+  MS_ASSERT_EQ(0, normalized);
+  MS_ASSERT_TRUE(!msListNormalizeIndex(3, 3, &normalized));
+
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsList* list = (struct MsList*)msNewList(L, 0);
+  struct MsObject* value = msNewInt(L, 42);
+  MS_ASSERT_TRUE(list != NULL && value != NULL);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, list, value));
+  MS_ASSERT_TRUE(msListGetValue(L, list, -1) == value);
+  struct MsObject* replacement = msNewInt(L, 7);
+  MS_ASSERT_EQ(MS_OK, msListSetValue(L, list, 0, replacement));
+  MS_ASSERT_TRUE(msListGetValue(L, list, 0) == replacement);
+  for (int64_t i = 0; i < 4; ++i) {
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(L, list, msNewInt(L, i)));
+  }
+  MS_ASSERT_EQ(5, msListLen(list));
+  MS_ASSERT_EQ(8, list->capacity);
+  MS_ASSERT_EQ(MS_OK, msListDelete(L, list, -1));
+  MS_ASSERT_EQ(4, msListLen(list));
+  MS_ASSERT_EQ(8, list->capacity);
+  MS_ASSERT_TRUE(msListGetValue(L, list, 4) == NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msListSetValue(L, list, 4, value));
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msListDelete(L, list, -5));
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
+MS_TEST(object, publicContainerApi) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MsObject* list = msNewList(L, 0);
+  MsObject* value = msNewInt(L, 11);
+  msListAppend(L, list, value);
+  MS_ASSERT_EQ(1, msLen(L, list));
+  MS_ASSERT_TRUE(msListGet(L, list, -1) == value);
+  MsObject* replacement = msNewInt(L, 12);
+  msListSet(L, list, 0, replacement);
+  MS_ASSERT_TRUE(msListGet(L, list, 0) == replacement);
+  MsObject* string = (MsObject*)msStringFromCStr(&L->heap, "abc");
+  MsObject* dict = msNewDict(L);
+  MS_ASSERT_EQ(3, msLen(L, string));
+  MS_ASSERT_EQ(0, msLen(L, dict));
+
+  MS_ASSERT_EQ(-1, msLen(L, value));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_TRUE(msListGet(L, value, 0) == NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msListSet(L, list, 0, NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msListAppend(L, NULL, value);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_EQ(-1, msLen(NULL, NULL));
+  MS_ASSERT_TRUE(msListGet(NULL, NULL, 0) == NULL);
+  msListSet(NULL, NULL, 0, NULL);
+  msListAppend(NULL, NULL, NULL);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 static void msTestClassChildVisit(struct MsObject* child, void* context) {
   MS_ASSERT_TRUE(child != NULL);
   int* count = (int*)context;
@@ -722,6 +810,8 @@ static const MsTestCase msTestCases[] = {
   {"object.hashConsistentWithEquals", testobjecthashConsistentWithEquals},
   {"object.valueEqualsLargeIntPrecision", testobjectvalueEqualsLargeIntPrecision},
   {"object.truthinessTable", testobjecttruthinessTable},
+  {"object.listNormalizeIndexAndMutation", testobjectlistNormalizeIndexAndMutation},
+  {"object.publicContainerApi", testobjectpublicContainerApi},
   {"object.classNameTableGrowthDeleteAndIdentityHash", testobjectclassNameTableGrowthDeleteAndIdentityHash},
 };
 

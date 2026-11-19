@@ -21,7 +21,7 @@ struct MsDict {
 };
 
 struct MsObject* msNewDict(MsState* L);
-MsResult msDictSet(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value);
+MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value);
 bool msDictNext(const struct MsDict* dict, int64_t* cursor, struct MsObject** key, struct MsObject** value);
 void msDictReleaseStorage(struct MsDict* dict);
 

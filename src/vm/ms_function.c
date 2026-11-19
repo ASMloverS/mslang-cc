@@ -169,7 +169,7 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
       }
       keywordDict->capacity = 1;
     }
-    MsResult result = msDictSet(L, keywordDict, (struct MsObject*)name, args->kwValues[i]);
+    MsResult result = msDictSetValue(L, keywordDict, (struct MsObject*)name, args->kwValues[i]);
     if (result != MS_OK) {
       return result;
     }
@@ -214,7 +214,7 @@ MsResult msFunctionBindArgs(MsState* L, struct MsFunction* fn,
     slots[proto->paramCount] = packed;
     struct MsList* list = (struct MsList*)packed;
     for (int i = positionalCount; i < args->posLen; ++i) {
-      MsResult result = msListAppend(L, list, args->pos[i]);
+      MsResult result = msListAppendValue(L, list, args->pos[i]);
       if (result != MS_OK) {
         return result;
       }
