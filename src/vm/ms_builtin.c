@@ -169,15 +169,17 @@ static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
         return false;
       }
       int64_t cursor = 0;
+      int64_t itemCount = 0;
       struct MsObject* key = NULL;
       struct MsObject* item = NULL;
       while (msDictNext(dict, &cursor, &key, &item)) {
-        if ((cursor > 1 && !msBuiltinBufferAppend(L, buffer, ", ", 2))
+        if ((itemCount > 0 && !msBuiltinBufferAppend(L, buffer, ", ", 2))
             || !msBuiltinWriteValue(L, buffer, key, true)
             || !msBuiltinBufferAppend(L, buffer, ": ", 2)
             || !msBuiltinWriteValue(L, buffer, item, true)) {
           return false;
         }
+        ++itemCount;
       }
       return msBuiltinBufferAppendChar(L, buffer, '}');
     }
