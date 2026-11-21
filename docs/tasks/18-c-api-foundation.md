@@ -17,7 +17,7 @@
 - [10-c-style.md](../language/10-c-style.md)：全部 C 接口遵循其规范（2 空格缩进、120 列行宽、K&R 括号、指针星号贴类型、`ms`/`Ms`/`MS_` 命名、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
 - [08-vm-internals.md](../language/08-vm-internals.md) §1（编译管线与错误收集策略，`msEvalString` 系列复用同一管线）。
 - 任务 09 已交付 `msNewState` / `msCloseState` / `msEvalFile` 的最小实现与 `MsState` 的错误槽、全局命名空间、主协程；本任务将其纳入公开头文件族并补齐其余 API。
-- 任务 17（GC 标记-清除）提供 GC 本体与根集标记入口，本任务的根栈 API 挂接到其根集扫描上。任务 17 文档尚不存在，本文对其接口（`struct MsGc`、标记入口 `msGcMarkRoots`、阈值触发字段等）为假定命名，实现时以对应任务文档定名为准；同理，任务 02（`msAlloc` 系列、`MsResult`）、任务 06（`struct MsObject` 内部布局、`MsTypeTag` 取值集合）、任务 16（list/dict 内部实现）的接口名若与本文假定不同，以对齐为准。
+- 任务 17（GC 标记-清除）已完成，提供实际的 `struct MsGc`、`msGcRootPush` / `msGcRootPop`、`msGcDisable` / `msGcEnable`、`msGcCollect` 与 `msGcMarkRoots` 接口。本任务的公开根栈与 GC API 直接适配这些函数，并使用 `roots`、`rootCount`、`thresholdBytes` 等实际字段，不依赖假定命名。
 
 ## 详细设计
 
@@ -195,7 +195,7 @@ MS_API bool      msHasAttr(MsState* L, MsObject* obj, const char* name);
 
 - `msCallObject` 接受 `MS_TYPE_FUNCTION`（脚本函数，经任务 08 的调用约定在主协程上压帧执行）与 `MS_TYPE_C_FUNCTION`（直接 C 调用）两种可调用对象；不可调用置 `TypeError` 返回 `NULL`。argv 为空参数列表时允许 `NULL`。
 - 调用约定保证：**argv 中的实参在调用期间自动是根**（09-c-api §3），返回值在下一次分配前有效；`msCallObject` 本身是分配点，调用方持有的其他局部对象须先入根。
-- `msCallMethod` 等价于 `msGetAttr` + 绑定 self + `msCallObject`；属性缺失或不可调用置 `AttributeError`/`TypeError` 返回 `NULL`（v0.1 尚无异常类型体系，错误对象均为字符串消息，见第 8 节，错误类别名仅为消息前缀约定）。
+- `msCallMethod` 等价于 `msGetAttr` + 绑定 self + `msCallObject`；属性缺失或不可调用置 `AttributeError`/`TypeError` 返回 `NULL`。v0.1 尚无异常类型体系，方法与调用路径由 VM 和适配层创建格式化字符串错误，错误类别名仅为消息前缀约定；`msRaise` 支持的任意错误对象见第 8 节。
 - `msGetAttr` / `msSetAttr` / `msHasAttr` 作用于 class 实例（任务 15）；对无属性模型的类型（int、str 等）调用 `msGetAttr` 置 `AttributeError` 返回 `NULL`，`msHasAttr` 返回 `false` 且不置错误。
 
 ### 8. error.h 与错误对象的 v0.1 形态
@@ -213,8 +213,8 @@ MS_API void      msRaiseRuntimeError(MsState* L, const char* fmt, ...);
 MS_API void      msRaiseOSError(MsState* L, int sysErrno, const char* fmt, ...);
 ```
 
-- v0.1 异常系统（任务 23）未落地，格式化 `msRaise*Error` 助手把 `"TypeError: <message>"` 形式消息包装为 str 存入错误槽；`msRaise` 也可保存任意非空 `MsObject` 并保持其身份。字符串错误经 `msErrorGet` 取出后可用 `msAsCString` 打印（与 09-c-api §11 示例的用法兼容）。任务 23 落地异常类后可在不改变签名的情况下使用异常实例。
-- 不变式：错误状态非 `MS_OK` 期间，任何可能执行的 API 在入口检查（调试构建 `MS_ASSERT(!msErrorOccurred(L))` 提示调用方先处理错误）；`msEval*` 与 `msCallObject` 失败时保证错误状态非 `MS_OK`，OOM 路径允许错误对象为 `NULL`。
+- v0.1 异常系统（任务 23）未落地，VM 与格式化 `msRaise*Error` 助手创建字符串错误，把 `"TypeError: <message>"` 形式消息包装为 str 存入错误槽；`msRaise` 原样保存调用方提供的任意非空 `MsObject`，保持对象身份，并由作为 GC 根的错误槽保护。字符串错误经 `msErrorGet` 取出后可用 `msAsCString` 打印（与 09-c-api §11 示例的用法兼容）。任务 23 落地异常类后可在不改变签名的情况下使用异常实例。
+- 已交付约定：调用方应在继续其他操作前通过 `msErrorGet` 或 `msErrorClear` 处理待处理错误；`msErrorOccurred` / `msErrorGet` / `msErrorClear` 在错误状态下仍可使用。`msEval*` 在参数校验后、执行前主动清除旧错误对象与结果，以便调用方恢复执行；不存在所有 API 入口统一 `MS_ASSERT` 的约定。`msEval*` 与 `msCallObject` 失败时保证错误状态非 `MS_OK`，OOM 路径允许错误对象为 `NULL`。
 - `msRaiseOSError` 的 `sysErrno` 保留 `int`（直接对应 C 库 `errno` 约定），是「对外接口用定宽类型」规则的显式例外（09-c-api §8）。
 - 错误槽本身持有的对象在 GC 扫描时作为根（属 `MsState` 内部根，不占用户根栈）。
 

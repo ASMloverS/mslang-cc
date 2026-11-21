@@ -355,7 +355,7 @@ Forward the existing static dispatcher to this function or rename it directly; u
 
 - [x] **Step 4: Implement public calls and migrate attributes**
 
-`msCallObject` rejects negative/`INT_MAX` argc and NULL argv with nonzero argc. Save root depth, root callable and every non-NULL argument, invoke `msVmCallObject`, and restore root depth on every exit. Return the result only when `MS_OK`; otherwise return NULL with the existing error.
+`msCallObject` rejects negative argc, argc greater than `INT_MAX`, and NULL argv with nonzero argc. `INT_MAX` itself passes public argument validation and fails safely later when resource limits or callable arity disallow it. Save root depth, root callable and every non-NULL argument, invoke `msVmCallObject`, and restore root depth on every exit. Return the result only when `MS_OK`; otherwise return NULL with the existing error.
 
 `msCallMethod` obtains and roots the bound attribute, calls it with the original argv, and restores roots. Move `msGetAttr/msSetAttr/msHasAttr/msDelAttr` from `ms_class.c`; retain their internal C-string-to-string rooting. Adjust has-attr to clear only an ordinary missing-attribute error while preserving allocation/type failures.
 
