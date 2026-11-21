@@ -37,7 +37,7 @@
 2. **`MsProto` 增补 upvalue 描述符数组**：追加 `upvalueDescs`/`upvalueCount` 两个字段（字段名沿用任务 13 的预留），属对任务 05 结构的扩展，实现时同步任务 05 文档。
 3. **`MAKE_FUNCTION` 的 upvalue 装配不经求值栈传递**：任务 05 对该指令的注释「upvalue 自栈弹出」与任务 13 的「先弹 upvalue」预留条款由本任务取代——改为按子 Proto 的 `upvalueDescs` 逐条装配（Lua 式描述符方案）。理由：装配数据全部在 Proto 内静态确定，栈传递会把捕获时机与共享语义复杂化。任务 13 阶段 `upvalueCount` 恒 0，此改动对其行为与测试零回归；任务 05/13 文档对应行已同步为描述符装配语义。
 4. **循环变量的捕获语义**：循环变量在一次循环执行中是**单一绑定**，所有迭代中创建的闭包共享同一变量（与 Python 一致，与 Go 1.22+ 的逐迭代绑定不同）；v0.1 不做逐迭代新鲜绑定，文档明示，逐迭代绑定列入路线图候选。块内 `:=` 声明的局部随每次迭代重新进入作用域，其捕获随块退出逐次关闭，各迭代相互独立（见「编译器扩展」）。
-5. **`struct MsUpvalue` 不是 `MsObject`**：任务 06 已把 `MsTypeTag` 冻结为规范的 20 个标签（含 `_Static_assert`），为内部对象新增标签会破坏该约定；且同一 upvalue 可被多个函数对象共享（getter/setter 对、`inStack=0` 转发），单一所有者模型不成立。故 `MsUpvalue` 为纯内部堆结构（无 GC 头），经 `msAlloc`/`msFree` 管理，**引用计数**归函数对象的 `upvalues[]` 槽位持有；任务 17（GC）落地时结构不变，GC 只需在标记函数对象/帧时把各 upvalue 持有的值（`*location`）纳入遍历，upvalue 结构体的释放仍走引用计数（函数对象销毁路径逐槽 unref）。值层面的环（函数 → upvalue → 容器 → 函数）由 GC 处理值对象，不经过 upvalue 结构体的引用计数，无环泄漏。
+5. **`struct MsUpvalue` 不是 `MsObject`**：任务 06 已把 `MsTypeTag` 冻结为规范的 20 个标签（含 `_Static_assert`），为内部对象新增标签会破坏该约定；且同一 upvalue 可被多个函数对象共享（getter/setter 对、`inStack=0` 转发），单一所有者模型不成立。故 `MsUpvalue` 为纯内部堆结构（无 GC 头），经 `msAlloc`/`msFree` 管理，**引用计数**归函数对象的 `upvalues[]` 槽位与协程开放 upvalue 链表共同持有；任务 17（GC）落地时结构不变，GC 只需在标记函数对象/帧时把各 upvalue 持有的值（`*location`）纳入遍历，upvalue 结构体的释放仍走引用计数（函数对象销毁路径逐槽 unref）。值层面的环（函数 → upvalue → 容器 → 函数）由 GC 处理值对象，不经过 upvalue 结构体的引用计数，无环泄漏。
 6. **open upvalue 的 `location` 是任务 08「不得缓存栈指针」纪律的唯一例外**：求值栈经 `msRealloc` 扩容会搬移底层数组，open upvalue 持有的栈槽指针随之内悬。修复方案为栈增长路径在成功扩容后立即调用 `msUpvalueFixStack` 平移全部 open `location`（整体偏移相同，链表有序性保持）；该调用是对任务 08 `ms_vm.c` 增长路径的唯一改动点，见「详细设计」。
 7. 任务 07 已提供 `MsFuncCtx`、`MsScopeCtx` 与 `MsLocal.isCaptured`。实现沿用既有作用域系统，新增 `MsFuncCtx.upvalues`/`upvalueCount`、`msCompilerResolveUpvalue` 与 `msScopeCapturedBaseAtDepth`，不另建平行的符号解析模块。
 
@@ -131,9 +131,9 @@ void msUpvalueFixStack(struct MsCoroutine* co, struct MsObject** oldStack);
 
 实现要点：
 
-- `msUpvalueCapture` 沿 open 链表按降序查找 `slot`：命中则 `refcount` 加一并返回；越过（遇到 `location < slot`）则在当前位置插入新节点（`refcount = 1`）。新节点经 `msAlloc` 分配，OOM 返回 `NULL`。
+- `msUpvalueCapture` 沿 open 链表按降序查找 `slot`：命中则 `refcount` 加一并返回；越过（遇到 `location < slot`）则在当前位置插入新节点（`refcount = 2`，分别归开放链表与返回给函数槽位的引用）。新节点经 `msAlloc` 分配，OOM 返回 `NULL`。
 - `msUpvalueClose` 从表头循环：`uv->closed = *uv->location`、`uv->location = &uv->closed`、摘下表头。`level` 取「将被销毁的第一个槽位」的地址。幂等：无合格节点时为空操作。
-- `msUpvalueUnref` 归零时 `MS_ASSERT(uv->location == &uv->closed)`（open upvalue 必被 ≥1 个存活帧的函数引用，不会在 open 状态归零），随后 `msFree`。
+- `msUpvalueUnref` 归零时 `MS_ASSERT(uv->location == &uv->closed)`：开放链表持有独立引用，即使函数对象先被 GC 回收也不会提前释放；`msUpvalueClose` 摘链并释放该引用后，最后一个引用才可能归零，随后 `msFree`。
 - `msUpvalueFixStack` 全表遍历，逐节点 `uv->location = co->stack + (uv->location - oldStack)`；调用点保证链表中只有 open 节点（closed 节点已摘链）。
 - 本模块在任务 17 之前不触发任何 GC；`closed` 指向的值对象归对象模型管（任务 17 将其纳入标记遍历，见「生命周期」）。
 
@@ -190,8 +190,8 @@ void msFunctionAttachUpvalues(struct MsFunction* fn, struct MsUpvalue** upvalues
 
 ### 生命周期与内存纪律
 
-- open `MsUpvalue`：由 open 链表链接（非 owning），同时被 ≥1 个函数对象的 `upvalues[]` 槽位引用（owning，计入 `refcount`）。
-- close 后：链表引用移除，函数对象的槽位引用成为唯一存续依据；函数对象销毁路径（v0.1 为任务 09 的 `msCloseState` 全量回收，任务 17 起为 GC sweep）遍历 `upvalues[]` 逐槽 `msUpvalueUnref`，归零即 `msFree` 结构体本体。
+- open `MsUpvalue`：由 open 链表链接并持有一个 owning 引用（计入 `refcount`），同时可被函数对象的 `upvalues[]` 槽位引用；不可达闭包先被 GC 回收时，节点仍存活到 close。
+- close 后：链表引用移除，函数对象的槽位引用成为唯一存续依据；函数对象销毁路径（v0.1 为任务 09 的 `msCloseState` 全量回收，任务 17 起为 GC sweep）遍历 `upvalues[]` 逐槽 `msUpvalueUnref`；开放链表在 close 摘除节点时再释放其持有引用，最后的引用归零即 `msFree` 结构体本体。
 - 释放顺序保证：`msCloseState` 按任务 09 的逆序销毁——先销毁协程（`msCoroutineDestroy` 关闭全部 open upvalue，链表清空），再回收堆对象（函数对象 unref，此时 `MS_ASSERT` 已关闭成立）。
 - 值层面：open 期间值即栈槽内容，随栈扫描被覆盖；close 后值存于 `closed`，任务 17 标记函数对象/帧的 upvalue 数组时对每个 `MsUpvalue` 标记 `*location`。upvalue 结构体本身永远不参与 GC（设计依据第 5 条）。
 - 协程销毁与 `msVmRun` 错误恢复路径的兜底关闭（见「指令语义」）保证任何退出路径都不留悬挂 `location` 指向已销毁栈区。

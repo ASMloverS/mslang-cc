@@ -46,8 +46,8 @@ static inline uint32_t msStringHash(const struct MsString* s) {
 bool msStringEquals(const struct MsString* a, const struct MsString* b);
 
 // Removes s from the intern table if present (pointer identity), keeping
-// probe chains intact via backward-shift deletion. Called by msObjectFree;
-// not part of normal value lifecycle before GC (task 17).
+// probe chains intact via backward-shift deletion. Called when the GC or
+// state-destruction path frees a string.
 void msStringInternRemove(struct MsHeap* heap, const struct MsString* s);
 
 #endif  // MSLANG_SRC_OBJECT_MS_STRING_H_

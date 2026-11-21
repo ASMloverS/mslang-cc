@@ -107,8 +107,8 @@ struct MsString* msStringNew(struct MsHeap* heap, const char* data, size_t len) 
   if (s == NULL) {
     return NULL;
   }
-  // Interned strings join the all-objects list like any other object; their
-  // survival under GC (table as root-set member) is task 17's call.
+  // The intern table is a GC root, so interned strings remain until state
+  // destruction even when no other object references them.
   msStringInternInsert(heap, s);
   return s;
 }

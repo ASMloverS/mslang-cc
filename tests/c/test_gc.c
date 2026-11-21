@@ -8,6 +8,7 @@
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
+#include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
 MS_TEST(gc, initAndRegisterObjects) {
@@ -198,6 +199,79 @@ MS_TEST(gc, preservesCallFrameProtoUpvalueAndScratchRoots) {
   msCloseState(L);
 }
 
+MS_TEST(gc, activeFrameKeepsFunctionOwnerAlive) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->upvalueCount = 1;
+  struct MsObject* function = msNewFunction(L, proto);
+  struct MsUpvalue* upvalue = msAlloc(sizeof(*upvalue));
+  memset(upvalue, 0, sizeof(*upvalue));
+  upvalue->closed = msNewInt(L, 8100);
+  upvalue->location = &upvalue->closed;
+  upvalue->refcount = 1;
+  struct MsUpvalue** upvalues = msAlloc(sizeof(*upvalues));
+  upvalues[0] = upvalue;
+  msFunctionAttachUpvalues((struct MsFunction*)function, upvalues, 1);
+  L->main.frames = msAlloc(sizeof(*L->main.frames));
+  memset(L->main.frames, 0, sizeof(*L->main.frames));
+  L->main.framesCap = 1;
+  L->main.frameCount = 1;
+  L->main.frames[0].function = (struct MsFunction*)function;
+  L->main.frames[0].proto = proto;
+  L->main.frames[0].upvalues = upvalues;
+  L->main.frames[0].upvalueCount = 1;
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  bool found = false;
+  for (struct MsObject* obj = L->gc.allObjects; obj != NULL; obj = obj->header.gcNext) {
+    if (obj == function) {
+      found = true;
+    }
+  }
+  MS_ASSERT_TRUE(found);
+  MS_ASSERT_EQ(8100, msIntWordValue(upvalue->closed));
+  L->main.frameCount = 0;
+  L->main.frames[0].upvalues = NULL;
+  msFree(L->main.frames);
+  L->main.frames = NULL;
+  L->main.framesCap = 0;
+  msProtoFree(proto);
+  msCloseState(L);
+}
+
+MS_TEST(gc, unreachableClosureKeepsOpenUpvalueUntilClose) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  L->main.stack = msAlloc(sizeof(*L->main.stack));
+  L->main.stackCap = 1;
+  L->main.stackTop = 1;
+  L->main.stack[0] = msNewInt(L, 8200);
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->upvalueCount = 1;
+  struct MsObject* function = msNewFunction(L, proto);
+  struct MsUpvalue** upvalues = msAlloc(sizeof(*upvalues));
+  upvalues[0] = msUpvalueCapture(L, &L->main, &L->main.stack[0]);
+  msFunctionAttachUpvalues((struct MsFunction*)function, upvalues, 1);
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_TRUE(L->main.openUpvalues != NULL);
+  MS_ASSERT_EQ(8200, msIntWordValue(*L->main.openUpvalues->location));
+  msUpvalueClose(&L->main, L->main.stack);
+  MS_ASSERT_TRUE(L->main.openUpvalues == NULL);
+  L->main.stackTop = 0;
+  msProtoFree(proto);
+  msCloseState(L);
+}
+
 MS_TEST(gc, vmRootWrappersUseExplicitRootStack) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -357,6 +431,8 @@ static const MsTestCase msTestCases[] = {
   {"gc.cyclicGraphMarkingTerminates", testgccyclicGraphMarkingTerminates},
   {"gc.collectsOnlyUnreachableObjects", testgccollectsOnlyUnreachableObjects},
   {"gc.preservesCallFrameProtoUpvalueAndScratchRoots", testgcpreservesCallFrameProtoUpvalueAndScratchRoots},
+  {"gc.activeFrameKeepsFunctionOwnerAlive", testgcactiveFrameKeepsFunctionOwnerAlive},
+  {"gc.unreachableClosureKeepsOpenUpvalueUntilClose", testgcunreachableClosureKeepsOpenUpvalueUntilClose},
   {"gc.vmRootWrappersUseExplicitRootStack", testgcvmRootWrappersUseExplicitRootStack},
   {"gc.automaticTriggerAndNestedDisable", testgcautomaticTriggerAndNestedDisable},
   {"gc.rootGrowthOomRestoresState", testgcrootGrowthOomRestoresState},

@@ -324,6 +324,7 @@ static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
     co->stack[base + i] = msNewNil(L);
   }
   co->stackTop = base + proto->localCount;
+  frame->function = function;
   frame->proto = proto;
   frame->pc = 0;
   frame->upvalues = function->upvalues;
@@ -409,6 +410,7 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   co->stackTop = base + proto->localCount;
 
   struct MsCallFrame* frame = &co->frames[co->frameCount++];
+  frame->function = function;
   frame->proto = proto;
   frame->pc = 0;
   frame->baseIndex = base;
@@ -576,7 +578,11 @@ MsResult msVmPushFrame(MsState* L, struct MsCoroutine* co, struct MsProto* proto
   memset(&function, 0, sizeof(function));
   function.proto = proto;
   struct MsCallArgs args = {.pos = argv, .posLen = argc};
-  return msVmPushFrameAt(L, co, &function, &args, false, co->stackTop + 1);
+  MsResult result = msVmPushFrameAt(L, co, &function, &args, false, co->stackTop + 1);
+  if (result == MS_OK) {
+    co->frames[co->frameCount - 1].function = NULL;
+  }
+  return result;
 }
 
 static bool msVmCanPush(const struct MsCoroutine* co, const struct MsCallFrame* frame, int windowEnd) {

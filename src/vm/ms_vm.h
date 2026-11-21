@@ -14,6 +14,7 @@ typedef struct MsState MsState;
 #define MS_VM_FRAMES_MAX 1000
 
 struct MsCallFrame {
+  struct MsFunction* function;
   struct MsProto* proto;
   int pc;
   int baseIndex;

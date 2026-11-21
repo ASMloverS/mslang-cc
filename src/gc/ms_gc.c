@@ -112,7 +112,10 @@ MsResult msGcMarkCoroutine(MsState* L, struct MsCoroutine* co) {
   MsResult result = MS_OK;
   for (int i = 0; result == MS_OK && i < co->frameCount; ++i) {
     struct MsCallFrame* frame = &co->frames[i];
-    result = msGcMarkObject(&L->gc, (struct MsObject*)frame->proto);
+    result = msGcMarkObject(&L->gc, (struct MsObject*)frame->function);
+    if (result == MS_OK) {
+      result = msGcMarkObject(&L->gc, (struct MsObject*)frame->proto);
+    }
     for (int j = 0; result == MS_OK && j < frame->upvalueCount; ++j) {
       struct MsUpvalue* upvalue = frame->upvalues[j];
       struct MsObject* value = upvalue->location != NULL ? *upvalue->location : upvalue->closed;
