@@ -285,6 +285,7 @@ v0.1 只有单线程（任务 09 的主协程、无调度器），收集在分�
 - `live_set.ms`：在全局 list 中累积 N 个对象的同时制造等量垃圾，循环结束后逐一 `assert` 存活对象内容——验证全局命名空间根与求值栈根的扫描正确性。
 - `cycles.ms`：构造互相引用的 list 环后解除引用，再跑分配压力，断言后续计算结果正确——覆盖循环垃圾回收路径的脚本侧行为。
 - `call_frames.ms`：递归函数每层持有大对象实参（实参自动是根）并叠加分配压力，断言递归返回结果——验证调用栈帧（proto/upvalue/求值栈）根的扫描。
+- `range_pressure.ms`：物化 50000 元素并逐一校验，覆盖 C 局部结果列表跨分配的根保护。
 
 负向验证在 C 层完成（脚本层无可观测失败通道）：Debug + ASAN（MSVC 用 `/RTC`）下运行全部脚本，无悬垂引用、无重复释放、无泄漏。
 
@@ -294,8 +295,8 @@ v0.1 只有单线程（任务 09 的主协程、无调度器），收集在分�
 
 ## 本地验证与实现记录
 
-- Windows x64、MSVC 14.38.33130：Debug（`/RTC1`）与 Release 均完成构建，`python run_tests.py` 均为 **141/141**，`ctest --output-on-failure` 均为 **15/15**；其中 `test_gc` 含 13 个单元测试，构建产物检查通过。
-- `Proto` 保持手动所有权，不进入清除链表，但作为标记栈工作项遍历常量树，嵌套 Proto 不使用递归。编译期间嵌套禁用自动 GC，产物入根后恢复，6000 个长字符串常量的压力测试覆盖该路径。
+- Windows x64、MSVC 14.38.33130：Debug（`/RTC1`）与 Release 均完成构建，`python run_tests.py` 均为 **142/142**，`ctest --output-on-failure` 均为 **15/15**；其中 `test_gc` 含 17 个单元测试，构建产物检查通过。
+- `Proto` 由父常量池、函数与活动求值通过 `refcount` 共享，不进入清除链表；标记纪元保证每轮只遍历一次，嵌套 Proto 不使用递归。编译期间嵌套禁用自动 GC，产物入根后恢复，6000 个长字符串常量的压力测试覆盖该路径。
 - 活动帧持有函数对象，避免其 upvalue 数组在执行中被提前释放；开放 upvalue 链表持有独立引用，不可达闭包先回收时节点仍存活到 close。显式根栈不再占用求值栈槽位。
 - 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1`、OOM 注入与分配计数断言不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。
 
@@ -309,7 +310,7 @@ v0.1 只有单线程（任务 09 的主协程、无调度器），收集在分�
 - [x] 无终结器：`msObjFree` 确定性释放，脚本无可观测回收顺序；GC 不移动对象。
 - [x] `msGcRootPush` / `msGcRootPop` 严格 LIFO、允许 NULL 占位、扩容失败走统一 OOM 路径；与任务 18 的公开 `msRootPush` / `msRootPop` 语义对接。
 - [x] `msCloseState` 经 `msGcFreeAllObjects` + `msGcDestroy` 释放全部对象与 GC 自身数组，任务 02 分配统计归零。
-- [x] `tests/c/test_gc.c` 覆盖「测试方案」第 1 节全部清单项，`tests/ms/gc/` 四个脚本经 `python run_tests.py` 通过，任务 09–16 既有测试全数回归通过；构建产物只落在 `build/`。
+- [x] `tests/c/test_gc.c` 覆盖「测试方案」第 1 节全部清单项，`tests/ms/gc/` 五个脚本经 `python run_tests.py` 通过，任务 09–16 既有测试全数回归通过；构建产物只落在 `build/`。
 - [x] Windows MSVC Debug/Release 构建通过，Debug `/RTC1` 下全部 GC 测试通过且无分配计数泄漏；无 TBD/TODO 占位；与任务 06/08 的接口假定（`msObjTraverse` / `msObjFree` / `msObjSize`、`struct MsCoroutine` 字段等）在实现时已对齐。
 - [ ] Linux/macOS Debug/Release 构建与测试（本机未验证）。
 - [ ] ASAN 构建与运行（本机未验证）。

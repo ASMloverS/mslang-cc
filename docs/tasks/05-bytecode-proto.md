@@ -26,9 +26,10 @@
 
 对规范的两处显式处理（实现与评审时以此为据）：
 
-1. **`MsProto` 的对象头以内部标签形式落地。** 按 `docs/tasks/README.md` 的编号依赖规则，任务 05 不得依赖任务 06，首版按纯数据制品交付；任务 07 落地时已在结构体首部补回 §2.1 的 `struct MsObjectHeader header`，`header.tag` 取内部标签 `MS_TYPE_PROTO`（位于 `MS_TYPE_COUNT` 之后，见任务 06「类型标签与标记色」）。Proto 仍经 `msAlloc` 分配、`msProtoFree` 释放，**不链入 `MsHeap` 全对象链表、不经 `msObjectAlloc` 分配**，所有权在编译器与 `MsState` 之间显式移交（见「详细设计·与对象模型的衔接」）。
+1. **`MsProto` 的对象头以内部标签形式落地。** 按 `docs/tasks/README.md` 的编号依赖规则，任务 05 不得依赖任务 06，首版按纯数据制品交付；任务 07 落地时已在结构体首部补回 §2.1 的 `struct MsObjectHeader header`，`header.tag` 取内部标签 `MS_TYPE_PROTO`（位于 `MS_TYPE_COUNT` 之后，见任务 06「类型标签与标记色」）。Proto 仍经 `msAlloc` 分配、`msProtoFree` 释放，**不链入 `MsHeap` 全对象链表、不经 `msObjectAlloc` 分配**，任务 17 前所有权在编译器与 `MsState` 之间显式移交（见「详细设计·与对象模型的衔接」）。
 2. **规范未给出 `tryBlocks` / `lines` 的长度字段。** 仅有指针无法界定数组，本任务补充 `tryBlocksLen` / `linesLen` 两个 `int` 字段，实现时与任务 08 文档对齐。
 3. **任务 14 增补 upvalue 描述符。** `MsProto` 后续追加 `upvalueDescs` / `upvalueCount`；每个描述符以 `inStack` 区分捕获外层局部槽与转发外层 upvalue，以 `index` 记录对应下标。数组由 Proto 拥有并随构建器定稿移交、由 `msProtoFree` 释放，详见 [14 闭包与 upvalue](14-closures.md)。
+4. **任务 17 增补共享所有权与标记纪元。** `refcount` 由父常量池、函数对象和活动求值共同持有，`msProtoRef` 保留、`msProtoFree` 释放一个引用，最后引用才释放本体；函数跨多次求值存活时其子 Proto 因而保持有效。`markGeneration` 与 GC 纪元配合，去重同一轮的非递归标记。
 
 另注：§2.2 的代表性清单按类别展开为 82 条（算术类的 `BITAND/OR/XOR/SHL/SHR/INVERT` 展开为 6 条），略超「80 条以内」的目标。本任务以枚举为唯一事实源：v0.1 子集 63 条为硬约束；全集以 ≤80 为 v1.0 冻结前的软目标，若超限优先合并 `MS_OP_SELECT_ADD_RECV/ADD_SEND` 或下封 `MS_OP_CMP_CHAIN`（见「v0.1 指令子集」）。
 
@@ -182,7 +183,9 @@ struct MsLineEntry {       // pc -> line map, sorted by pc, run-encoded
 };
 
 struct MsProto {
-  struct MsObjectHeader header; // internal MS_TYPE_PROTO; not linked into MsHeap
+  struct MsObjectHeader header;
+  int refcount;
+  uint64_t markGeneration; // internal MS_TYPE_PROTO; not linked into MsHeap
   uint32_t* code;          // instruction stream, msAlloc'd, codeLen entries
   struct MsObject** consts; // constant pool: numbers, strings, child protos
   int codeLen;
@@ -216,7 +219,7 @@ struct MsProto {
 - 构建期去重：同类型同值的常量共享槽位（去重先按 `header.tag` 门控——`int 1` 与 `float 1.0` 不共享槽位——再经 `msObjectValueEquals` 按值比较；字符串按内容比较；子 Proto 不去重）；去重在 `msProtoAddConst` 内做线性扫描（单 Proto 常量数有限，O(n²) 可接受；若基准测试暴露问题，在任务 07 侧加哈希索引，构建器 API 不变）。
 - 浮点零按符号位区分：`0.0` 与 `-0.0` 只有符号位相同才共享槽位，各占独立常量；NaN 不按值去重（`msObjectValueEquals` 中 `nan != nan`，每个 NaN 常量各占一槽）。
 - 常量对象的比较使用对象模型（任务 06）的值相等接口 `bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b)`，任务 06 落地后 `msProtoAddConst` 即为上述值去重（小整数经驻留缓存天然同指针）。
-- 所有权：入池对象的所有权随 Proto 移交（GC 化后改为 GC 托管）。`msProtoFree` 递归释放池内的子 Proto（见 `msProtoAddProto`），但不释放堆上的数字/字符串常量与 `name`/`sourceFile`（对象的释放一律归对象模型/GC 管，避免双重释放）。
+- 所有权：入池对象的所有权随 Proto 移交（GC 化后改为 GC 托管）。`msProtoFree` 释放父 Proto 引用，并在最后引用归零时释放池内子 Proto 的引用（见 `msProtoAddProto`），但不释放堆上的数字/字符串常量与 `name`/`sourceFile`（对象的释放一律归对象模型/GC 管，避免双重释放）。
 
 ### 行号表与异常表
 
@@ -278,9 +281,9 @@ MsResult msProtoAddTryBlock(struct MsProtoBuilder* b, uint32_t pcStart, uint32_t
 // empty; on failure the caller still owns the builder and must destroy it.
 MsResult msProtoBuild(struct MsProtoBuilder* b, struct MsProto** out);
 
-// Frees a proto's arrays and the struct itself, recursively freeing child
-// protos. Does NOT free heap constants or name/sourceFile (owned by the
-// object model / GC).
+// Retains a heap Proto shared by functions and parent constant pools.
+struct MsProto* msProtoRef(struct MsProto* proto);
+// Releases one reference; the last reference releases arrays and child refs.
 void msProtoFree(struct MsProto* proto);
 
 // Binary-searches the line table; returns 0 when the table is empty.
@@ -302,7 +305,7 @@ void msProtoDump(const struct MsProto* proto, FILE* out);
 任务 07 落地后本模块与对象模型的关系已定为以下事实，API 形状不变：
 
 1. `struct MsProto` 首部含 `struct MsObjectHeader header`，`header.tag` 为内部标签 `MS_TYPE_PROTO`（位于 `MS_TYPE_COUNT` 之后，`header.type == NULL`）；Proto 经 `msAlloc` 创建，**不挂入 `MsHeap`**（不链入全对象链表、不经 `msObjectAlloc` 分配，`msObjectAlloc` 拒绝该内部标签），GC 化前的回收路径仍为 `msProtoFree`；
-2. 父 Proto/builder 递归拥有子 Proto：`msProtoAddProto` 把子 Proto 入常量池且**成功即转移所有权**给构建器、**失败则调用方保留所有权**并须自行 `msProtoFree`；`msProtoConstProto` 提供越界/非 Proto 返回 `NULL` 的安全查询；`msProtoFree` 与 `msProtoBuilderDestroy` 递归释放整棵子 Proto 树；
+2. 父 Proto/builder 持有子 Proto 引用：`msProtoAddProto` 把子 Proto 入常量池且**成功即转移一个引用**给构建器、**失败则调用方保留该引用**并须自行 `msProtoFree`；`msProtoConstProto` 提供越界/非 Proto 返回 `NULL` 的安全查询；`msProtoFree` 与 `msProtoBuilderDestroy` 释放各自持有的子 Proto 引用，函数持有的引用可使其继续存活；
 3. `msProtoAddConst` 为 `msObjectValueEquals` 值去重（按类型标签门控，浮点零按符号位区分、NaN 不去重）；`msProtoDump` 仍以 `#k<idx>` 占位打印常量。
 
 ## 实现步骤

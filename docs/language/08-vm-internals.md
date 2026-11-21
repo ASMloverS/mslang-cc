@@ -29,6 +29,8 @@
 ```c
 struct MsProto {
   MsObjectHeader header;
+  int            refcount;        // shared by parent pools, functions, and evaluations
+  uint64_t       markGeneration;  // iterative GC traversal deduplication
   uint32_t*      code;        // instruction stream
   MsObject**     consts;      // constant pool: numbers, strings, child protos
   int            codeLen;
