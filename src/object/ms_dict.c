@@ -5,6 +5,9 @@
 #include <mslang/container.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_list.h"
+#include "object/ms_string.h"
+#include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
 static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
@@ -208,6 +211,44 @@ MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key) 
   return MS_OK;
 }
 
+struct MsObject* msDictPop(MsState* L, struct MsDict* dict, struct MsObject* key) {
+  MS_ASSERT(L != NULL && dict != NULL && key != NULL);
+  uint32_t hash = 0;
+  if (!msObjectHash(L, key, &hash)) {
+    return NULL;
+  }
+  int64_t slot = -1;
+  int64_t entryIndex = msDictFindEntry(dict, key, hash, &slot);
+  if (entryIndex < 0) {
+    msRaiseRuntimeError(L, "KeyError");
+    return NULL;
+  }
+  struct MsObject* value = dict->entries[entryIndex].value;
+  dict->indices[slot] = -(int32_t)(entryIndex + 1);
+  dict->entries[entryIndex].key = NULL;
+  dict->entries[entryIndex].value = NULL;
+  dict->entries[entryIndex].hash = 0;
+  --dict->used;
+  return value;
+}
+
+MsResult msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src) {
+  MS_ASSERT(L != NULL && dst != NULL && src != NULL);
+  if (dst == src) {
+    return MS_OK;
+  }
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  while (msDictNext(src, &cursor, &key, &value)) {
+    MsResult result = msDictSetValue(L, dst, key, value);
+    if (result != MS_OK) {
+      return result;
+    }
+  }
+  return MS_OK;
+}
+
 bool msDictNext(const struct MsDict* dict, int64_t* cursor, struct MsObject** key, struct MsObject** value) {
   MS_ASSERT(dict != NULL);
   MS_ASSERT(cursor != NULL);
@@ -224,6 +265,183 @@ bool msDictNext(const struct MsDict* dict, int64_t* cursor, struct MsObject** ke
     return true;
   }
   return false;
+}
+
+static struct MsDict* msDictMethodSelf(MsState* L, const char* name, int64_t argc,
+    struct MsObject** argv, int64_t minArgs, int64_t maxArgs) {
+  if (argc < minArgs || argc > maxArgs) {
+    if (minArgs != maxArgs) {
+      msRaiseTypeError(L, "%s() takes %lld or %lld arguments", name, (long long)minArgs - 1,
+          (long long)maxArgs - 1);
+      return NULL;
+    }
+    int64_t visible = minArgs - 1;
+    if (visible == 0) {
+      msRaiseTypeError(L, "%s() takes no arguments", name);
+    } else {
+      msRaiseTypeError(L, "%s() takes exactly %lld argument%s", name, (long long)visible,
+          visible == 1 ? "" : "s");
+    }
+    return NULL;
+  }
+  if (argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_DICT) {
+    msRaiseTypeError(L, "%s() requires a dict receiver", name);
+    return NULL;
+  }
+  return (struct MsDict*)argv[0];
+}
+
+static struct MsObject* msDictGetMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsDict* dict = msDictMethodSelf(L, "dict.get", argc, argv, 2, 3);
+  if (dict == NULL) {
+    return NULL;
+  }
+  struct MsObject* value = msDictGetValue(L, dict, argv[1]);
+  if (value != NULL) {
+    return value;
+  }
+  if (msStateErrorResult(L) != MS_OK) {
+    return NULL;
+  }
+  return argc == 3 ? argv[2] : msNewNil(L);
+}
+
+static struct MsObject* msDictPopMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsDict* dict = msDictMethodSelf(L, "dict.pop", argc, argv, 2, 3);
+  if (dict == NULL) {
+    return NULL;
+  }
+  struct MsObject* value = msDictGetValue(L, dict, argv[1]);
+  if (value != NULL) {
+    return msDictPop(L, dict, argv[1]);
+  }
+  if (msStateErrorResult(L) != MS_OK) {
+    return NULL;
+  }
+  return argc == 3 ? argv[2] : msDictPop(L, dict, argv[1]);
+}
+
+enum MsDictSnapshotKind {
+  MS_DICT_SNAPSHOT_KEYS,
+  MS_DICT_SNAPSHOT_VALUES,
+  MS_DICT_SNAPSHOT_ITEMS,
+};
+
+static struct MsObject* msDictSnapshot(MsState* L, struct MsDict* dict, enum MsDictSnapshotKind kind) {
+  struct MsObject* resultObject = msNewList(L, dict->used);
+  if (resultObject == NULL) {
+    return NULL;
+  }
+  if (msVmRootPush(L, resultObject) != MS_OK) {
+    return NULL;
+  }
+  struct MsList* result = (struct MsList*)resultObject;
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  while (msDictNext(dict, &cursor, &key, &value)) {
+    if (kind != MS_DICT_SNAPSHOT_ITEMS) {
+      struct MsObject* element = kind == MS_DICT_SNAPSHOT_KEYS ? key : value;
+      if (msListAppendValue(L, result, element) != MS_OK) {
+        msVmRootPop(L);
+        return NULL;
+      }
+      continue;
+    }
+    struct MsObject* itemObject = msNewList(L, 2);
+    if (itemObject == NULL) {
+      msVmRootPop(L);
+      return NULL;
+    }
+    if (msVmRootPush(L, itemObject) != MS_OK) {
+      msVmRootPop(L);
+      return NULL;
+    }
+    struct MsList* item = (struct MsList*)itemObject;
+    if (msListAppendValue(L, item, key) != MS_OK
+        || msListAppendValue(L, item, value) != MS_OK
+        || msListAppendValue(L, result, itemObject) != MS_OK) {
+      msVmRootPop(L);
+      msVmRootPop(L);
+      return NULL;
+    }
+    msVmRootPop(L);
+  }
+  msVmRootPop(L);
+  return resultObject;
+}
+
+static struct MsObject* msDictKeysMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsDict* dict = msDictMethodSelf(L, "dict.keys", argc, argv, 1, 1);
+  return dict == NULL ? NULL : msDictSnapshot(L, dict, MS_DICT_SNAPSHOT_KEYS);
+}
+
+static struct MsObject* msDictValuesMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsDict* dict = msDictMethodSelf(L, "dict.values", argc, argv, 1, 1);
+  return dict == NULL ? NULL : msDictSnapshot(L, dict, MS_DICT_SNAPSHOT_VALUES);
+}
+
+static struct MsObject* msDictItemsMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsDict* dict = msDictMethodSelf(L, "dict.items", argc, argv, 1, 1);
+  return dict == NULL ? NULL : msDictSnapshot(L, dict, MS_DICT_SNAPSHOT_ITEMS);
+}
+
+static struct MsObject* msDictUpdateMethod(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsDict* dict = msDictMethodSelf(L, "dict.update", argc, argv, 2, 2);
+  if (dict == NULL) {
+    return NULL;
+  }
+  if (msObjectTag(argv[1]) != MS_TYPE_DICT) {
+    msRaiseTypeError(L, "dict.update() argument must be dict");
+    return NULL;
+  }
+  if (msDictUpdate(L, dict, (struct MsDict*)argv[1]) != MS_OK) {
+    return NULL;
+  }
+  return msNewNil(L);
+}
+
+struct MsDictMethodEntry {
+  const char* name;
+  MsCFunction func;
+};
+
+static const struct MsDictMethodEntry msDictMethodTable[] = {
+  {"get", msDictGetMethod},
+  {"pop", msDictPopMethod},
+  {"keys", msDictKeysMethod},
+  {"values", msDictValuesMethod},
+  {"items", msDictItemsMethod},
+  {"update", msDictUpdateMethod},
+};
+
+struct MsObject* msDictMethod(MsState* L, struct MsString* name, bool create) {
+  MS_ASSERT(L != NULL && name != NULL);
+  for (size_t i = 0; i < MS_ARRAY_LEN(msDictMethodTable); ++i) {
+    const struct MsDictMethodEntry* entry = &msDictMethodTable[i];
+    if (msStringLen(name) != strlen(entry->name)
+        || memcmp(msStringData(name), entry->name, msStringLen(name)) != 0) {
+      continue;
+    }
+    if (!create) {
+      return (struct MsObject*)name;
+    }
+    if (L->dictMethods[i] != NULL) {
+      return L->dictMethods[i];
+    }
+    struct MsString* methodName = msStringFromCStr(&L->heap, entry->name);
+    if (methodName == NULL) {
+      msStateSetOom(L);
+      return NULL;
+    }
+    struct MsObject* method = msNewCFunction(L, methodName, entry->func);
+    if (method == NULL) {
+      return NULL;
+    }
+    L->dictMethods[i] = method;
+    return method;
+  }
+  return NULL;
 }
 
 MsObject* msDictGet(MsState* L, MsObject* dict, MsObject* key) {

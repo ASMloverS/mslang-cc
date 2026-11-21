@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
@@ -258,16 +259,25 @@ static struct MsObject* msClassMissingAttr(MsState* L, struct MsObject* obj, str
   return NULL;
 }
 
+static struct MsObject* msClassContainerMethod(MsState* L, struct MsObject* obj, struct MsString* name,
+    bool create) {
+  if (msObjectTag(obj) == MS_TYPE_LIST) {
+    return msListMethod(L, name, create);
+  }
+  if (msObjectTag(obj) == MS_TYPE_DICT) {
+    return msDictMethod(L, name, create);
+  }
+  return NULL;
+}
+
 struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
-  if (msObjectTag(obj) == MS_TYPE_LIST) {
-    struct MsObject* method = msListMethod(L, name, true);
-    if (method != NULL) {
-      return msNewBoundMethod(L, obj, method);
-    }
-    if (msStateErrorResult(L) != MS_OK) {
-      return NULL;
-    }
+  struct MsObject* method = msClassContainerMethod(L, obj, name, true);
+  if (method != NULL) {
+    return msNewBoundMethod(L, obj, method);
+  }
+  if (msStateErrorResult(L) != MS_OK) {
+    return NULL;
   }
   bool bind = false;
   struct MsObject* value = msClassLookupAttr(L, obj, name, &bind);
@@ -302,8 +312,8 @@ MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
 
 bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
-  if (msObjectTag(obj) == MS_TYPE_LIST) {
-    return msListMethod(L, name, false) != NULL;
+  if (msClassContainerMethod(L, obj, name, false) != NULL) {
+    return true;
   }
   return msClassLookupAttr(L, obj, name, NULL) != NULL;
 }
@@ -311,15 +321,13 @@ bool msObjHasAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
 struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsString* name,
     struct MsObject** receiver) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL && receiver != NULL);
-  if (msObjectTag(obj) == MS_TYPE_LIST) {
-    struct MsObject* method = msListMethod(L, name, true);
-    if (method != NULL) {
-      *receiver = obj;
-      return method;
-    }
-    if (msStateErrorResult(L) != MS_OK) {
-      return NULL;
-    }
+  struct MsObject* method = msClassContainerMethod(L, obj, name, true);
+  if (method != NULL) {
+    *receiver = obj;
+    return method;
+  }
+  if (msStateErrorResult(L) != MS_OK) {
+    return NULL;
   }
   bool bind = false;
   struct MsObject* value = msClassLookupAttr(L, obj, name, &bind);

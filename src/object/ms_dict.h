@@ -29,7 +29,10 @@ MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, s
 struct MsObject* msDictGetValue(MsState* L, struct MsDict* dict, struct MsObject* key);
 bool msDictContainsKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key);
+struct MsObject* msDictPop(MsState* L, struct MsDict* dict, struct MsObject* key);
+MsResult msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src);
 bool msDictNext(const struct MsDict* dict, int64_t* cursor, struct MsObject** key, struct MsObject** value);
+struct MsObject* msDictMethod(MsState* L, struct MsString* name, bool create);
 void msDictReleaseStorage(struct MsDict* dict);
 
 static inline int64_t msDictLen(const struct MsDict* dict) {
