@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <mslang/container.h>
+#include <mslang/gc.h>
+
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
 #include "ms_test.h"
@@ -45,6 +48,65 @@ MS_TEST(gc, initAndRegisterObjects) {
   struct MsMemStats memory;
   msMemGetStats(&memory);
   MS_ASSERT_EQ(0, memory.liveBlocks);
+}
+
+MS_TEST(gc, stateConfigurationThresholds) {
+  MsConfig positive = {.gcThresholdBytes = 4096};
+  MsState* L = msNewStateWithConfig(&positive);
+  MS_ASSERT_TRUE(L != NULL);
+  struct MsGcStats stats;
+  msGcGetStats(L, &stats);
+  MS_ASSERT_EQ(4096, stats.thresholdBytes);
+  msCloseState(L);
+
+  MsConfig zero = {.gcThresholdBytes = 0};
+  L = msNewStateWithConfig(&zero);
+  MS_ASSERT_TRUE(L != NULL);
+  msGcGetStats(L, &stats);
+  MS_ASSERT_EQ(MS_GC_DEFAULT_THRESHOLD_BYTES, stats.thresholdBytes);
+  msCloseState(L);
+
+  MsConfig negative = {.gcThresholdBytes = -1};
+  L = msNewStateWithConfig(&negative);
+  MS_ASSERT_TRUE(L != NULL);
+  msGcGetStats(L, &stats);
+  MS_ASSERT_EQ(MS_GC_DEFAULT_THRESHOLD_BYTES, stats.thresholdBytes);
+  msCloseState(L);
+
+  L = msNewStateWithConfig(NULL);
+  MS_ASSERT_TRUE(L != NULL);
+  msGcGetStats(L, &stats);
+  MS_ASSERT_EQ(MS_GC_DEFAULT_THRESHOLD_BYTES, stats.thresholdBytes);
+  msCloseState(L);
+}
+
+MS_TEST(gc, publicErrorOomAndNonStringMessage) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  msMemSetFailAfter(0);
+  msRaiseTypeError(L, "allocation %s", "failure");
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+
+  struct MsObject* error = msNewInt(L, 5000);
+  MS_ASSERT_TRUE(error != NULL);
+  msRaise(L, error);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  MS_ASSERT_TRUE(msStateErrorMessage(L) == NULL);
+  msGCCollect(L);
+  MS_ASSERT_TRUE(msErrorGet(L) == error);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+
+  msRaiseRuntimeError(L, "clear me");
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+  msCloseState(L);
 }
 
 MS_TEST(gc, marksNestedGraphWithBudget) {
@@ -143,7 +205,7 @@ MS_TEST(gc, collectsOnlyUnreachableObjects) {
   char errorBytes[41];
   memset(errorBytes, 'e', 40);
   msStateSetError(L, MS_ERROR_RUNTIME, errorBytes, 40);
-  struct MsString* error = L->error;
+  struct MsObject* error = L->error;
   struct MsString* interned = msStringFromCStr(&L->heap, "gc_interned_root");
 
   struct MsObject* cycleA = msNewList(L, 0);
@@ -449,6 +511,49 @@ MS_TEST(gc, automaticTriggerAndNestedDisable) {
   msCloseState(L);
 }
 
+MS_TEST(gc, publicGcWrappersControlCollection) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  struct MsGcStats before;
+  msGcGetStats(L, &before);
+  L->gc.thresholdBytes = L->gc.allocBytes;
+  msGCDisable(L);
+  msGCDisable(L);
+  MS_ASSERT_TRUE(msNewInt(L, 9000) != NULL);
+  MS_ASSERT_EQ(before.collectCount, L->gc.collectCount);
+  msGCEnable(L);
+  MS_ASSERT_EQ(before.collectCount, L->gc.collectCount);
+  msGCEnable(L);
+  MS_ASSERT_EQ(before.collectCount + 1, L->gc.collectCount);
+  msGCDisable(L);
+  msGCCollect(L);
+  MS_ASSERT_EQ(before.collectCount + 2, L->gc.collectCount);
+  msGCEnable(L);
+  MS_ASSERT_EQ(before.collectCount + 2, L->gc.collectCount);
+  msCloseState(L);
+}
+
+MS_TEST(gc, publicRootPushOomRestoresState) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  struct MsObject* value = msNewInt(L, 9100);
+  msMemSetFailAfter(0);
+  msRootPush(L, value);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  MS_ASSERT_EQ(0, L->gc.rootCount);
+  MS_ASSERT_EQ(0, L->gc.rootCapacity);
+  MS_ASSERT_TRUE(L->gc.roots == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msRootPush(L, value);
+  MS_ASSERT_EQ(1, L->gc.rootCount);
+  msGCCollect(L);
+  MS_ASSERT_EQ(9100, msIntWordValue(value));
+  msRootPop(L);
+  msCloseState(L);
+}
+
 MS_TEST(gc, rootGrowthOomRestoresState) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -470,6 +575,113 @@ MS_TEST(gc, rootGrowthOomRestoresState) {
   MS_ASSERT_EQ(9100, msIntWordValue(value));
   msGcRootPop(L);
   msCloseState(L);
+}
+
+MS_TEST(gc, concatRootPushOomRestoresExactDepth) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  char firstBytes[41];
+  char secondBytes[41];
+  memset(firstBytes, 'a', 40);
+  memset(secondBytes, 'b', 40);
+  firstBytes[40] = '\0';
+  secondBytes[40] = '\0';
+  struct MsObject* first = (struct MsObject*)msStringNew(&L->heap, firstBytes, 40);
+  struct MsObject* second = (struct MsObject*)msStringNew(&L->heap, secondBytes, 40);
+  MS_ASSERT_TRUE(first != NULL && second != NULL);
+
+  size_t rootDepth = L->gc.rootCount;
+  msMemSetFailAfter(0);
+  struct MsObject* result = msStrConcat(L, first, second);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(result == NULL);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  msStateClearError(L);
+
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, NULL));
+  while (L->gc.rootCount < L->gc.rootCapacity) {
+    MS_ASSERT_EQ(MS_OK, msGcRootPush(L, NULL));
+  }
+  msGcRootPop(L);
+  rootDepth = L->gc.rootCount;
+  msMemSetFailAfter(0);
+  result = msStrConcat(L, first, second);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(result == NULL);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  msStateClearError(L);
+  while (L->gc.rootCount > 0) {
+    msGcRootPop(L);
+  }
+  msCloseState(L);
+}
+
+MS_TEST(gc, concatAutomaticCollectionPreservesOperands) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  char firstBytes[41];
+  char secondBytes[41];
+  memset(firstBytes, 'a', 40);
+  memset(secondBytes, 'b', 40);
+  firstBytes[40] = '\0';
+  secondBytes[40] = '\0';
+  struct MsObject* first = (struct MsObject*)msStringNew(&L->heap, firstBytes, 40);
+  struct MsObject* second = (struct MsObject*)msStringNew(&L->heap, secondBytes, 40);
+  MS_ASSERT_TRUE(first != NULL && second != NULL);
+  uint64_t collectCount = L->gc.collectCount;
+  L->gc.thresholdBytes = 0;
+  struct MsObject* result = msStrConcat(L, first, second);
+  MS_ASSERT_TRUE(result != NULL);
+  MS_ASSERT_EQ(collectCount + 1, L->gc.collectCount);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
+  MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(result));
+  MS_ASSERT_EQ(80, msStringByteLen((struct MsString*)result));
+  MS_ASSERT_TRUE(memcmp(msStringData((struct MsString*)result), firstBytes, 40) == 0);
+  MS_ASSERT_TRUE(memcmp(msStringData((struct MsString*)result) + 40, secondBytes, 40) == 0);
+  msCloseState(L);
+}
+
+MS_TEST(gc, publicConstructorOomPaths) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+
+  msMemSetFailAfter(0);
+  MS_ASSERT_TRUE(msNewInt(L, 5000) == NULL);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  msMemSetFailAfter(0);
+  MS_ASSERT_TRUE(msNewFloat(L, 1.5) == NULL);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  msStateClearError(L);
+
+  msMemSetFailAfter(0);
+  MS_ASSERT_TRUE(msNewList(L, 0) == NULL);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  msStateClearError(L);
+
+  msMemSetFailAfter(0);
+  MS_ASSERT_TRUE(msNewDict(L) == NULL);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  msStateClearError(L);
+
+  msMemSetFailAfter(1);
+  MS_ASSERT_TRUE(msNewList(L, 1) == NULL);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  msStateClearError(L);
+  msCloseState(L);
+  struct MsMemStats memory;
+  msMemGetStats(&memory);
+  MS_ASSERT_EQ(0, memory.liveBlocks);
 }
 
 MS_TEST(gc, markingOomDoesNotSweepAndCanRetry) {
@@ -606,6 +818,8 @@ MS_TEST(gc, compilationProtectsConstantsUnderPressure) {
 
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
+  {"gc.stateConfigurationThresholds", testgcstateConfigurationThresholds},
+  {"gc.publicErrorOomAndNonStringMessage", testgcpublicErrorOomAndNonStringMessage},
   {"gc.marksNestedGraphWithBudget", testgcmarksNestedGraphWithBudget},
   {"gc.protoMarkingIsIdempotentPerCollection", testgcprotoMarkingIsIdempotentPerCollection},
   {"gc.cyclicGraphMarkingTerminates", testgccyclicGraphMarkingTerminates},
@@ -617,7 +831,12 @@ static const MsTestCase msTestCases[] = {
   {"gc.externalCallArgsSurviveBindingCollection", testgcexternalCallArgsSurviveBindingCollection},
   {"gc.vmRootWrappersUseExplicitRootStack", testgcvmRootWrappersUseExplicitRootStack},
   {"gc.automaticTriggerAndNestedDisable", testgcautomaticTriggerAndNestedDisable},
+  {"gc.publicGcWrappersControlCollection", testgcpublicGcWrappersControlCollection},
+  {"gc.publicRootPushOomRestoresState", testgcpublicRootPushOomRestoresState},
   {"gc.rootGrowthOomRestoresState", testgcrootGrowthOomRestoresState},
+  {"gc.concatRootPushOomRestoresExactDepth", testgcconcatRootPushOomRestoresExactDepth},
+  {"gc.concatAutomaticCollectionPreservesOperands", testgcconcatAutomaticCollectionPreservesOperands},
+  {"gc.publicConstructorOomPaths", testgcpublicConstructorOomPaths},
   {"gc.markingOomDoesNotSweepAndCanRetry", testgcmarkingOomDoesNotSweepAndCanRetry},
   {"gc.containerGrowthAccountsAuxiliaryBytes", testgccontainerGrowthAccountsAuxiliaryBytes},
   {"gc.functionsSurviveAcrossEvaluations", testgcfunctionsSurviveAcrossEvaluations},

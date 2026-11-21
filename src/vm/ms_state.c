@@ -19,11 +19,11 @@ void msStateSetError(MsState* L, MsResult result, const char* message, size_t me
     msStateSetOom(L);
     return;
   }
-  L->error = error;
+  L->error = (struct MsObject*)error;
   L->errorResult = result;
 }
 
-static void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args) {
+void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args) {
   va_list measureArgs;
   va_copy(measureArgs, args);
   int bodyLen = vsnprintf(NULL, 0, fmt, measureArgs);
@@ -115,7 +115,10 @@ MsResult msStateSetGlobal(MsState* L, const struct MsString* name, struct MsObje
 }
 
 const char* msStateErrorMessage(const MsState* L) {
-  return L->error == NULL ? NULL : msStringData(L->error);
+  if (L->error == NULL || msObjectTag(L->error) != MS_TYPE_STRING) {
+    return NULL;
+  }
+  return msStringData((const struct MsString*)L->error);
 }
 
 MsResult msStateErrorResult(const MsState* L) {
@@ -127,55 +130,9 @@ void msStateClearError(MsState* L) {
   L->errorResult = MS_OK;
 }
 
-MsObject* msErrorGet(MsState* L) {
-  if (L == NULL) {
-    return NULL;
-  }
-  struct MsString* error = L->error;
-  msStateClearError(L);
-  return (struct MsObject*)error;
-}
-
-void msRaiseRuntimeError(MsState* L, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "", NULL, fmt, args);
-  va_end(args);
-}
-
-void msRaiseTypeError(MsState* L, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "TypeError: ", NULL, fmt, args);
-  va_end(args);
-}
-
-void msRaiseValueError(MsState* L, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "ValueError: ", NULL, fmt, args);
-  va_end(args);
-}
-
 void msRaiseAssertionError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
   msStateRaiseV(L, "AssertionError: ", NULL, fmt, args);
   va_end(args);
 }
-
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma warning(push)
-#pragma warning(disable: 4996)
-#endif
-
-void msRaiseOSError(MsState* L, int sysErrno, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "OSError: ", strerror(sysErrno), fmt, args);
-  va_end(args);
-}
-
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma warning(pop)
-#endif

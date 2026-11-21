@@ -40,6 +40,7 @@ endfunction()
 
 add_library(mslang ${MSLANG_LIBRARY_TYPE}
     src/api/ms_container.c
+    src/api/ms_error.c
     src/api/ms_gc.c
     src/api/ms_object.c
     src/api/ms_state.c

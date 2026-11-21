@@ -1,6 +1,8 @@
 #ifndef MSLANG_SRC_VM_MS_STATE_INTERNAL_H_
 #define MSLANG_SRC_VM_MS_STATE_INTERNAL_H_
 
+#include <stdarg.h>
+
 #include <mslang/error.h>
 #include <mslang/state.h>
 
@@ -20,7 +22,7 @@ struct MsState {
   struct MsGlobalEntry* globals;
   int globalsLen;
   int globalsCap;
-  struct MsString* error;
+  struct MsObject* error;
   struct MsString* initName;
   struct MsObject* listMethods[4];
   struct MsObject* dictMethods[6];
@@ -36,6 +38,7 @@ MsResult msStateErrorResult(const MsState* L);
 void msStateClearError(MsState* L);
 void msStateSetOom(MsState* L);
 void msStateSetError(MsState* L, MsResult result, const char* message, size_t messageLen);
+void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args);
 void msRaiseAssertionError(MsState* L, const char* fmt, ...);
 struct MsObject* msNewNil(MsState* L);
 struct MsObject* msNewBool(MsState* L, bool value);

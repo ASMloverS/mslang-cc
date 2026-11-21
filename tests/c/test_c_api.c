@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <math.h>
 #include <string.h>
 
@@ -48,6 +49,90 @@ MS_TEST(cApi, syntaxAndRuntimeResults) {
   MS_ASSERT_TRUE(message != NULL && strstr(message, "broken.ms") != NULL);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalString(L, "assert(false)\n"));
   MS_ASSERT_EQ(MS_OK, msEvalString(L, "assert(true)\n"));
+  msCloseState(L);
+}
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#endif
+
+MS_TEST(cApi, errorHelpersAndArbitraryObjects) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+
+  msRaiseTypeError(L, "bad %s", "value");
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  MsObject* error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  MS_ASSERT_TRUE(strstr(msAsCString(L, error), "TypeError: bad value") != NULL);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msRootPush(L, error);
+  msRaise(L, error);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  MS_ASSERT_TRUE(msErrorGet(L) == error);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  msRootPop(L);
+
+  msRaiseValueError(L, "bad %s", "value");
+  error = msErrorGet(L);
+  const char* message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL && strcmp(message, "ValueError: bad value") == 0);
+  msRaiseValueError(L, "clear me");
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  msRaiseRuntimeError(L, "runtime %s", "failure");
+  error = msErrorGet(L);
+  message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL && strcmp(message, "runtime failure") == 0);
+
+  msRaiseOSError(L, ENOENT, "open %s", "file");
+  error = msErrorGet(L);
+  message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL && strstr(message, "OSError: open file: ") != NULL);
+  MS_ASSERT_TRUE(message != NULL && strstr(message, strerror(ENOENT)) != NULL);
+
+  MsObject* arbitrary = msNewInt(L, 5000);
+  MS_ASSERT_TRUE(arbitrary != NULL);
+  msRootPush(L, arbitrary);
+  msRaise(L, arbitrary);
+  msRootPop(L);
+  msGCCollect(L);
+  MS_ASSERT_TRUE(msErrorGet(L) == arbitrary);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  msCloseState(L);
+}
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
+
+MS_TEST(cApi, gcControlsPreserveRootedLongStrings) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  char bytes[129];
+  memset(bytes, 'x', 128);
+  bytes[128] = '\0';
+  MsObject* text = msNewStringN(L, bytes, 128);
+  MS_ASSERT_TRUE(text != NULL);
+  msRootPush(L, text);
+
+  msGCDisable(L);
+  msGCDisable(L);
+  for (int i = 0; i < 16; ++i) {
+    MS_ASSERT_TRUE(msNewStringN(L, bytes, 128) != NULL);
+  }
+  msGCCollect(L);
+  MS_ASSERT_EQ(128, msStringLen(text));
+  MS_ASSERT_TRUE(memcmp(msAsCString(L, text), bytes, 128) == 0);
+  msGCEnable(L);
+  msGCEnable(L);
+  msRootPop(L);
   msCloseState(L);
 }
 
@@ -345,6 +430,14 @@ MS_TEST(cApi, callableAndClassTypeTags) {
 }
 
 MS_TEST(cApi, nullArguments) {
+  MS_ASSERT_TRUE(!msErrorOccurred(NULL));
+  MS_ASSERT_TRUE(msErrorGet(NULL) == NULL);
+  msErrorClear(NULL);
+  msRaise(NULL, NULL);
+  msRaiseTypeError(NULL, "ignored");
+  msRaiseValueError(NULL, "ignored");
+  msRaiseRuntimeError(NULL, "ignored");
+  msRaiseOSError(NULL, ENOENT, "ignored");
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalString(NULL, ""));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(NULL, "", "null.ms"));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalFile(NULL, "null.ms"));
@@ -363,6 +456,19 @@ MS_TEST(cApi, nullArguments) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, NULL, "null.ms"));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, "", NULL));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalFile(L, NULL));
+  msErrorClear(L);
+  MS_ASSERT_TRUE(msNewString(L, NULL) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  MS_ASSERT_TRUE(msNewStringN(L, NULL, 1) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  MS_ASSERT_TRUE(msNewStringN(L, NULL, 0) != NULL);
+  MS_ASSERT_TRUE(msNewList(L, -1) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  msRaise(L, NULL);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
   MS_ASSERT_TRUE(msGetGlobal(NULL, "name") == NULL);
   MS_ASSERT_TRUE(msGetGlobal(L, NULL) == NULL);
   msSetGlobal(L, NULL, msNewNil(L));
@@ -379,6 +485,8 @@ static const MsTestCase msTestCases[] = {
   {"cApi.publicSurfaceAndLifecycle", testcApipublicSurfaceAndLifecycle},
   {"cApi.evalAndGlobals", testcApievalAndGlobals},
   {"cApi.syntaxAndRuntimeResults", testcApisyntaxAndRuntimeResults},
+  {"cApi.errorHelpersAndArbitraryObjects", testcApierrorHelpersAndArbitraryObjects},
+  {"cApi.gcControlsPreserveRootedLongStrings", testcApigcControlsPreserveRootedLongStrings},
   {"cApi.scalarValues", testcApiscalarValues},
   {"cApi.conversionFailuresAndBounds", testcApiconversionFailuresAndBounds},
   {"cApi.stringsAndConcatenation", testcApistringsAndConcatenation},

@@ -14,7 +14,7 @@ static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
 
 static bool msDictKeysEqual(MsState* L, const struct MsObject* a, const struct MsObject* b, bool* failed) {
   MsResult previousResult = msStateErrorResult(L);
-  const struct MsString* previousError = L->error;
+  const struct MsObject* previousError = L->error;
   bool equal = msObjectValueEquals(L, a, b);
   MsResult result = msStateErrorResult(L);
   // Read-only lookup remains usable with a sticky error; only a new comparison
