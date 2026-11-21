@@ -38,8 +38,13 @@ function(mslang_apply_asan target)
   endif()
 endfunction()
 
-add_library(mslang ${MSLANG_LIBRARY_TYPE}
-    src/ms_version.c
+set(MSLANG_SOURCES
+    src/api/ms_call.c
+    src/api/ms_container.c
+    src/api/ms_error.c
+    src/api/ms_gc.c
+    src/api/ms_object.c
+    src/api/ms_state.c
     src/compiler/ms_compiler.c
     src/compiler/ms_scope.c
     src/object/ms_class.c
@@ -63,7 +68,12 @@ add_library(mslang ${MSLANG_LIBRARY_TYPE}
     src/vm/ms_state.c
     src/vm/ms_upvalue.c
     src/vm/ms_vm.c)
-set_target_properties(mslang PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+add_library(mslang ${MSLANG_LIBRARY_TYPE} ${MSLANG_SOURCES})
+if(MSLANG_BUILD_SHARED)
+  target_compile_definitions(mslang
+      PRIVATE MSLANG_BUILD_SHARED
+      PUBLIC MSLANG_SHARED)
+endif()
 target_include_directories(mslang
     PUBLIC
         "${PROJECT_SOURCE_DIR}/include"
@@ -74,6 +84,21 @@ mslang_apply_warnings(mslang)
 mslang_apply_asan(mslang)
 if(NOT WIN32)
   target_link_libraries(mslang PRIVATE m)
+endif()
+
+if(MSLANG_BUILD_SHARED AND MSLANG_BUILD_TESTS)
+  add_library(mslang_test_internal STATIC ${MSLANG_SOURCES})
+  target_include_directories(mslang_test_internal
+      PUBLIC
+          "${PROJECT_SOURCE_DIR}/include"
+          "${PROJECT_BINARY_DIR}/include"
+      PRIVATE
+          "${PROJECT_SOURCE_DIR}/src")
+  mslang_apply_warnings(mslang_test_internal)
+  mslang_apply_asan(mslang_test_internal)
+  if(NOT WIN32)
+    target_link_libraries(mslang_test_internal PRIVATE m)
+  endif()
 endif()
 
 add_executable(mslang-cli src/cli/main.c)
@@ -90,6 +115,15 @@ mslang_apply_asan(embed-example)
 if(MSLANG_BUILD_TESTS)
   enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME embed-demo
+      COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/run_embed_test.py"
+          --executable "$<TARGET_FILE:embed-example>"
+          --expected "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_demo.out")
+  add_test(NAME embed-demo-file
+      COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/run_embed_test.py"
+          --executable "$<TARGET_FILE:embed-example>"
+          --expected "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_demo.out"
+          --script "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_fib.ms")
   add_test(NAME test_no_root_artifacts
       COMMAND "${Python3_EXECUTABLE}"
           "${PROJECT_SOURCE_DIR}/tools/check_build_artifacts.py"
@@ -98,7 +132,11 @@ if(MSLANG_BUILD_TESTS)
     add_executable(${name} "tests/c/${name}.c")
     target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/tests/c")
     target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/src")
-    target_link_libraries(${name} PRIVATE mslang)
+    if(MSLANG_BUILD_SHARED AND NOT "${name}" STREQUAL "test_c_api")
+      target_link_libraries(${name} PRIVATE mslang_test_internal)
+    else()
+      target_link_libraries(${name} PRIVATE mslang)
+    endif()
     mslang_apply_warnings(${name})
     mslang_apply_asan(${name})
     if(MSVC)
@@ -108,6 +146,7 @@ if(MSLANG_BUILD_TESTS)
     add_test(NAME ${name} COMMAND ${name})
   endfunction()
   mslang_add_c_test(test_ms_test)
+  mslang_add_c_test(test_c_api)
   mslang_add_c_test(test_gc)
   mslang_add_c_test(test_object)
   mslang_add_c_test(test_string)

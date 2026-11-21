@@ -34,7 +34,7 @@ static struct MsObject* msObjectUnaryTypeError(MsState* L) {
 }
 
 static bool msObjectIsNumeric(const struct MsObject* value) {
-  MsTypeTag tag = msObjectTag(value);
+  MsObjTag tag = msObjectTag(value);
   return tag == MS_TYPE_INT || tag == MS_TYPE_FLOAT;
 }
 
@@ -45,8 +45,8 @@ static double msObjectNumericValue(const struct MsObject* value) {
 }
 
 static int msStringCompare(const struct MsString* lhs, const struct MsString* rhs) {
-  size_t lhsLen = msStringLen(lhs);
-  size_t rhsLen = msStringLen(rhs);
+  size_t lhsLen = msStringByteLen(lhs);
+  size_t rhsLen = msStringByteLen(rhs);
   size_t commonLen = lhsLen < rhsLen ? lhsLen : rhsLen;
   int compared = commonLen == 0 ? 0 : memcmp(msStringData(lhs), msStringData(rhs), commonLen);
   if (compared != 0) {
@@ -88,8 +88,8 @@ static int msObjectCompareIntFloat(int64_t intValue, double floatValue) {
 }
 
 bool msObjectCompare(const struct MsObject* lhs, const struct MsObject* rhs, int* order) {
-  MsTypeTag lhsTag = msObjectTag(lhs);
-  MsTypeTag rhsTag = msObjectTag(rhs);
+  MsObjTag lhsTag = msObjectTag(lhs);
+  MsObjTag rhsTag = msObjectTag(rhs);
   if (lhsTag == MS_TYPE_INT && rhsTag == MS_TYPE_INT) {
     int64_t lhsValue = msIntWordValue(lhs);
     int64_t rhsValue = msIntWordValue(rhs);
@@ -128,8 +128,8 @@ static struct MsObject* msObjectStringBinaryOp(MsState* L, MsOpCode op, struct M
   const struct MsString* lhsString = (const struct MsString*)lhs;
   const struct MsString* rhsString = (const struct MsString*)rhs;
   if (op == MS_OP_ADD) {
-    size_t lhsLen = msStringLen(lhsString);
-    size_t rhsLen = msStringLen(rhsString);
+    size_t lhsLen = msStringByteLen(lhsString);
+    size_t rhsLen = msStringByteLen(rhsString);
     if (lhsLen > SIZE_MAX - rhsLen || lhsLen + rhsLen == SIZE_MAX) {
       msObjectSetOom(L);
       return NULL;

@@ -1,0 +1,6 @@
+mslang 0.1.0
+fib(30) = 832040
+greeting
+TypeError: 'str' object is not callable
+fib(10) = 55
+embed demo ok

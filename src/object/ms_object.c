@@ -26,7 +26,7 @@ static const char* const msTypeScriptNames[MS_TYPE_COUNT] = {
   "coroutine", "iterator", "bound method", "cfunction", "ctype"
 };
 
-const char* msTypeTagName(MsTypeTag tag) {
+const char* msTypeTagName(MsObjTag tag) {
   if (tag == MS_TYPE_PROTO) {
     return "MS_TYPE_PROTO";
   }
@@ -36,7 +36,7 @@ const char* msTypeTagName(MsTypeTag tag) {
   return msTypeTagNames[tag];
 }
 
-struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size) {
+struct MsObject* msObjectAlloc(struct MsHeap* heap, MsObjTag tag, size_t size) {
   MS_ASSERT(heap != NULL && heap->state != NULL);
   MS_ASSERT(tag >= 0 && tag < MS_TYPE_COUNT);
   MS_ASSERT(size >= sizeof(struct MsObject));
@@ -232,7 +232,7 @@ void msHeapDestroy(struct MsHeap* heap) {
   memset(heap, 0, sizeof(*heap));
 }
 
-struct MsType* msHeapType(struct MsHeap* heap, MsTypeTag tag) {
+struct MsType* msHeapType(struct MsHeap* heap, MsObjTag tag) {
   MS_ASSERT(heap != NULL);
   MS_ASSERT(tag >= 0 && tag < MS_TYPE_COUNT);
   return &heap->types[tag];

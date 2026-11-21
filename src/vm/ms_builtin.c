@@ -97,14 +97,14 @@ static bool msBuiltinWriteFloat(MsState* L, struct MsBuiltinBuffer* buffer, doub
 static bool msBuiltinWriteString(MsState* L, struct MsBuiltinBuffer* buffer,
     const struct MsString* string, bool repr) {
   if (!repr) {
-    return msBuiltinBufferAppend(L, buffer, msStringData(string), msStringLen(string));
+    return msBuiltinBufferAppend(L, buffer, msStringData(string), msStringByteLen(string));
   }
   if (!msBuiltinBufferAppendChar(L, buffer, '"')) {
     return false;
   }
   static const char hex[] = "0123456789abcdef";
   const unsigned char* data = (const unsigned char*)msStringData(string);
-  for (size_t i = 0; i < msStringLen(string); ++i) {
+  for (size_t i = 0; i < msStringByteLen(string); ++i) {
     unsigned char byte = data[i];
     const char* escape = NULL;
     switch (byte) {
@@ -186,21 +186,21 @@ static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
     case MS_TYPE_C_FUNCTION: {
       const struct MsCFunctionObject* function = (const struct MsCFunctionObject*)value;
       return msBuiltinBufferAppend(L, buffer, "<builtin function ", 18)
-          && msBuiltinBufferAppend(L, buffer, msStringData(function->name), msStringLen(function->name))
+          && msBuiltinBufferAppend(L, buffer, msStringData(function->name), msStringByteLen(function->name))
           && msBuiltinBufferAppendChar(L, buffer, '>');
     }
     case MS_TYPE_CLASS: {
       const struct MsType* type = (const struct MsType*)value;
       const char* prefix = msClassIsUserDefined(L, value) ? "<class '" : "<type '";
       return msBuiltinBufferAppend(L, buffer, prefix, strlen(prefix))
-          && msBuiltinBufferAppend(L, buffer, msStringData(type->name), msStringLen(type->name))
+          && msBuiltinBufferAppend(L, buffer, msStringData(type->name), msStringByteLen(type->name))
           && msBuiltinBufferAppend(L, buffer, "'>", 2);
     }
     case MS_TYPE_INSTANCE: {
       const struct MsInstance* instance = (const struct MsInstance*)value;
       return msBuiltinBufferAppendChar(L, buffer, '<')
           && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->name),
-              msStringLen(instance->klass->name))
+              msStringByteLen(instance->klass->name))
           && msBuiltinBufferAppend(L, buffer, " instance>", 10);
     }
     default:
@@ -254,7 +254,7 @@ struct MsBuiltinPrintOptions {
 
 static bool msBuiltinStringIs(const struct MsString* string, const char* text) {
   size_t len = strlen(text);
-  return msStringLen(string) == len && memcmp(msStringData(string), text, len) == 0;
+  return msStringByteLen(string) == len && memcmp(msStringData(string), text, len) == 0;
 }
 
 static enum MsBuiltinPrintOption msBuiltinPrintOption(const struct MsString* name) {
@@ -315,10 +315,10 @@ static bool msBuiltinParsePrintOptions(MsState* L, int64_t argc, struct MsObject
       const struct MsString* string = (const struct MsString*)value;
       if (option == MS_BUILTIN_PRINT_SEP) {
         options->sep = msStringData(string);
-        options->sepLen = msStringLen(string);
+        options->sepLen = msStringByteLen(string);
       } else {
         options->end = msStringData(string);
-        options->endLen = msStringLen(string);
+        options->endLen = msStringByteLen(string);
       }
     } else if (option == MS_BUILTIN_PRINT_FILE) {
       if (msObjectTag(value) != MS_TYPE_NIL) {
@@ -399,7 +399,7 @@ static struct MsObject* msBuiltinLen(MsState* L, int64_t argc, struct MsObject**
     case MS_TYPE_STRING: {
       const struct MsString* string = (const struct MsString*)argv[0];
       const unsigned char* data = (const unsigned char*)msStringData(string);
-      for (size_t i = 0; i < msStringLen(string); ++i) {
+      for (size_t i = 0; i < msStringByteLen(string); ++i) {
         if ((data[i] & 0xC0) != 0x80) {
           ++length;
         }
@@ -571,7 +571,7 @@ static struct MsObject* msBuiltinBool(MsState* L, int64_t argc, struct MsObject*
 }
 
 static char* msBuiltinCopyString(MsState* L, const struct MsString* string) {
-  size_t len = msStringLen(string);
+  size_t len = msStringByteLen(string);
   if (len == SIZE_MAX) {
     msStateSetOom(L);
     return NULL;
@@ -627,7 +627,7 @@ static struct MsObject* msBuiltinInt(MsState* L, int64_t argc, struct MsObject**
       return NULL;
   }
   const struct MsString* string = (const struct MsString*)argv[0];
-  size_t len = msStringLen(string);
+  size_t len = msStringByteLen(string);
   char* text = msBuiltinCopyString(L, string);
   if (text == NULL) {
     return NULL;
@@ -668,7 +668,7 @@ static struct MsObject* msBuiltinFloat(MsState* L, int64_t argc, struct MsObject
       return NULL;
   }
   const struct MsString* string = (const struct MsString*)argv[0];
-  size_t len = msStringLen(string);
+  size_t len = msStringByteLen(string);
   char* text = msBuiltinCopyString(L, string);
   if (text == NULL) {
     return NULL;

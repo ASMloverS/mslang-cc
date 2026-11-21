@@ -3,11 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <mslang/call.h>
 #include <mslang/container.h>
-#include <mslang/object.h>
-
-static MsObject* (*const msTestNewList)(MsState*, int64_t) = msNewList;
-static MsObject* (*const msTestNewDict)(MsState*) = msNewDict;
 
 #include "core/ms_memory.h"
 #include "ms_test.h"
@@ -18,6 +15,9 @@ static MsObject* (*const msTestNewDict)(MsState*) = msNewDict;
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
+
+static MsObject* (*const msTestNewList)(MsState*, int64_t) = msNewList;
+static MsObject* (*const msTestNewDict)(MsState*) = msNewDict;
 
 MS_TEST(object, typeTagCountIs20) {
   MS_ASSERT_EQ(20, MS_TYPE_COUNT);
@@ -33,16 +33,16 @@ MS_TEST(object, typeTagNamesCompleteDistinctOrdered) {
     "MS_TYPE_C_TYPE"
   };
   for (int i = 0; i < (int)MS_TYPE_COUNT; ++i) {
-    const char* name = msTypeTagName((MsTypeTag)i);
+    const char* name = msTypeTagName((MsObjTag)i);
     MS_ASSERT_TRUE(name != NULL);
     MS_ASSERT_TRUE(strlen(name) > 0);
     MS_ASSERT_TRUE(strcmp(name, expected[i]) == 0);
     for (int j = i + 1; j < (int)MS_TYPE_COUNT; ++j) {
-      MS_ASSERT_TRUE(strcmp(name, msTypeTagName((MsTypeTag)j)) != 0);
+      MS_ASSERT_TRUE(strcmp(name, msTypeTagName((MsObjTag)j)) != 0);
     }
   }
-  MS_ASSERT_TRUE(strcmp(msTypeTagName((MsTypeTag)MS_TYPE_COUNT), "MS_TYPE_INVALID") == 0);
-  MS_ASSERT_TRUE(strcmp(msTypeTagName((MsTypeTag)-1), "MS_TYPE_INVALID") == 0);
+  MS_ASSERT_TRUE(strcmp(msTypeTagName((MsObjTag)MS_TYPE_COUNT), "MS_TYPE_INVALID") == 0);
+  MS_ASSERT_TRUE(strcmp(msTypeTagName((MsObjTag)-1), "MS_TYPE_INVALID") == 0);
 }
 
 MS_TEST(object, internalProtoTagIsOutsideHeapTypes) {
@@ -265,7 +265,7 @@ MS_TEST(object, typeObjectsCompleteAndSelfReferential) {
   msGcInit(&L->gc);
   MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
   for (int i = 0; i < (int)MS_TYPE_COUNT; ++i) {
-    struct MsType* t = msHeapType(heap, (MsTypeTag)i);
+    struct MsType* t = msHeapType(heap, (MsObjTag)i);
     MS_ASSERT_TRUE(t == &heap->types[i]);
     MS_ASSERT_EQ(MS_TYPE_CLASS, t->header.tag);
     MS_ASSERT_TRUE(t->header.type == &heap->types[MS_TYPE_CLASS]);

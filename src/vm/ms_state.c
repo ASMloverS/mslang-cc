@@ -6,10 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <mslang/object.h>
-
 #include "core/ms_memory.h"
-#include "vm/ms_builtin.h"
 
 void msStateSetOom(MsState* L) {
   L->error = NULL;
@@ -22,11 +19,19 @@ void msStateSetError(MsState* L, MsResult result, const char* message, size_t me
     msStateSetOom(L);
     return;
   }
-  L->error = error;
+  L->error = (struct MsObject*)error;
   L->errorResult = result;
 }
 
-static void msStateRaiseV(MsState* L, const char* prefix, const char* fmt, va_list args) {
+bool msStateAddSize(size_t left, size_t right, size_t* out) {
+  if (left > SIZE_MAX - right) {
+    return false;
+  }
+  *out = left + right;
+  return true;
+}
+
+void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args) {
   va_list measureArgs;
   va_copy(measureArgs, args);
   int bodyLen = vsnprintf(NULL, 0, fmt, measureArgs);
@@ -36,14 +41,20 @@ static void msStateRaiseV(MsState* L, const char* prefix, const char* fmt, va_li
     return;
   }
 
-  char* body = msAlloc((size_t)bodyLen + 1);
+  size_t bodySize = (size_t)bodyLen;
+  size_t bodyCapacity;
+  if (!msStateAddSize(bodySize, 1, &bodyCapacity)) {
+    msStateSetOom(L);
+    return;
+  }
+  char* body = msAlloc(bodyCapacity);
   if (body == NULL) {
     msStateSetOom(L);
     return;
   }
   va_list formatArgs;
   va_copy(formatArgs, args);
-  int written = vsnprintf(body, (size_t)bodyLen + 1, fmt, formatArgs);
+  int written = vsnprintf(body, bodyCapacity, fmt, formatArgs);
   va_end(formatArgs);
   if (written != bodyLen) {
     msFree(body);
@@ -52,55 +63,36 @@ static void msStateRaiseV(MsState* L, const char* prefix, const char* fmt, va_li
   }
 
   size_t prefixLen = strlen(prefix);
-  char* message = msAlloc(prefixLen + (size_t)bodyLen + 1);
+  size_t suffixLen = suffix == NULL ? 0 : strlen(suffix);
+  size_t separatorLen = suffix == NULL ? 0 : 2;
+  size_t bodyEnd;
+  size_t separatorEnd;
+  size_t messageLen;
+  size_t messageCapacity;
+  if (!msStateAddSize(prefixLen, bodySize, &bodyEnd)
+      || !msStateAddSize(bodyEnd, separatorLen, &separatorEnd)
+      || !msStateAddSize(separatorEnd, suffixLen, &messageLen)
+      || !msStateAddSize(messageLen, 1, &messageCapacity)) {
+    msFree(body);
+    msStateSetOom(L);
+    return;
+  }
+  char* message = msAlloc(messageCapacity);
   if (message == NULL) {
     msFree(body);
     msStateSetOom(L);
     return;
   }
   memcpy(message, prefix, prefixLen);
-  memcpy(message + prefixLen, body, (size_t)bodyLen + 1);
-  msStateSetError(L, MS_ERROR_RUNTIME, message, prefixLen + (size_t)bodyLen);
+  memcpy(message + prefixLen, body, bodySize);
+  if (suffix != NULL) {
+    memcpy(message + bodyEnd, ": ", separatorLen);
+    memcpy(message + separatorEnd, suffix, suffixLen);
+  }
+  message[messageLen] = '\0';
+  msStateSetError(L, MS_ERROR_RUNTIME, message, messageLen);
   msFree(message);
   msFree(body);
-}
-
-MsState* msNewState(void) {
-  MsState* L = msAlloc(sizeof(*L));
-  if (L == NULL) {
-    return NULL;
-  }
-  memset(L, 0, sizeof(*L));
-  msGcInit(&L->gc);
-  if (msHeapInit(L, &L->heap) != MS_OK) {
-    msGcDestroy(&L->gc);
-    msFree(L);
-    return NULL;
-  }
-  msCoroutineInit(&L->main);
-  L->initName = msStringFromCStr(&L->heap, "__init__");
-  if (L->initName == NULL) {
-    msStateSetOom(L);
-  } else {
-    msBuiltinRegisterAll(L);
-  }
-  if (L->errorResult != MS_OK) {
-    msCloseState(L);
-    return NULL;
-  }
-  return L;
-}
-
-void msCloseState(MsState* L) {
-  if (L == NULL) {
-    return;
-  }
-  msCoroutineDestroy(&L->main);
-  msFree(L->globals);
-  msGcFreeAllObjects(L);
-  msGcDestroy(&L->gc);
-  msHeapDestroy(&L->heap);
-  msFree(L);
 }
 
 struct MsObject* msStateGetGlobal(MsState* L, const struct MsString* name) {
@@ -148,7 +140,10 @@ MsResult msStateSetGlobal(MsState* L, const struct MsString* name, struct MsObje
 }
 
 const char* msStateErrorMessage(const MsState* L) {
-  return L->error == NULL ? NULL : msStringData(L->error);
+  if (L->error == NULL || msObjectTag(L->error) != MS_TYPE_STRING) {
+    return NULL;
+  }
+  return msStringData((const struct MsString*)L->error);
 }
 
 MsResult msStateErrorResult(const MsState* L) {
@@ -160,73 +155,9 @@ void msStateClearError(MsState* L) {
   L->errorResult = MS_OK;
 }
 
-MsObject* msErrorGet(MsState* L) {
-  if (L == NULL) {
-    return NULL;
-  }
-  struct MsString* error = L->error;
-  msStateClearError(L);
-  return (struct MsObject*)error;
-}
-
-const char* msAsCString(MsState* L, MsObject* obj) {
-  if (L == NULL || obj == NULL || msObjectTag(obj) != MS_TYPE_STRING) {
-    if (L != NULL) {
-      msRaiseTypeError(L, "msAsCString() requires a string");
-    }
-    return NULL;
-  }
-  return msStringData((struct MsString*)obj);
-}
-
-void msRaiseRuntimeError(MsState* L, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "", fmt, args);
-  va_end(args);
-}
-
-void msRaiseTypeError(MsState* L, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "TypeError: ", fmt, args);
-  va_end(args);
-}
-
-void msRaiseValueError(MsState* L, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  msStateRaiseV(L, "ValueError: ", fmt, args);
-  va_end(args);
-}
-
 void msRaiseAssertionError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  msStateRaiseV(L, "AssertionError: ", fmt, args);
+  msStateRaiseV(L, "AssertionError: ", NULL, fmt, args);
   va_end(args);
-}
-
-struct MsObject* msNewNil(MsState* L) {
-  return msHeapNil(&L->heap);
-}
-
-struct MsObject* msNewBool(MsState* L, bool value) {
-  return msHeapBool(&L->heap, value);
-}
-
-struct MsObject* msNewInt(MsState* L, int64_t value) {
-  struct MsObject* object = (struct MsObject*)msIntNew(&L->heap, value);
-  if (object == NULL) {
-    msStateSetOom(L);
-  }
-  return object;
-}
-
-struct MsObject* msNewFloat(MsState* L, double value) {
-  struct MsObject* object = (struct MsObject*)msFloatNew(&L->heap, value);
-  if (object == NULL) {
-    msStateSetOom(L);
-  }
-  return object;
 }

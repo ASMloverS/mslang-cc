@@ -31,7 +31,7 @@ MS_TEST(string, newRoundtrip) {
   msTestHeapBootstrap(&L);
   struct MsString* s = msStringNew(&L.heap, "hello", 5);
   MS_ASSERT_TRUE(s != NULL);
-  MS_ASSERT_EQ(5, (long long)msStringLen(s));
+  MS_ASSERT_EQ(5, (long long)msStringByteLen(s));
   MS_ASSERT_TRUE(strcmp(msStringData(s), "hello") == 0);
   MS_ASSERT_EQ('\0', msStringData(s)[5]);
   MS_ASSERT_EQ(MS_TYPE_STRING, s->header.tag);
@@ -58,7 +58,7 @@ MS_TEST(string, emptyStringInterned) {
   struct MsString* a = msStringNew(&L.heap, NULL, 0);   // NULL data + 0 len == empty
   struct MsString* b = msStringFromCStr(&L.heap, "");
   MS_ASSERT_TRUE(a == b);
-  MS_ASSERT_EQ(0, (long long)msStringLen(a));
+  MS_ASSERT_EQ(0, (long long)msStringByteLen(a));
   MS_ASSERT_EQ('\0', msStringData(a)[0]);
   msHeapDestroy(&L.heap);
   msTestAssertNoLeaks();
@@ -101,12 +101,12 @@ MS_TEST(string, shortStringsInterned) {
   struct MsString* u1 = msStringNew(&L.heap, "\xc3\xa9\xc3\xa8", 4);
   struct MsString* u2 = msStringNew(&L.heap, "\xc3\xa9\xc3\xa8", 4);
   MS_ASSERT_TRUE(u1 == u2);
-  MS_ASSERT_EQ(4, (long long)msStringLen(u1));
+  MS_ASSERT_EQ(4, (long long)msStringByteLen(u1));
   // Embedded NUL is content, addressed by length.
   struct MsString* n1 = msStringNew(&L.heap, "a\0b", 3);
   struct MsString* n2 = msStringNew(&L.heap, "a\0b", 3);
   MS_ASSERT_TRUE(n1 == n2);
-  MS_ASSERT_EQ(3, (long long)msStringLen(n1));
+  MS_ASSERT_EQ(3, (long long)msStringByteLen(n1));
   MS_ASSERT_EQ('\0', msStringData(n1)[1]);
   MS_ASSERT_TRUE(!msStringEquals(n1, msStringFromCStr(&L.heap, "a")));
   msHeapDestroy(&L.heap);

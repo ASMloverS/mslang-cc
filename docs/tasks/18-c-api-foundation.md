@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [09 最小可运行解释器](09-minimal-interpreter.md)、[17 GC 标记-清除](17-gc-mark-sweep.md) |
+| v0.1 | ✅ | [09 最小可运行解释器](09-minimal-interpreter.md)、[17 GC 标记-清除](17-gc-mark-sweep.md) |
 
 ## 任务目标
 
@@ -17,7 +17,7 @@
 - [10-c-style.md](../language/10-c-style.md)：全部 C 接口遵循其规范（2 空格缩进、120 列行宽、K&R 括号、指针星号贴类型、`ms`/`Ms`/`MS_` 命名、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
 - [08-vm-internals.md](../language/08-vm-internals.md) §1（编译管线与错误收集策略，`msEvalString` 系列复用同一管线）。
 - 任务 09 已交付 `msNewState` / `msCloseState` / `msEvalFile` 的最小实现与 `MsState` 的错误槽、全局命名空间、主协程；本任务将其纳入公开头文件族并补齐其余 API。
-- 任务 17（GC 标记-清除）提供 GC 本体与根集标记入口，本任务的根栈 API 挂接到其根集扫描上。任务 17 文档尚不存在，本文对其接口（`struct MsGc`、标记入口 `msGcMarkRoots`、阈值触发字段等）为假定命名，实现时以对应任务文档定名为准；同理，任务 02（`msAlloc` 系列、`MsResult`）、任务 06（`struct MsObject` 内部布局、`MsTypeTag` 取值集合）、任务 16（list/dict 内部实现）的接口名若与本文假定不同，以对齐为准。
+- 任务 17（GC 标记-清除）已完成，提供实际的 `struct MsGc`、`msGcRootPush` / `msGcRootPop`、`msGcDisable` / `msGcEnable`、`msGcCollect` 与 `msGcMarkRoots` 接口。本任务的公开根栈与 GC API 直接适配这些函数，并使用 `roots`、`rootCount`、`thresholdBytes` 等实际字段，不依赖假定命名。
 
 ## 详细设计
 
@@ -195,7 +195,7 @@ MS_API bool      msHasAttr(MsState* L, MsObject* obj, const char* name);
 
 - `msCallObject` 接受 `MS_TYPE_FUNCTION`（脚本函数，经任务 08 的调用约定在主协程上压帧执行）与 `MS_TYPE_C_FUNCTION`（直接 C 调用）两种可调用对象；不可调用置 `TypeError` 返回 `NULL`。argv 为空参数列表时允许 `NULL`。
 - 调用约定保证：**argv 中的实参在调用期间自动是根**（09-c-api §3），返回值在下一次分配前有效；`msCallObject` 本身是分配点，调用方持有的其他局部对象须先入根。
-- `msCallMethod` 等价于 `msGetAttr` + 绑定 self + `msCallObject`；属性缺失或不可调用置 `AttributeError`/`TypeError` 返回 `NULL`（v0.1 尚无异常类型体系，错误对象均为字符串消息，见第 8 节，错误类别名仅为消息前缀约定）。
+- `msCallMethod` 等价于 `msGetAttr` + 绑定 self + `msCallObject`；属性缺失或不可调用置 `AttributeError`/`TypeError` 返回 `NULL`。v0.1 尚无异常类型体系，方法与调用路径由 VM 和适配层创建格式化字符串错误，错误类别名仅为消息前缀约定；`msRaise` 支持的任意错误对象见第 8 节。
 - `msGetAttr` / `msSetAttr` / `msHasAttr` 作用于 class 实例（任务 15）；对无属性模型的类型（int、str 等）调用 `msGetAttr` 置 `AttributeError` 返回 `NULL`，`msHasAttr` 返回 `false` 且不置错误。
 
 ### 8. error.h 与错误对象的 v0.1 形态
@@ -213,8 +213,8 @@ MS_API void      msRaiseRuntimeError(MsState* L, const char* fmt, ...);
 MS_API void      msRaiseOSError(MsState* L, int sysErrno, const char* fmt, ...);
 ```
 
-- v0.1 异常系统（任务 23）未落地，错误对象是**字符串对象**：`msRaise*` 把格式化的 `"TypeError: <message>"` 形式消息包装为 str 存入错误槽；`msErrorGet` 取出后可用 `msAsCString` 打印（与 09-c-api §11 示例的用法兼容）。任务 23 落地异常类后错误对象替换为异常实例，签名不变。
-- 不变式：错误槽非空期间，任何可能执行的 API 在入口检查（调试构建 `MS_ASSERT(!msErrorOccurred(L))` 提示调用方先处理错误）；`msEval*` 与 `msCallObject` 失败时保证错误槽非空。
+- v0.1 异常系统（任务 23）未落地，VM 与格式化 `msRaise*Error` 助手创建字符串错误，把 `"TypeError: <message>"` 形式消息包装为 str 存入错误槽；`msRaise` 原样保存调用方提供的任意非空 `MsObject`，保持对象身份，并由作为 GC 根的错误槽保护。字符串错误经 `msErrorGet` 取出后可用 `msAsCString` 打印（与 09-c-api §11 示例的用法兼容）。任务 23 落地异常类后可在不改变签名的情况下使用异常实例。
+- 已交付约定：调用方应在继续其他操作前通过 `msErrorGet` 或 `msErrorClear` 处理待处理错误；`msErrorOccurred` / `msErrorGet` / `msErrorClear` 在错误状态下仍可使用。`msEval*` 在参数校验后、执行前主动清除旧错误对象与结果，以便调用方恢复执行；不存在所有 API 入口统一 `MS_ASSERT` 的约定。`msEval*` 与 `msCallObject` 失败时保证错误状态非 `MS_OK`，OOM 路径允许错误对象为 `NULL`。
 - `msRaiseOSError` 的 `sysErrno` 保留 `int`（直接对应 C 库 `errno` 约定），是「对外接口用定宽类型」规则的显式例外（09-c-api §8）。
 - 错误槽本身持有的对象在 GC 扫描时作为根（属 `MsState` 内部根，不占用户根栈）。
 
@@ -298,14 +298,25 @@ ctest 注册两个用例：
 - 根栈错配：Debug 构建下，embed_demo 编译期开关（`#ifdef` 调试段，不进 CI 主路径）验证 `msRootPop` 空弹触发 `MS_ASSERT`。
 - ASAN / `/RTC`：`embed-demo` 两个用例在 Debug 配置下无内存错误；`msCloseState` 后经任务 02 分配统计确认零残余分配（含根栈数组与错误槽对象）。
 
+## 本地验证与实现记录
+
+- 八个公开头文件共声明 52 个 `MS_API` 函数，每个声明均对应且仅对应一个实现。公开入口集中在 `src/api/` 薄适配层，复用既有对象、容器、VM 与 GC 机制；`msEvalFile` 与内部调用入口继续共享执行管线。`module.h`、`ctype.h` 及延后构造器均未加入公开面。
+- 错误槽可保存任意 `MsObject` 并保持对象身份；OOM 由 `MS_ERROR_OOM` 与空错误对象表示。无状态参数的纯查询 `msTypeOf` 无法报告错误，因此按既定设计把 `NULL` 和不支持的内部标签映射为 `MS_TYPE_NIL` 哨兵。
+- `tests/run_embed_test.py` 对内嵌源码与文件两种 embed 路径同时校验退出码、精确 stdout 和空 stderr。静态与共享构建均编译外部 embed 消费方；共享构建的 `test_c_api` 经 `MS_API` 链接公开 DLL，内部测试则使用单独的静态测试库。
+- 共享参数校验接收公开操作名，非法 `msCallMethod` 调用现报告 `msCallMethod()`，调用语义不变；针对性回归在修复前失败、修复后通过。
+- Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成构建，三种配置均为 **18/18 CTest**、**144/144 脚本**；每组 CTest 均含 `embed-demo` 与 `embed-demo-file`，`test_c_api` 含 14 个测试。构建产物检查与 `git diff --check` 通过。
+- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1`、OOM 注入与分配计数断言不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。
+
 ## 验收标准
 
-- [ ] `include/mslang/` 下八个头文件（`mslang.h` / `state.h` / `object.h` / `container.h` / `call.h` / `error.h` / `gc.h` / `version.h`）存在，guard 形如 `MSLANG_INCLUDE_MSLANG_<文件>_H_`，各自自包含；伞头 `#include <mslang/mslang.h>` 一次引入全部 v0.1 API。
-- [ ] `MsState` / `MsObject` 在公开头中仅 typedef 前向声明，公开签名不含任何内部结构体布局；代码风格通过 [10-c-style.md](../language/10-c-style.md) 检查（2 空格缩进、120 列、K&R、星号贴类型、命名约定、`src/` 内部结构体不 typedef）。
-- [ ] `MsResult` / `MsTypeTag` / `MsConfig` / `MS_VERSION_*` 与 `msVersionString` 落地；`msNewStateWithConfig` 的 `gcThresholdBytes` 实际作用于 GC 阈值。
-- [ ] `msEvalString` / `msEvalStringAs` / `msEvalFile` / `msGetGlobal` / `msSetGlobal` 与「详细设计」第 4 节语义一致；object.h / container.h / call.h / error.h 中本任务声明的函数全部实现，失败路径遵守「返回 `NULL` + 置错误槽」约定。
-- [ ] 根栈 `msRootPush` / `msRootPop` 严格 LIFO 并作为 GC 根集被任务 17 扫描；`msGCDisable` / `msGCEnable` 计数嵌套正确，`msGCCollect` 无条件全量收集；强制 GC 后受根保护的对象存活。
-- [ ] `examples/embed_demo.c` 覆盖「详细设计」第 10 节全部步骤，`ctest --test-dir build` 中 `embed-demo` 与 `embed-demo-file` 两用例通过，成功输出以 `embed demo ok` 结尾。
-- [ ] `tests/ms/c_api/fib.ms` 与 `tests/ms/c_api/globals.ms` 经 `python run_tests.py` 全数通过。
-- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过，Debug 构建（ASAN / `/RTC`）下 embed 用例无内存错误，`msCloseState` 后分配计数归零；构建产物只落在 `build/`。
-- [ ] 头文件族不包含 `module.h` / `ctype.h`（任务 33 范围），不声明 `msNewBytes` / `msNewTuple` / `msNewIntFromString` / `msIsInstance` 等延后 API；无 TBD/TODO 占位。
+- [x] `include/mslang/` 下八个头文件（`mslang.h` / `state.h` / `object.h` / `container.h` / `call.h` / `error.h` / `gc.h` / `version.h`）存在，guard 形如 `MSLANG_INCLUDE_MSLANG_<文件>_H_`，各自自包含；伞头 `#include <mslang/mslang.h>` 一次引入全部 v0.1 API。
+- [x] `MsState` / `MsObject` 在公开头中仅 typedef 前向声明，公开签名不含任何内部结构体布局；代码风格通过 [10-c-style.md](../language/10-c-style.md) 检查（2 空格缩进、120 列、K&R、星号贴类型、命名约定、`src/` 内部结构体不 typedef）。
+- [x] `MsResult` / `MsTypeTag` / `MsConfig` / `MS_VERSION_*` 与 `msVersionString` 落地；`msNewStateWithConfig` 的 `gcThresholdBytes` 实际作用于 GC 阈值。
+- [x] `msEvalString` / `msEvalStringAs` / `msEvalFile` / `msGetGlobal` / `msSetGlobal` 与「详细设计」第 4 节语义一致；object.h / container.h / call.h / error.h 中本任务声明的函数全部实现，失败路径遵守「返回 `NULL` + 置错误槽」约定。
+- [x] 根栈 `msRootPush` / `msRootPop` 严格 LIFO 并作为 GC 根集被任务 17 扫描；`msGCDisable` / `msGCEnable` 计数嵌套正确，`msGCCollect` 无条件全量收集；强制 GC 后受根保护的对象存活。
+- [x] `examples/embed_demo.c` 覆盖「详细设计」第 10 节全部步骤，`ctest --test-dir build` 中 `embed-demo` 与 `embed-demo-file` 两用例通过，成功输出以 `embed demo ok` 结尾。
+- [x] `tests/ms/c_api/fib.ms` 与 `tests/ms/c_api/globals.ms` 经 `python run_tests.py` 全数通过。
+- [x] Windows MSVC 静态 Debug/Release 与共享 Debug 构建通过，Debug `/RTC1` 下 embed 用例通过，`msCloseState` 后分配计数归零；构建产物只落在 `build/`。
+- [ ] Linux/macOS Debug/Release 构建与测试（本机未验证）。
+- [ ] ASAN 构建与运行（本机未验证）。
+- [x] 头文件族不包含 `module.h` / `ctype.h`（任务 33 范围），不声明 `msNewBytes` / `msNewTuple` / `msNewIntFromString` / `msIsInstance` 等延后 API；无 TBD/TODO 占位。

@@ -6,53 +6,31 @@
 
 #include <mslang/state.h>
 
-typedef struct MsObject MsObject;
+// Returns the element or byte count of a list, dict, or string. Unsupported input returns -1 and sets L's error.
+MS_API int64_t msLen(MsState* L, MsObject* container);
 
-// Creates an empty list with storage reserved for capacity elements. capacity must be non-negative. The returned
-// object is owned by L and must be rooted before a subsequent allocation. Invalid capacity and allocation failure
-// return NULL and set an error when L is non-NULL.
-MsObject* msNewList(MsState* L, int64_t capacity);
+// Returns a list element, accepting negative indices from the tail. Invalid input or indices return NULL through L.
+MS_API MsObject* msListGet(MsState* L, MsObject* list, int64_t index);
 
-// Creates an empty dict. The returned object is owned by L and must be rooted before a subsequent allocation.
-// Allocation failure returns NULL and sets an error when L is non-NULL.
-MsObject* msNewDict(MsState* L);
+// Replaces a list element, accepting negative indices from the tail. Invalid input sets L's error.
+MS_API void msListSet(MsState* L, MsObject* list, int64_t index, MsObject* v);
 
-// Returns the number of elements or bytes in a list, dict, or string. Returns -1 for a null or unsupported
-// container and sets an error when L is non-NULL. L and container must belong to the same runtime state.
-int64_t msLen(MsState* L, MsObject* container);
+// Appends v to list. Root list and v across this allocating call; invalid input or OOM sets L's error.
+MS_API void msListAppend(MsState* L, MsObject* list, MsObject* v);
 
-// Returns the list element at index, accepting negative indices from the tail. The returned object remains owned by
-// L and must be rooted before a subsequent allocation. Invalid arguments and out-of-range indices return NULL and
-// set an error when L is non-NULL.
-MsObject* msListGet(MsState* L, MsObject* list, int64_t index);
+// Returns the value for key, or nil when absent. Invalid input or lookup failure returns NULL and sets L's error.
+MS_API MsObject* msDictGet(MsState* L, MsObject* dict, MsObject* key);
 
-// Replaces the list element at index, accepting negative indices from the tail. list and value must be non-NULL,
-// owned by L, and rooted for the call. Invalid arguments and out-of-range indices set an error when L is non-NULL.
-void msListSet(MsState* L, MsObject* list, int64_t index, MsObject* value);
+// Inserts or replaces a dict entry. Root all objects across this allocating call; failures set L's error.
+MS_API void msDictSet(MsState* L, MsObject* dict, MsObject* key, MsObject* v);
 
-// Appends value to list, growing its storage as needed. list and value must be non-NULL, owned by L, and rooted for
-// the call. Invalid arguments and allocation failure set an error when L is non-NULL.
-void msListAppend(MsState* L, MsObject* list, MsObject* value);
+// Returns whether key is present. Invalid or unhashable input returns false and sets L's error.
+MS_API bool msDictContains(MsState* L, MsObject* dict, MsObject* key);
 
-// Returns the value associated with key in dict, or nil when the key is absent. dict and key must be non-NULL, owned
-// by L, and rooted for the call. The returned object remains owned by L and must be rooted before a subsequent
-// allocation. Invalid arguments, an unhashable key, and allocation failure return NULL and set an error when L is
-// non-NULL.
-MsObject* msDictGet(MsState* L, MsObject* dict, MsObject* key);
+// Deletes key from dict. Invalid input, an unhashable key, or a missing key sets L's error.
+MS_API void msDictDelete(MsState* L, MsObject* dict, MsObject* key);
 
-// Inserts or replaces the value associated with key in dict without changing key order. dict, key, and value must be
-// non-NULL, owned by L, and rooted for the call. Invalid arguments, an unhashable key, and allocation failure set an
-// error when L is non-NULL.
-void msDictSet(MsState* L, MsObject* dict, MsObject* key, MsObject* value);
-
-// Returns whether key is present in dict. dict and key must be non-NULL, owned by L, and rooted for the call. Invalid
-// arguments and unhashable keys return false and set an error when L is non-NULL; callers must check the error state
-// to distinguish these failures from an absent key.
-bool msDictContains(MsState* L, MsObject* dict, MsObject* key);
-
-// Deletes key and its value from dict without changing the order of other entries. dict and key must be non-NULL,
-// owned by L, and rooted for the call. Invalid arguments, an unhashable key, and a missing key set an error when L is
-// non-NULL.
-void msDictDelete(MsState* L, MsObject* dict, MsObject* key);
+// Concatenates two strings. Root the result before subsequent allocation; invalid input or OOM returns NULL.
+MS_API MsObject* msStrConcat(MsState* L, MsObject* a, MsObject* b);
 
 #endif  // MSLANG_INCLUDE_MSLANG_CONTAINER_H_

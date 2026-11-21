@@ -24,11 +24,11 @@ typedef enum {
   MS_TYPE_C_TYPE,
   MS_TYPE_COUNT,
   MS_TYPE_PROTO
-} MsTypeTag;
+} MsObjTag;
 
 struct MsObjectHeader {
   struct MsType* type;       // heap objects: never NULL; internal protos: NULL
-  uint8_t tag;               // MsTypeTag, cached for O(1) dispatch
+  uint8_t tag;               // MsObjTag, cached for O(1) dispatch
   uint8_t markColor;         // MsGcColor
   struct MsObject* gcNext;   // next node in the GC's all-objects list
 };
@@ -74,7 +74,7 @@ struct MsHeap {
   size_t internLen;                       // interned string count
 };
 
-_Static_assert(MS_TYPE_COUNT == 20, "MsTypeTag must carry exactly 20 type tags");
+_Static_assert(MS_TYPE_COUNT == 20, "MsObjTag must carry exactly 20 type tags");
 #if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(struct MsObjectHeader) == 24,
                "the cached tag must not grow the 24-byte header on 64-bit");
@@ -90,7 +90,7 @@ void msHeapDestroy(struct MsHeap* heap);
 // Core allocation: initializes the header and registers the object with the
 // owning state's GC. Returns NULL on OOM. All concrete constructors funnel
 // through here; direct msAlloc of objects is forbidden outside this module.
-struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size);
+struct MsObject* msObjectAlloc(struct MsHeap* heap, MsObjTag tag, size_t size);
 
 // Marks every child of obj without recursive object-graph traversal.
 MsResult msObjTraverse(MsState* L, struct MsObject* obj);
@@ -125,12 +125,12 @@ int64_t msIntWordValue(const struct MsObject* obj);  // valid only when msIntIsW
 double msFloatValue(const struct MsObject* obj);
 bool msBoolValue(const struct MsObject* obj);
 
-static inline MsTypeTag msObjectTag(const struct MsObject* obj) {
-  return (MsTypeTag)obj->header.tag;
+static inline MsObjTag msObjectTag(const struct MsObject* obj) {
+  return (MsObjTag)obj->header.tag;
 }
 
-struct MsType* msHeapType(struct MsHeap* heap, MsTypeTag tag);     // &heap->types[tag]
-const char* msTypeTagName(MsTypeTag tag);                          // static name table
+struct MsType* msHeapType(struct MsHeap* heap, MsObjTag tag);     // &heap->types[tag]
+const char* msTypeTagName(MsObjTag tag);                          // static name table
 
 // Runtime value equality per 02-types section 6. L propagates nested dict
 // lookup errors and must be non-NULL when comparing containers.

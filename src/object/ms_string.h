@@ -34,7 +34,7 @@ static inline const char* msStringData(const struct MsString* s) {
   return s->data;
 }
 
-static inline size_t msStringLen(const struct MsString* s) {
+static inline size_t msStringByteLen(const struct MsString* s) {
   return s->byteLen;
 }
 

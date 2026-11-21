@@ -206,7 +206,7 @@ bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
     return false;
   }
   for (int i = 0; i < MS_TYPE_COUNT; ++i) {
-    if (obj == (const struct MsObject*)msHeapType(&L->heap, (MsTypeTag)i)) {
+    if (obj == (const struct MsObject*)msHeapType(&L->heap, (MsObjTag)i)) {
       return false;
     }
   }
@@ -255,7 +255,8 @@ static const char* msClassObjectName(struct MsObject* obj) {
 }
 
 static struct MsObject* msClassMissingAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
-  msRaiseRuntimeError(L, "'%s' object has no attribute '%s'", msClassObjectName(obj), msStringData(name));
+  msRaiseRuntimeError(L, "AttributeError: '%s' object has no attribute '%s'",
+      msClassObjectName(obj), msStringData(name));
   return NULL;
 }
 
@@ -336,100 +337,6 @@ struct MsObject* msObjLoadMethod(MsState* L, struct MsObject* obj, struct MsStri
   }
   *receiver = bind ? obj : msNewNil(L);
   return value;
-}
-
-static MsResult msClassPublicName(MsState* L, const char* name, struct MsString** out) {
-  MsResult result = msVmRootPush(L, msNewNil(L));
-  if (result != MS_OK) {
-    return result;
-  }
-  if (name == NULL) {
-    msRaiseRuntimeError(L, "attribute name must not be null");
-    return msStateErrorResult(L);
-  }
-  *out = msStringFromCStr(&L->heap, name);
-  if (*out == NULL) {
-    msStateSetOom(L);
-    return MS_ERROR_OOM;
-  }
-  L->gc.roots[L->gc.rootCount - 1] = (struct MsObject*)*out;
-  return MS_OK;
-}
-
-static void msClassPublicNamePop(MsState* L, size_t rootTop) {
-  if (L->gc.rootCount > rootTop) {
-    msVmRootPop(L);
-  }
-}
-
-struct MsObject* msGetAttr(MsState* L, struct MsObject* obj, const char* name) {
-  if (L == NULL) {
-    return NULL;
-  }
-  if (obj == NULL) {
-    msRaiseRuntimeError(L, "attribute object must not be null");
-    return NULL;
-  }
-  struct MsString* string = NULL;
-  size_t rootTop = L->gc.rootCount;
-  if (msClassPublicName(L, name, &string) != MS_OK) {
-    msClassPublicNamePop(L, rootTop);
-    return NULL;
-  }
-  struct MsObject* value = msObjGetAttr(L, obj, string);
-  msClassPublicNamePop(L, rootTop);
-  return value;
-}
-
-void msSetAttr(MsState* L, struct MsObject* obj, const char* name, struct MsObject* value) {
-  if (L == NULL) {
-    return;
-  }
-  if (obj == NULL || value == NULL) {
-    msRaiseRuntimeError(L, "attribute object and value must not be null");
-    return;
-  }
-  struct MsString* string = NULL;
-  size_t rootTop = L->gc.rootCount;
-  if (msClassPublicName(L, name, &string) == MS_OK) {
-    msObjSetAttr(L, obj, string, value);
-  }
-  msClassPublicNamePop(L, rootTop);
-}
-
-bool msHasAttr(MsState* L, struct MsObject* obj, const char* name) {
-  if (L == NULL) {
-    return false;
-  }
-  if (obj == NULL) {
-    msRaiseRuntimeError(L, "attribute object must not be null");
-    return false;
-  }
-  struct MsString* string = NULL;
-  size_t rootTop = L->gc.rootCount;
-  if (msClassPublicName(L, name, &string) != MS_OK) {
-    msClassPublicNamePop(L, rootTop);
-    return false;
-  }
-  bool found = msObjHasAttr(L, obj, string);
-  msClassPublicNamePop(L, rootTop);
-  return found;
-}
-
-void msDelAttr(MsState* L, struct MsObject* obj, const char* name) {
-  if (L == NULL) {
-    return;
-  }
-  if (obj == NULL) {
-    msRaiseRuntimeError(L, "attribute object must not be null");
-    return;
-  }
-  struct MsString* string = NULL;
-  size_t rootTop = L->gc.rootCount;
-  if (msClassPublicName(L, name, &string) == MS_OK) {
-    msObjDelAttr(L, obj, string);
-  }
-  msClassPublicNamePop(L, rootTop);
 }
 
 static void msClassVisitTable(const struct MsNameTable* table, MsClassChildVisitor visitor,

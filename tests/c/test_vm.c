@@ -1,7 +1,11 @@
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <mslang/call.h>
+#include <mslang/gc.h>
 
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
@@ -96,6 +100,22 @@ MS_TEST(vm, stateLifecycleGlobalsAndErrors) {
   MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "latest message"));
 
   msVmTestCloseState(L);
+}
+
+MS_TEST(vm, stateSizeAdditionChecksOverflow) {
+  size_t result = 17;
+  MS_ASSERT_TRUE(msStateAddSize(2, 3, &result));
+  MS_ASSERT_EQ(5, result);
+  MS_ASSERT_TRUE(msStateAddSize(SIZE_MAX, 0, &result));
+  MS_ASSERT_TRUE(result == SIZE_MAX);
+  MS_ASSERT_TRUE(msStateAddSize(SIZE_MAX - 1, 1, &result));
+  MS_ASSERT_TRUE(result == SIZE_MAX);
+
+  result = 17;
+  MS_ASSERT_TRUE(!msStateAddSize(SIZE_MAX, 1, &result));
+  MS_ASSERT_EQ(17, result);
+  MS_ASSERT_TRUE(!msStateAddSize(SIZE_MAX - 1, 2, &result));
+  MS_ASSERT_EQ(17, result);
 }
 
 MS_TEST(vm, functionObjects) {
@@ -566,7 +586,7 @@ MS_TEST(vm, slowOperatorSemantics) {
   struct MsObject* empty = (struct MsObject*)msStringFromCStr(&L->heap, "");
   result = msObjectBinaryOp(L, MS_OP_ADD, empty, empty);
   MS_ASSERT_TRUE(result != NULL);
-  MS_ASSERT_EQ(0, (long long)msStringLen((struct MsString*)result));
+  MS_ASSERT_EQ(0, (long long)msStringByteLen((struct MsString*)result));
 
   const char nulLhs[] = {'a', '\0', 'b'};
   const char nulRhs[] = {'c', '\0', 'd'};
@@ -575,7 +595,7 @@ MS_TEST(vm, slowOperatorSemantics) {
       (struct MsObject*)msStringNew(&L->heap, nulLhs, sizeof(nulLhs)),
       (struct MsObject*)msStringNew(&L->heap, nulRhs, sizeof(nulRhs)));
   MS_ASSERT_TRUE(result != NULL);
-  MS_ASSERT_EQ(6, (long long)msStringLen((struct MsString*)result));
+  MS_ASSERT_EQ(6, (long long)msStringByteLen((struct MsString*)result));
   MS_ASSERT_EQ(0, memcmp(msStringData((struct MsString*)result), nulExpected, sizeof(nulExpected)));
 
   result = msObjectBinaryOp(L, MS_OP_FLOORDIV, msNewFloat(L, -7.0), msNewFloat(L, 2.0));
@@ -1835,6 +1855,377 @@ MS_TEST(vm, cFunctionCallReturnsAndPropagatesErrors) {
   msVmFixtureDestroy(&fixture);
 }
 
+static struct MsObject* msVmTestCallApiGCAddOne(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(1, argc);
+  if (argc != 1 || argv == NULL || argv[0] == NULL) {
+    msRaiseTypeError(L, "expected one int");
+    return NULL;
+  }
+  msGCCollect(L);
+  return msNewInt(L, msIntWordValue(argv[0]) + 1);
+}
+
+static void msVmTestAssertPublicCallRejected(MsState* L, struct MsObject* callable,
+    int64_t argc, struct MsObject** argv, size_t rootDepth) {
+  MS_ASSERT_TRUE(msCallObject(L, callable, argc, argv) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  msStateClearError(L);
+}
+
+MS_TEST(vm, publicCallRootsArgumentsAndRestoresDepth) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* validation = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "validation"), msVmTestCAddOne);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, validation));
+  struct MsObject* argument = msNewInt(L, 41);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, argument));
+  struct MsObject* function = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "collectingAddOne"), msVmTestCallApiGCAddOne);
+  msVmRootPop(L);
+
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* result = msCallObject(L, function, 1, &argument);
+  MS_ASSERT_TRUE(result != NULL);
+  MS_ASSERT_EQ(42, msIntWordValue(result));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+
+  MS_ASSERT_TRUE(msCallObject(NULL, validation, 0, NULL) == NULL);
+  MS_ASSERT_EQ(rootDepth + 1, L->gc.rootCount);
+  rootDepth = L->gc.rootCount;
+  msVmTestAssertPublicCallRejected(L, NULL, 0, NULL, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, -1, NULL, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, (int64_t)INT_MAX + 1, NULL, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, 1, NULL, rootDepth);
+  struct MsObject* nullArgument[] = {NULL};
+  msVmTestAssertPublicCallRejected(L, validation, 1, nullArgument, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, 0, NULL, rootDepth);
+
+  struct MsObject* nonCallable = msNewInt(L, 1);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, nonCallable));
+  rootDepth = L->gc.rootCount;
+  msVmTestAssertPublicCallRejected(L, nonCallable, 0, NULL, rootDepth);
+  MS_ASSERT_TRUE(msCallMethod(L, nonCallable, "missing", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  msStateClearError(L);
+
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicMethodRestoresRootDepth) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "class Counter {\n"
+      "    func increment(self) {\n"
+      "        return 42\n"
+      "    }\n"
+      "}\n"
+      "counter := Counter()\n"));
+  struct MsObject* counter = msGetGlobal(L, "counter");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* result = msCallMethod(L, counter, "increment", 0, NULL);
+  MS_ASSERT_TRUE(result != NULL);
+  MS_ASSERT_EQ(42, msIntWordValue(result));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+  MS_ASSERT_TRUE(msCallMethod(L, counter, "missing", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  MS_ASSERT_EQ(rootDepth + 1, L->gc.rootCount);
+  msStateClearError(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicMethodRootsArgumentsDuringLookup) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "class Counter {\n"
+      "    func increment(self, value) {\n"
+      "        return value + 1\n"
+      "    }\n"
+      "}\n"
+      "counter := Counter()\n"));
+  struct MsObject* counter = msGetGlobal(L, "counter");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+  struct MsObject* argument = msNewInt(L, 5000);
+  MS_ASSERT_TRUE(argument != NULL);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  struct MsObject* result = msCallMethod(L, counter, "increment", 1, &argument);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(result != NULL);
+  if (result != NULL) {
+    MS_ASSERT_EQ(5001, msIntWordValue(result));
+  }
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (result != NULL) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+    msVmRootPop(L);
+  }
+  msVmRootPop(L);
+  msVmTestCloseState(L);
+}
+
+static void msVmTestAssertPublicCallDepth(MsState* L, int frameCount, int stackTop, size_t rootDepth) {
+  MS_ASSERT_EQ(frameCount, L->main.frameCount);
+  MS_ASSERT_EQ(stackTop, L->main.stackTop);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+}
+
+MS_TEST(vm, publicCallErrorsRestoreDepthAndRecover) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "func fail() {\n"
+      "    assert(false)\n"
+      "}\n"
+      "func succeed() {\n"
+      "    return 42\n"
+      "}\n"
+      "class Counter {\n"
+      "    func fail(self) {\n"
+      "        assert(false)\n"
+      "    }\n"
+      "    func increment(self) {\n"
+      "        return 42\n"
+      "    }\n"
+      "}\n"
+      "counter := Counter()\n"));
+  struct MsObject* fail = msGetGlobal(L, "fail");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, fail));
+  struct MsObject* succeed = msGetGlobal(L, "succeed");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, succeed));
+  struct MsObject* counter = msGetGlobal(L, "counter");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+  struct MsObject* validation = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "validation"), msVmTestCAddOne);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, validation));
+
+  int entryFrames = L->main.frameCount;
+  int entryTop = L->main.stackTop;
+  size_t rootDepth = L->gc.rootCount;
+  MS_ASSERT_TRUE(msCallObject(L, fail, 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  msVmTestAssertPublicCallDepth(L, entryFrames, entryTop, rootDepth);
+  msStateClearError(L);
+
+  entryFrames = L->main.frameCount;
+  entryTop = L->main.stackTop;
+  MS_ASSERT_TRUE(msCallMethod(L, counter, "fail", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  msVmTestAssertPublicCallDepth(L, entryFrames, entryTop, rootDepth);
+  msStateClearError(L);
+
+  entryFrames = L->main.frameCount;
+  entryTop = L->main.stackTop;
+  MS_ASSERT_TRUE(msCallObject(L, validation, 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  msVmTestAssertPublicCallDepth(L, entryFrames, entryTop, rootDepth);
+  msStateClearError(L);
+
+  struct MsObject* directResult = msCallObject(L, succeed, 0, NULL);
+  MS_ASSERT_TRUE(directResult != NULL);
+  if (directResult != NULL) {
+    MS_ASSERT_EQ(42, msIntWordValue(directResult));
+  }
+  msVmTestAssertPublicCallDepth(L, entryFrames, entryTop, rootDepth);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, directResult));
+  ++rootDepth;
+
+  struct MsObject* boundResult = msCallMethod(L, counter, "increment", 0, NULL);
+  MS_ASSERT_TRUE(boundResult != NULL);
+  if (boundResult != NULL) {
+    MS_ASSERT_EQ(42, msIntWordValue(boundResult));
+  }
+  msVmTestAssertPublicCallDepth(L, entryFrames, entryTop, rootDepth);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, boundResult));
+
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmTestCloseState(L);
+}
+
+static const char msVmTestDirectAttrName[] = "attributeNameThatIsDefinitelyLongerThanInternLimit";
+static const char msVmTestDirectSetAttrName[] = "replacementAttributeNameThatIsDefinitelyLongerThanInternLimit";
+static const char msVmTestDirectMethodName[] = "methodNameThatIsDefinitelyLongerThanInternLimit";
+
+static struct MsObject* msVmTestDirectAttrInstance(MsState* L) {
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "class Counter {\n"
+      "    func __init__(self) {\n"
+      "        self.value = 41\n"
+      "        self.attributeNameThatIsDefinitelyLongerThanInternLimit = 77\n"
+      "    }\n"
+      "    func methodNameThatIsDefinitelyLongerThanInternLimit(self) {\n"
+      "        return self.value + 1\n"
+      "    }\n"
+      "}\n"
+      "counter := Counter()\n"));
+  struct MsObject* instance = msGetGlobal(L, "counter");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, instance));
+  msSetGlobal(L, "counter", msNewNil(L));
+  msSetGlobal(L, "Counter", msNewNil(L));
+  return instance;
+}
+
+MS_TEST(vm, publicGetAttrRootsGraphDuringBoundMethodCreation) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes + 1;
+
+  struct MsObject* bound = msGetAttr(L, counter, msVmTestDirectMethodName);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(bound != NULL);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (bound != NULL) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, bound));
+    struct MsObject* result = msCallObject(L, bound, 0, NULL);
+    MS_ASSERT_TRUE(result != NULL);
+    if (result != NULL) {
+      MS_ASSERT_EQ(42, msIntWordValue(result));
+    }
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+    msVmRootPop(L);
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicSetAttrRootsReceiverAndValue) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  struct MsObject* value = msNewInt(L, 5000);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, value));
+  msVmRootPop(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  msSetAttr(L, counter, msVmTestDirectSetAttrName, value);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (!msErrorOccurred(L)) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+    msGCCollect(L);
+    struct MsObject* stored = msGetAttr(L, counter, msVmTestDirectSetAttrName);
+    MS_ASSERT_TRUE(stored == value);
+    if (stored != NULL) {
+      MS_ASSERT_EQ(5000, msIntWordValue(stored));
+    }
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, stored));
+    msVmRootPop(L);
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicHasAttrRootsReceiverDuringNameAllocation) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  bool found = msHasAttr(L, counter, msVmTestDirectAttrName);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(found);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (found) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+    msGCCollect(L);
+    struct MsObject* stored = msGetAttr(L, counter, msVmTestDirectAttrName);
+    MS_ASSERT_TRUE(stored != NULL);
+    if (stored != NULL) {
+      MS_ASSERT_EQ(77, msIntWordValue(stored));
+    }
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, stored));
+    msVmRootPop(L);
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicDelAttrRootsReceiverDuringNameAllocation) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  msDelAttr(L, counter, msVmTestDirectAttrName);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (!msErrorOccurred(L)) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+    msGCCollect(L);
+    MS_ASSERT_TRUE(!msHasAttr(L, counter, msVmTestDirectAttrName));
+    MS_ASSERT_TRUE(!msErrorOccurred(L));
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
 MS_TEST(vm, keywordCallBindsScriptFunction) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -3071,12 +3462,18 @@ MS_TEST(vm, targetedAllocationFailuresSetOom) {
   MS_ASSERT_TRUE(msStateErrorMessage(L) == NULL);
   msStateClearError(L);
 
+  char longMessage[129];
+  memset(longMessage, 'e', 128);
+  longMessage[128] = '\0';
   for (int64_t failAfter = 0; failAfter <= 2; ++failAfter) {
+    size_t rootDepth = L->gc.rootCount;
     msMemSetFailAfter(failAfter);
-    msRaiseRuntimeError(L, "formatted %s", "failure");
+    msRaiseRuntimeError(L, "formatted %s", longMessage);
     msMemSetFailAfter(-1);
     MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+    MS_ASSERT_TRUE(L->error == NULL);
     MS_ASSERT_TRUE(msStateErrorMessage(L) == NULL);
+    MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
     msStateClearError(L);
   }
 
@@ -3362,6 +3759,7 @@ MS_TEST(vm, makeClassRejectsExtremeStaticCount) {
 
 static const MsTestCase msTestCases[] = {
   {"Vm.StateLifecycleGlobalsAndErrors", testvmstateLifecycleGlobalsAndErrors},
+  {"Vm.StateSizeAdditionChecksOverflow", testvmstateSizeAdditionChecksOverflow},
   {"Vm.ClassOpcodesRejectMalformedStacks", testvmclassOpcodesRejectMalformedStacks},
   {"Vm.ClassAllocationFailuresRestore", testvmclassAllocationFailuresRestore},
   {"Vm.ClassCInitializerErrorPropagates", testvmclassCInitializerErrorPropagates},
@@ -3405,6 +3803,14 @@ static const MsTestCase msTestCases[] = {
   {"Vm.ScriptFunctionCallReturns42", testvmscriptFunctionCallReturns42},
   {"Vm.NestedScriptCallsGrowFrameArray", testvmnestedScriptCallsGrowFrameArray},
   {"Vm.CFunctionCallReturnsAndPropagatesErrors", testvmcFunctionCallReturnsAndPropagatesErrors},
+  {"Vm.PublicCallRootsArgumentsAndRestoresDepth", testvmpublicCallRootsArgumentsAndRestoresDepth},
+  {"Vm.PublicMethodRestoresRootDepth", testvmpublicMethodRestoresRootDepth},
+  {"Vm.PublicMethodRootsArgumentsDuringLookup", testvmpublicMethodRootsArgumentsDuringLookup},
+  {"Vm.PublicCallErrorsRestoreDepthAndRecover", testvmpublicCallErrorsRestoreDepthAndRecover},
+  {"Vm.PublicHasAttrRootsReceiverDuringNameAllocation", testvmpublicHasAttrRootsReceiverDuringNameAllocation},
+  {"Vm.PublicSetAttrRootsReceiverAndValue", testvmpublicSetAttrRootsReceiverAndValue},
+  {"Vm.PublicDelAttrRootsReceiverDuringNameAllocation", testvmpublicDelAttrRootsReceiverDuringNameAllocation},
+  {"Vm.PublicGetAttrRootsGraphDuringBoundMethodCreation", testvmpublicGetAttrRootsGraphDuringBoundMethodCreation},
   {"Vm.KeywordCallBindsScriptFunction", testvmkeywordCallBindsScriptFunction},
   {"Vm.CKeywordCallArgvAndCountRestore", testvmcKeywordCallArgvAndCountRestore},
   {"Vm.CTailCallReturnsAndRestoresKeywordCount", testvmcTailCallReturnsAndRestoresKeywordCount},
