@@ -339,11 +339,20 @@ MS_TEST(gc, preservesCompositeContainerAndCallableGraph) {
   struct MsObject* list = msNewList(L, 0);
   struct MsObject* key = (struct MsObject*)msStringFromCStr(&L->heap, "items");
   MS_ASSERT_EQ(MS_OK, msDictSetValue(L, (struct MsDict*)dict, key, list));
+  struct MsObject* deletedKey = (struct MsObject*)msStringFromCStr(&L->heap, "deleted");
+  struct MsObject* deletedValue = msNewInt(L, 8401);
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, (struct MsDict*)dict, deletedKey, deletedValue));
+  MS_ASSERT_EQ(MS_OK, msDictDeleteKey(L, (struct MsDict*)dict, deletedKey));
   MS_ASSERT_EQ(MS_OK, msObjSetAttr(L, instance, msStringFromCStr(&L->heap, "storage"), dict));
   struct MsObject* bound = msNewBoundMethod(L, instance, function);
   MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, bound));
   MS_ASSERT_EQ(MS_OK, msGcRootPush(L, instance));
   MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  bool deletedSurvived = false;
+  for (struct MsObject* obj = L->gc.allObjects; obj != NULL; obj = obj->header.gcNext) {
+    deletedSurvived = deletedSurvived || obj == deletedValue;
+  }
+  MS_ASSERT_TRUE(!deletedSurvived);
   MS_ASSERT_EQ(8400, msIntWordValue(((struct MsFunction*)function)->defaults[0]));
   MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(constant));
   MS_ASSERT_TRUE(strcmp(msStringData(callableName), callableBytes) == 0);
@@ -408,6 +417,10 @@ MS_TEST(gc, vmRootWrappersUseExplicitRootStack) {
   msVmRootPop(L);
   msVmRootPop(L);
   MS_ASSERT_EQ(0, L->gc.rootCount);
+#ifdef NDEBUG
+  msVmRootPop(L);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
+#endif
   msCloseState(L);
 }
 

@@ -310,7 +310,8 @@ v0.1 只有单线程（任务 09 的主协程、无调度器），收集在分�
 - [x] 无终结器：`msObjFree` 确定性释放，脚本无可观测回收顺序；GC 不移动对象。
 - [x] `msGcRootPush` / `msGcRootPop` 严格 LIFO、允许 NULL 占位、扩容失败走统一 OOM 路径；与任务 18 的公开 `msRootPush` / `msRootPop` 语义对接。
 - [x] `msCloseState` 经 `msGcFreeAllObjects` + `msGcDestroy` 释放全部对象与 GC 自身数组，任务 02 分配统计归零。
-- [x] `tests/c/test_gc.c` 覆盖「测试方案」第 1 节全部清单项，`tests/ms/gc/` 五个脚本经 `python run_tests.py` 通过，任务 09–16 既有测试全数回归通过；构建产物只落在 `build/`。
+- [x] `tests/c/test_gc.c` 覆盖生命周期、登记、标记预算、根集、复合对象图、墓碑与循环垃圾、阈值、禁用、根栈增长和遍历中途 OOM；`tests/ms/gc/` 五个脚本经 `python run_tests.py` 通过，任务 09–16 既有测试全数回归通过；构建产物只落在 `build/`。
+- [ ] 空根栈 Pop 与非空链表 Destroy 的 Debug 死亡测试未以独立子进程实现；Release 空 Pop 防御返回已覆盖。
 - [x] Windows MSVC Debug/Release 构建通过，Debug `/RTC1` 下全部 GC 测试通过且无分配计数泄漏；无 TBD/TODO 占位；与任务 06/08 的接口假定（`msObjTraverse` / `msObjFree` / `msObjSize`、`struct MsCoroutine` 字段等）在实现时已对齐。
 - [ ] Linux/macOS Debug/Release 构建与测试（本机未验证）。
 - [ ] ASAN 构建与运行（本机未验证）。
