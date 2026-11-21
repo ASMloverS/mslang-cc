@@ -931,6 +931,52 @@ MS_TEST(object, dictSnapshotOomRestoresRootStack) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, dictSnapshotNestedRootGrowthOomRestoresBaseline) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsDict* dict = (struct MsDict*)msNewDict(L);
+  struct MsObject* key = (struct MsObject*)msStringFromCStr(&L->heap, "key");
+  struct MsObject* value = msNewInt(L, 42);
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, key, value));
+  struct MsString* itemsName = msStringFromCStr(&L->heap, "items");
+  struct MsObject* itemsMethod = msDictMethod(L, itemsName, true);
+  MS_ASSERT_TRUE(itemsMethod != NULL);
+  MsCFunction items = msAsCFunction(itemsMethod);
+  struct MsObject* argv[] = {(struct MsObject*)dict};
+
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, msNewNil(L)));
+  while (L->main.stackTop < L->main.stackCap - 1) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, msNewNil(L)));
+  }
+  int baseline = L->main.stackTop;
+  int initialCapacity = L->main.stackCap;
+  struct MsObject** initialStack = L->main.stack;
+  MS_ASSERT_EQ(initialCapacity - 1, baseline);
+
+  msMemSetFailAfter(4);
+  struct MsObject* snapshot = items(L, 1, argv);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(snapshot == NULL);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(baseline, L->main.stackTop);
+  MS_ASSERT_EQ(initialCapacity, L->main.stackCap);
+  MS_ASSERT_TRUE(L->main.stack == initialStack);
+  msStateClearError(L);
+
+  while (L->main.stackTop > 0) {
+    msVmRootPop(L);
+  }
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 MS_TEST(object, dictMethodCacheOomRetriesAndBoundMethod) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -1229,6 +1275,8 @@ static const MsTestCase msTestCases[] = {
   {"object.dictProbeVisitsAllSlots", testobjectdictProbeVisitsAllSlots},
   {"object.dictGrowthOomPreservesStorage", testobjectdictGrowthOomPreservesStorage},
   {"object.dictSnapshotOomRestoresRootStack", testobjectdictSnapshotOomRestoresRootStack},
+  {"object.dictSnapshotNestedRootGrowthOomRestoresBaseline",
+      testobjectdictSnapshotNestedRootGrowthOomRestoresBaseline},
   {"object.dictMethodCacheOomRetriesAndBoundMethod", testobjectdictMethodCacheOomRetriesAndBoundMethod},
   {"object.unhashableKeysSetErrors", testobjectunhashableKeysSetErrors},
   {"object.publicContainerApi", testobjectpublicContainerApi},
