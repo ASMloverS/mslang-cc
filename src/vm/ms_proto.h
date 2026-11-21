@@ -30,6 +30,8 @@ struct MsLineEntry {       // pc -> line map, sorted by pc, run-encoded
 
 struct MsProto {
   struct MsObjectHeader header; // internal MS_TYPE_PROTO; not linked into MsHeap
+  int refcount;                 // parent constant pools, functions, and active evaluations
+  uint64_t markGeneration;      // last GC generation that traversed this graph node
   uint32_t* code;           // instruction stream, msAlloc'd, codeLen entries
   struct MsObject** consts; // constant pool: numbers, strings, child protos
   int codeLen;
@@ -107,8 +109,11 @@ MsResult msProtoAddTryBlock(struct MsProtoBuilder* b, uint32_t pcStart, uint32_t
 // on failure the caller still owns the builder and must destroy it.
 MsResult msProtoBuild(struct MsProtoBuilder* b, struct MsProto** out);
 
-// Frees a proto's arrays and the struct itself, recursively freeing child
-// protos. Does NOT free heap constants or name/sourceFile (owned by heap/GC).
+// Retains a heap Proto shared by function objects and parent constant pools.
+struct MsProto* msProtoRef(struct MsProto* proto);
+
+// Releases one Proto reference. The last reference frees its arrays and the
+// struct, releasing child Proto references but not GC-managed constants.
 void msProtoFree(struct MsProto* proto);
 
 // Binary-searches the line table; returns 0 when the table is empty.

@@ -155,6 +155,9 @@ MsResult msEvalFile(MsState* L, const char* path) {
   msProtoFree(proto);
   if (!rooted) {
     msGcEnable(L);
+    if (msStateErrorResult(L) != MS_OK) {
+      result = msStateErrorResult(L);
+    }
   }
   return result;
 }

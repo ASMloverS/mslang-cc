@@ -19,7 +19,7 @@ struct MsObject* msNewFunction(MsState* L, struct MsProto* proto) {
     L->errorResult = MS_ERROR_OOM;
     return NULL;
   }
-  function->proto = proto;
+  function->proto = msProtoRef(proto);
   function->upvalues = NULL;
   function->upvalueCount = 0;
   function->defaults = NULL;
@@ -236,4 +236,6 @@ void msFunctionReleaseStorage(struct MsFunction* fn) {
   msFree(fn->upvalues);
   fn->upvalues = NULL;
   fn->upvalueCount = 0;
+  msProtoFree(fn->proto);
+  fn->proto = NULL;
 }

@@ -4,12 +4,19 @@
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
 #include "ms_test.h"
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
+
+static struct MsObject* msTestGcCFunction(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_UNUSED(argc);
+  MS_UNUSED(argv);
+  return msNewNil(L);
+}
 
 MS_TEST(gc, initAndRegisterObjects) {
   msMemResetStats();
@@ -69,6 +76,26 @@ MS_TEST(gc, marksNestedGraphWithBudget) {
   MS_ASSERT_TRUE(done);
   MS_ASSERT_EQ(MS_OK, msGcMarkObject(&L->gc, outer));
   MS_ASSERT_EQ(MS_OK, msGcMarkObject(&L->gc, NULL));
+  msCloseState(L);
+}
+
+MS_TEST(gc, protoMarkingIsIdempotentPerCollection) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
+  MS_ASSERT_EQ(MS_OK, msGcMarkObject(&L->gc, (struct MsObject*)proto));
+  MS_ASSERT_EQ(MS_OK, msGcMarkObject(&L->gc, (struct MsObject*)proto));
+  MS_ASSERT_EQ(1, L->gc.markStackCount);
+  bool done = false;
+  MS_ASSERT_EQ(MS_OK, msGcMarkStep(L, 1, &done));
+  MS_ASSERT_TRUE(done);
+  msProtoFree(proto);
   msCloseState(L);
 }
 
@@ -169,6 +196,7 @@ MS_TEST(gc, preservesCallFrameProtoUpvalueAndScratchRoots) {
   struct MsProto* proto = msAlloc(sizeof(*proto));
   memset(proto, 0, sizeof(*proto));
   proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
   proto->consts = msAlloc(sizeof(*proto->consts));
   proto->consts[0] = constant;
   proto->constsLen = 1;
@@ -208,6 +236,7 @@ MS_TEST(gc, activeFrameKeepsFunctionOwnerAlive) {
   struct MsProto* proto = msAlloc(sizeof(*proto));
   memset(proto, 0, sizeof(*proto));
   proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
   proto->upvalueCount = 1;
   struct MsObject* function = msNewFunction(L, proto);
   struct MsUpvalue* upvalue = msAlloc(sizeof(*upvalue));
@@ -257,6 +286,7 @@ MS_TEST(gc, unreachableClosureKeepsOpenUpvalueUntilClose) {
   struct MsProto* proto = msAlloc(sizeof(*proto));
   memset(proto, 0, sizeof(*proto));
   proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
   proto->upvalueCount = 1;
   struct MsObject* function = msNewFunction(L, proto);
   struct MsUpvalue** upvalues = msAlloc(sizeof(*upvalues));
@@ -268,6 +298,96 @@ MS_TEST(gc, unreachableClosureKeepsOpenUpvalueUntilClose) {
   msUpvalueClose(&L->main, L->main.stack);
   MS_ASSERT_TRUE(L->main.openUpvalues == NULL);
   L->main.stackTop = 0;
+  msProtoFree(proto);
+  msCloseState(L);
+}
+
+MS_TEST(gc, preservesCompositeContainerAndCallableGraph) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  char constantBytes[41];
+  memset(constantBytes, 'c', 40);
+  constantBytes[40] = '\0';
+  struct MsObject* constant = (struct MsObject*)msStringNew(&L->heap, constantBytes, 40);
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
+  proto->consts = msAlloc(sizeof(*proto->consts));
+  proto->consts[0] = constant;
+  proto->constsLen = 1;
+  proto->defaultCount = 1;
+  struct MsObject* function = msNewFunction(L, proto);
+  struct MsObject** defaults = msAlloc(sizeof(*defaults));
+  defaults[0] = msNewInt(L, 8400);
+  msFunctionAttachDefaults((struct MsFunction*)function, defaults, 1);
+  char callableBytes[41];
+  memset(callableBytes, 'f', 40);
+  callableBytes[40] = '\0';
+  struct MsString* callableName = msStringNew(&L->heap, callableBytes, 40);
+  struct MsObject* cFunction = msNewCFunction(L, callableName, msTestGcCFunction);
+  struct MsObject* klass = msNewClass(L, msStringFromCStr(&L->heap, "GcGraph"));
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, (struct MsClass*)klass,
+      msStringFromCStr(&L->heap, "keep"), function));
+  MS_ASSERT_EQ(MS_OK, msClassAddStatic(L, (struct MsClass*)klass,
+      msStringFromCStr(&L->heap, "callback"), cFunction));
+  struct MsObject* instance = msNewInstance(L, (struct MsClass*)klass);
+  struct MsObject* dict = msNewDict(L);
+  struct MsObject* list = msNewList(L, 0);
+  struct MsObject* key = (struct MsObject*)msStringFromCStr(&L->heap, "items");
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, (struct MsDict*)dict, key, list));
+  MS_ASSERT_EQ(MS_OK, msObjSetAttr(L, instance, msStringFromCStr(&L->heap, "storage"), dict));
+  struct MsObject* bound = msNewBoundMethod(L, instance, function);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, bound));
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, instance));
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_EQ(8400, msIntWordValue(((struct MsFunction*)function)->defaults[0]));
+  MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(constant));
+  MS_ASSERT_TRUE(strcmp(msStringData(callableName), callableBytes) == 0);
+  MS_ASSERT_TRUE(msClassFindMethod((struct MsClass*)klass,
+      msStringFromCStr(&L->heap, "keep")) == function);
+  MS_ASSERT_TRUE(msDictGetValue(L, (struct MsDict*)dict, key) == list);
+  MS_ASSERT_TRUE(((struct MsBoundMethod*)bound)->receiver == instance);
+  msGcRootPop(L);
+  msProtoFree(proto);
+  msCloseState(L);
+}
+
+MS_TEST(gc, externalCallArgsSurviveBindingCollection) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
+  proto->localCount = 1;
+  proto->stackSize = 1;
+  proto->hasVarArgs = true;
+  struct MsObject* argv[] = {msNewInt(L, 8300), msNewInt(L, 8301)};
+  L->gc.thresholdBytes = L->gc.allocBytes;
+  MS_ASSERT_EQ(MS_OK, msVmPushFrame(L, &L->main, proto, 2, argv));
+  bool foundFirst = false;
+  bool foundSecond = false;
+  for (struct MsObject* obj = L->gc.allObjects; obj != NULL; obj = obj->header.gcNext) {
+    foundFirst = foundFirst || obj == argv[0];
+    foundSecond = foundSecond || obj == argv[1];
+  }
+  MS_ASSERT_TRUE(foundFirst);
+  MS_ASSERT_TRUE(foundSecond);
+  if (foundFirst && foundSecond) {
+    struct MsList* packed = (struct MsList*)L->main.stack[1];
+    MS_ASSERT_TRUE(packed->items[0] == argv[0]);
+    MS_ASSERT_TRUE(packed->items[1] == argv[1]);
+    MS_ASSERT_EQ(8300, msIntWordValue(packed->items[0]));
+    MS_ASSERT_EQ(8301, msIntWordValue(packed->items[1]));
+  }
+  L->main.frameCount = 0;
   msProtoFree(proto);
   msCloseState(L);
 }
@@ -346,9 +466,15 @@ MS_TEST(gc, markingOomDoesNotSweepAndCanRetry) {
     return;
   }
   struct MsObject* list = msNewList(L, 0);
-  struct MsObject* child = msNewInt(L, 9200);
-  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, child));
+  struct MsObject* child = NULL;
+  for (int i = 0; i < 400; ++i) {
+    child = msNewInt(L, 9200 + i);
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, child));
+  }
   MS_ASSERT_EQ(MS_OK, msGcRootPush(L, list));
+  L->gc.markStack = msRealloc(L->gc.markStack, 256 * sizeof(*L->gc.markStack));
+  MS_ASSERT_TRUE(L->gc.markStack != NULL);
+  L->gc.markStackCapacity = 256;
   struct MsGcStats before;
   msGcGetStats(L, &before);
   msMemSetFailAfter(0);
@@ -360,7 +486,7 @@ MS_TEST(gc, markingOomDoesNotSweepAndCanRetry) {
   msStateClearError(L);
   MS_ASSERT_EQ(MS_OK, msGcCollect(L));
   MS_ASSERT_EQ(before.collectCount + 1, L->gc.collectCount);
-  MS_ASSERT_EQ(9200, msIntWordValue(child));
+  MS_ASSERT_EQ(9599, msIntWordValue(child));
   msGcRootPop(L);
   msCloseState(L);
 }
@@ -383,6 +509,46 @@ MS_TEST(gc, containerGrowthAccountsAuxiliaryBytes) {
   MS_ASSERT_EQ(beforeInsert + 8 * (sizeof(struct MsDictEntry) + sizeof(int32_t)), L->gc.allocBytes);
   MS_ASSERT_EQ(0, L->gc.collectCount);
   MS_ASSERT_TRUE(beforeDict >= beforeList);
+  msCloseState(L);
+}
+
+MS_TEST(gc, functionsSurviveAcrossEvaluations) {
+  const char* definePath = "gc_define_function_test.ms";
+  const char* callPath = "gc_call_function_test.ms";
+  FILE* file = fopen(definePath, "wb");
+  MS_ASSERT_TRUE(file != NULL);
+  if (file == NULL) {
+    return;
+  }
+  fputs("func keep(value) { return value + 1 }\n", file);
+  fclose(file);
+  FILE* callFile = fopen(callPath, "wb");
+  MS_ASSERT_TRUE(callFile != NULL);
+  if (callFile == NULL) {
+    remove(definePath);
+    return;
+  }
+  fputs("assert(keep(41) == 42)\n", callFile);
+  fclose(callFile);
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    remove(definePath);
+    remove(callPath);
+    return;
+  }
+  MS_ASSERT_EQ(MS_OK, msEvalFile(L, definePath));
+  char bytes[41];
+  memset(bytes, 'r', 40);
+  for (int i = 0; i < 512; ++i) {
+    MS_ASSERT_TRUE(msStringNew(&L->heap, bytes, 40) != NULL);
+  }
+  L->gc.thresholdBytes = 0;
+  MsResult result = msEvalFile(L, callPath);
+  remove(definePath);
+  remove(callPath);
+  MS_ASSERT_EQ(MS_OK, result);
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
   msCloseState(L);
 }
 
@@ -428,16 +594,20 @@ MS_TEST(gc, compilationProtectsConstantsUnderPressure) {
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
   {"gc.marksNestedGraphWithBudget", testgcmarksNestedGraphWithBudget},
+  {"gc.protoMarkingIsIdempotentPerCollection", testgcprotoMarkingIsIdempotentPerCollection},
   {"gc.cyclicGraphMarkingTerminates", testgccyclicGraphMarkingTerminates},
   {"gc.collectsOnlyUnreachableObjects", testgccollectsOnlyUnreachableObjects},
   {"gc.preservesCallFrameProtoUpvalueAndScratchRoots", testgcpreservesCallFrameProtoUpvalueAndScratchRoots},
   {"gc.activeFrameKeepsFunctionOwnerAlive", testgcactiveFrameKeepsFunctionOwnerAlive},
   {"gc.unreachableClosureKeepsOpenUpvalueUntilClose", testgcunreachableClosureKeepsOpenUpvalueUntilClose},
+  {"gc.preservesCompositeContainerAndCallableGraph", testgcpreservesCompositeContainerAndCallableGraph},
+  {"gc.externalCallArgsSurviveBindingCollection", testgcexternalCallArgsSurviveBindingCollection},
   {"gc.vmRootWrappersUseExplicitRootStack", testgcvmRootWrappersUseExplicitRootStack},
   {"gc.automaticTriggerAndNestedDisable", testgcautomaticTriggerAndNestedDisable},
   {"gc.rootGrowthOomRestoresState", testgcrootGrowthOomRestoresState},
   {"gc.markingOomDoesNotSweepAndCanRetry", testgcmarkingOomDoesNotSweepAndCanRetry},
   {"gc.containerGrowthAccountsAuxiliaryBytes", testgccontainerGrowthAccountsAuxiliaryBytes},
+  {"gc.functionsSurviveAcrossEvaluations", testgcfunctionsSurviveAcrossEvaluations},
   {"gc.compilationProtectsConstantsUnderPressure", testgccompilationProtectsConstantsUnderPressure},
 };
 

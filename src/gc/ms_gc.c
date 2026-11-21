@@ -9,7 +9,10 @@
 
 void msGcInit(struct MsGc* gc) {
   MS_ASSERT(gc != NULL);
-  *gc = (struct MsGc){.thresholdBytes = MS_GC_DEFAULT_THRESHOLD_BYTES};
+  *gc = (struct MsGc){
+    .thresholdBytes = MS_GC_DEFAULT_THRESHOLD_BYTES,
+    .markGeneration = 1,
+  };
 }
 
 void msGcDestroy(struct MsGc* gc) {
@@ -17,7 +20,10 @@ void msGcDestroy(struct MsGc* gc) {
   MS_ASSERT(gc->allObjects == NULL);
   msFree(gc->markStack);
   msFree(gc->roots);
-  *gc = (struct MsGc){.thresholdBytes = MS_GC_DEFAULT_THRESHOLD_BYTES};
+  *gc = (struct MsGc){
+    .thresholdBytes = MS_GC_DEFAULT_THRESHOLD_BYTES,
+    .markGeneration = 1,
+  };
 }
 
 void msGcFreeAllObjects(MsState* L) {
@@ -76,7 +82,11 @@ MsResult msGcMarkObject(struct MsGc* gc, struct MsObject* obj) {
   if (obj == NULL) {
     return MS_OK;
   }
-  if (obj->header.tag != MS_TYPE_PROTO && obj->header.markColor != MS_GC_WHITE) {
+  bool isProto = obj->header.tag == MS_TYPE_PROTO;
+  if (isProto && ((struct MsProto*)obj)->markGeneration == gc->markGeneration) {
+    return MS_OK;
+  }
+  if (!isProto && obj->header.markColor != MS_GC_WHITE) {
     return MS_OK;
   }
   if (gc->markStackCount == gc->markStackCapacity) {
@@ -84,6 +94,9 @@ MsResult msGcMarkObject(struct MsGc* gc, struct MsObject* obj) {
     if (result != MS_OK) {
       return result;
     }
+  }
+  if (isProto) {
+    ((struct MsProto*)obj)->markGeneration = gc->markGeneration;
   }
   obj->header.markColor = MS_GC_BLACK;
   gc->markStack[gc->markStackCount++] = obj;
@@ -208,6 +221,7 @@ void msGcSweep(MsState* L) {
 
 MsResult msGcCollect(MsState* L) {
   MS_ASSERT(L != NULL);
+  ++L->gc.markGeneration;
   for (struct MsObject* obj = L->gc.allObjects; obj != NULL; obj = obj->header.gcNext) {
     obj->header.markColor = MS_GC_WHITE;
   }
@@ -252,6 +266,9 @@ MsResult msGcRootPush(MsState* L, struct MsObject* obj) {
 
 void msGcRootPop(MsState* L) {
   MS_ASSERT(L != NULL && L->gc.rootCount > 0);
+  if (L == NULL || L->gc.rootCount == 0) {
+    return;
+  }
   L->gc.roots[--L->gc.rootCount] = NULL;
 }
 

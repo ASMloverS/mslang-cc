@@ -140,6 +140,30 @@ void msVmRootPop(MsState* L) {
   msGcRootPop(L);
 }
 
+static void msVmRootRestore(MsState* L, size_t rootCount) {
+  while (L->gc.rootCount > rootCount) {
+    msGcRootPop(L);
+  }
+}
+
+static MsResult msVmRootCallArgs(MsState* L, const struct MsCallArgs* args) {
+  size_t rootCount = L->gc.rootCount;
+  for (int i = 0; i < args->posLen; ++i) {
+    if (msGcRootPush(L, args->pos[i]) != MS_OK) {
+      msVmRootRestore(L, rootCount);
+      return MS_ERROR_OOM;
+    }
+  }
+  for (int i = 0; i < args->kwLen; ++i) {
+    if (msGcRootPush(L, (struct MsObject*)args->kwNames[i]) != MS_OK
+        || msGcRootPush(L, args->kwValues[i]) != MS_OK) {
+      msVmRootRestore(L, rootCount);
+      return MS_ERROR_OOM;
+    }
+  }
+  return MS_OK;
+}
+
 static MsResult msVmEnsureFrames(MsState* L, struct MsCoroutine* co, int needed) {
   if (needed < 0 || needed > MS_VM_FRAMES_MAX) {
     return msVmRuntimeError(L, "call stack overflow");
@@ -226,10 +250,17 @@ static MsResult msVmInvokeCFunction(MsState* L, MsCFunction function,
     argv[args->posLen + 2 * i] = (struct MsObject*)args->kwNames[i];
     argv[args->posLen + 2 * i + 1] = args->kwValues[i];
   }
+  size_t rootCount = L->gc.rootCount;
+  MsResult rootResult = msVmRootCallArgs(L, args);
+  if (rootResult != MS_OK) {
+    msFree(argv);
+    return rootResult;
+  }
   int64_t oldKeywordCount = L->cKeywordCount;
   L->cKeywordCount = args->kwLen;
   *out = function(L, callbackArgc, argv);
   L->cKeywordCount = oldKeywordCount;
+  msVmRootRestore(L, rootCount);
   msFree(argv);
   return MS_OK;
 }
@@ -305,9 +336,14 @@ static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
   if (result != MS_OK) {
     return result;
   }
-  co->scratchLen = boundCount;
-  result = msFunctionBindArgs(L, function, args, co->scratch);
-  co->scratchLen = 0;
+  size_t rootCount = L->gc.rootCount;
+  result = msVmRootCallArgs(L, args);
+  if (result == MS_OK) {
+    co->scratchLen = boundCount;
+    result = msFunctionBindArgs(L, function, args, co->scratch);
+    co->scratchLen = 0;
+  }
+  msVmRootRestore(L, rootCount);
   if (result != MS_OK) {
     return result;
   }
@@ -383,9 +419,14 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   }
   struct MsCallArgs boundArgs = *args;
   boundArgs.pos = argv;
-  co->scratchLen = boundCount;
-  result = msFunctionBindArgs(L, function, &boundArgs, co->scratch);
-  co->scratchLen = 0;
+  size_t rootCount = L->gc.rootCount;
+  result = msVmRootCallArgs(L, &boundArgs);
+  if (result == MS_OK) {
+    co->scratchLen = boundCount;
+    result = msFunctionBindArgs(L, function, &boundArgs, co->scratch);
+    co->scratchLen = 0;
+  }
+  msVmRootRestore(L, rootCount);
   if (result != MS_OK) {
     return result;
   }

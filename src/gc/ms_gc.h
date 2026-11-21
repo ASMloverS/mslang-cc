@@ -41,6 +41,7 @@ struct MsGc {
   size_t lastLiveBytes;
   int disableCount;
   uint64_t collectCount;
+  uint64_t markGeneration;
 };
 
 void msGcInit(struct MsGc* gc);
