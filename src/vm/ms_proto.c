@@ -5,6 +5,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_list.h"
 #include "object/ms_object.h"
 
 #define MS_PROTO_INITIAL_CAP 8
@@ -102,7 +103,26 @@ static bool msProtoConstEquals(const struct MsObject* a, const struct MsObject* 
       return false;
     }
   }
-  return msObjectValueEquals(a, b);
+  if (a->header.tag == MS_TYPE_DICT) {
+    return a == b;
+  }
+  if (a->header.tag == MS_TYPE_LIST) {
+    if (a == b) {
+      return true;
+    }
+    const struct MsList* left = (const struct MsList*)a;
+    const struct MsList* right = (const struct MsList*)b;
+    if (left->len != right->len) {
+      return false;
+    }
+    for (int64_t i = 0; i < left->len; ++i) {
+      if (!msProtoConstEquals(left->items[i], right->items[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return msObjectValueEquals(NULL, a, b);
 }
 
 static void msProtoReleaseContents(struct MsProto* proto) {
@@ -134,10 +154,9 @@ int msProtoAddConst(struct MsProtoBuilder* b, struct MsObject* value) {
     b->error = MS_ERROR_SYNTAX;
     return -1;
   }
-  // Value dedup per the constant-pool contract, gated on the tag:
-  // 05-bytecode-proto shares slots only for same-type constants, so int 1 and
-  // float 1.0 never merge (their runtime types differ). Signed zeroes also
-  // remain distinct so the pool preserves their signs.
+  // State-free dedup per the constant-pool contract: scalars use value
+  // equality, dicts use identity, and lists recurse with dict identity. The
+  // tag gate keeps int 1 and float 1.0 separate; signed zeroes keep their signs.
   for (int i = 0; i < b->proto.constsLen; ++i) {
     if (msProtoConstEquals(b->proto.consts[i], value)) {
       return i;

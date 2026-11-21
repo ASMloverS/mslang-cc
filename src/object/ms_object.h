@@ -127,12 +127,13 @@ static inline MsTypeTag msObjectTag(const struct MsObject* obj) {
 struct MsType* msHeapType(struct MsHeap* heap, MsTypeTag tag);     // &heap->types[tag]
 const char* msTypeTagName(MsTypeTag tag);                          // static name table
 
-// Value equality per 02-types section 6. Signature fixed by task 05's assumption.
-bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b);
+// Runtime value equality per 02-types section 6. L propagates nested dict
+// lookup errors and must be non-NULL when comparing containers.
+bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsObject* b);
 
 // Hash consistent with msObjectValueEquals: equal values hash equal.
-// Hashable scalars plus class/instance identity hashes; other tags MS_ASSERT in debug.
-uint32_t msObjectHash(const struct MsObject* obj);
+// Returns false and sets TypeError for unsupported tags.
+bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out);
 
 // Truthiness per 02-types section 2: nil, false, numeric zero and empty
 // strings, lists and dicts are falsy. Heap objects of other tags are truthy.

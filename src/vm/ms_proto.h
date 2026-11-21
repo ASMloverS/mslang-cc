@@ -82,10 +82,11 @@ void msProtoSetLine(struct MsProtoBuilder* b, uint32_t line);
 // pc must address an MS_OPFMT_SAX instruction.
 MsResult msProtoPatchSAx(struct MsProtoBuilder* b, int pc, int32_t sax);
 
-// Adds a constant with value dedup (msObjectValueEquals, gated on the type
-// tag: equal same-type constants share one entry, so int 1 and float 1.0 stay
-// in separate slots); returns the pool index, or -1 (sticky MS_ERROR_OOM, or
-// MS_ERROR_SYNTAX for a proto value or when the pool exceeds 65536 entries).
+// Adds a constant with state-free dedup: scalars and strings compare by value,
+// dicts by identity, and lists recursively with those same rules. The type tag
+// gate keeps int 1 and float 1.0 separate; signed zeroes keep their signs.
+// Returns the pool index, or -1 (sticky MS_ERROR_OOM, or MS_ERROR_SYNTAX for a
+// proto value or when the pool exceeds 65536 entries).
 // value must be non-NULL; child protos must use msProtoAddProto.
 int msProtoAddConst(struct MsProtoBuilder* b, struct MsObject* value);
 

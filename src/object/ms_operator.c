@@ -273,7 +273,10 @@ struct MsObject* msObjectBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs,
     return msObjectStringBinaryOp(L, op, lhs, rhs);
   }
   if (op == MS_OP_EQ || op == MS_OP_NE) {
-    bool equal = msObjectValueEquals(lhs, rhs);
+    bool equal = msObjectValueEquals(L, lhs, rhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return NULL;
+    }
     return msNewBool(L, op == MS_OP_EQ ? equal : !equal);
   }
   if (msObjectTag(lhs) == MS_TYPE_INT && msObjectTag(rhs) == MS_TYPE_INT) {

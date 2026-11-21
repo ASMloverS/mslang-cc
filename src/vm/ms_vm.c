@@ -880,8 +880,25 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
     return MS_OK;
   }
   if (op == MS_OP_EQ || op == MS_OP_NE) {
-    bool equal = lhs == rhs || msObjectValueEquals(lhs, rhs);
+    bool equal = lhs == rhs || msObjectValueEquals(L, lhs, rhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return msVmPropagatedErrorAt(L, frame);
+    }
     *out = op == MS_OP_EQ ? equal : !equal;
+    return MS_OK;
+  }
+  if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_LIST) {
+    *out = msListContains(L, (struct MsList*)rhs, lhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return msVmPropagatedErrorAt(L, frame);
+    }
+    return MS_OK;
+  }
+  if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_DICT) {
+    *out = msDictContainsKey(L, (struct MsDict*)rhs, lhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return msVmPropagatedErrorAt(L, frame);
+    }
     return MS_OK;
   }
 
@@ -1186,9 +1203,9 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         for (int i = 0; i < count; i += isDict ? 2 : 1) {
           if (isDict) {
-            result = msDictSet(L, (struct MsDict*)container, co->stack[base + i], co->stack[base + i + 1]);
+            result = msDictSetValue(L, (struct MsDict*)container, co->stack[base + i], co->stack[base + i + 1]);
           } else {
-            result = msListAppend(L, (struct MsList*)container, co->stack[base + i]);
+            result = msListAppendValue(L, (struct MsList*)container, co->stack[base + i]);
           }
           if (result != MS_OK) {
             result = msVmPropagatedErrorAt(L, frame);
@@ -1200,6 +1217,102 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         co->stackTop = base;
         co->stack[co->stackTop++] = container;
+        break;
+      }
+      case MS_OP_INDEX:
+      case MS_OP_SET_INDEX:
+      case MS_OP_DEL_INDEX:
+      case MS_OP_APPEND: {
+        MsOpCode op = msOpDecodeOp(instr);
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        int appendDepth = msOpDecodeA(instr);
+        if (op == MS_OP_APPEND
+            && (appendDepth < 1 || co->stackTop - evaluationBase < appendDepth + 1)) {
+          result = msVmErrorAt(L, frame, "invalid append depth");
+          break;
+        }
+        int required = op == MS_OP_APPEND ? appendDepth + 1 : op == MS_OP_SET_INDEX ? 3 : 2;
+        if (co->stackTop - evaluationBase < required) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
+          break;
+        }
+        struct MsObject* target = co->stack[co->stackTop - required];
+        if (op != MS_OP_APPEND && msObjectTag(target) == MS_TYPE_DICT) {
+          struct MsDict* dict = (struct MsDict*)target;
+          struct MsObject* key = co->stack[co->stackTop - required + 1];
+          if (op == MS_OP_INDEX) {
+            struct MsObject* value = msDictGetValue(L, dict, key);
+            if (value == NULL) {
+              if (msStateErrorResult(L) == MS_OK) {
+                msRaiseRuntimeError(L, "KeyError");
+              }
+              result = msVmPropagatedErrorAt(L, frame);
+              break;
+            }
+            co->stack[co->stackTop - 2] = value;
+            --co->stackTop;
+          } else if (op == MS_OP_SET_INDEX) {
+            result = msDictSetValue(L, dict, key, co->stack[co->stackTop - 1]);
+            if (result == MS_OK) {
+              co->stackTop -= 3;
+            }
+          } else {
+            result = msDictDeleteKey(L, dict, key);
+            if (result == MS_OK) {
+              co->stackTop -= 2;
+            }
+          }
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+          }
+          break;
+        }
+        if (msObjectTag(target) != MS_TYPE_LIST) {
+          msRaiseTypeError(L, "list operation requires a list target");
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        struct MsList* list = (struct MsList*)target;
+        if (op == MS_OP_APPEND) {
+          result = msListAppendValue(L, list, co->stack[co->stackTop - 1]);
+          if (result == MS_OK) {
+            --co->stackTop;
+          } else {
+            result = msVmPropagatedErrorAt(L, frame);
+          }
+          break;
+        }
+        struct MsObject* indexObject = co->stack[co->stackTop - required + 1];
+        if (msObjectTag(indexObject) != MS_TYPE_INT) {
+          msRaiseTypeError(L, "list indices must be int");
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        int64_t index = msIntWordValue(indexObject);
+        if (op == MS_OP_INDEX) {
+          struct MsObject* value = msListGetValue(L, list, index);
+          if (value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stack[co->stackTop - 2] = value;
+          --co->stackTop;
+          break;
+        }
+        if (op == MS_OP_SET_INDEX) {
+          result = msListSetValue(L, list, index, co->stack[co->stackTop - 1]);
+          if (result == MS_OK) {
+            co->stackTop -= 3;
+          }
+        } else {
+          result = msListDelete(L, list, index);
+          if (result == MS_OK) {
+            co->stackTop -= 2;
+          }
+        }
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+        }
         break;
       }
       case MS_OP_UNPACK: {
@@ -1247,7 +1360,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             co->stack[sourceIndex + 1 + i] = value;
             co->stackTop = sourceIndex + i + 2;
             for (int64_t j = 0; j < middleLen; ++j) {
-              result = msListAppend(L, (struct MsList*)value, list->items[star + j]);
+              result = msListAppendValue(L, (struct MsList*)value, list->items[star + j]);
               if (result != MS_OK) {
                 result = msVmPropagatedErrorAt(L, frame);
                 break;

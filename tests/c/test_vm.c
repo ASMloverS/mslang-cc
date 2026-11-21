@@ -421,11 +421,9 @@ MS_TEST(vm, functionBindArgsKwArgAllocationFailuresPropagate) {
       }
       if (failAfter == 2 && slots[0] != NULL) {
         struct MsDict* dict = (struct MsDict*)slots[0];
-        MS_ASSERT_EQ(1, msDictLen(dict));
-        if (msDictLen(dict) == 1) {
-          MS_ASSERT_TRUE(dict->entries[0].key == (struct MsObject*)kwNames[0]);
-          MS_ASSERT_TRUE(dict->entries[0].value == kwValues[0]);
-        }
+        MS_ASSERT_EQ(0, msDictLen(dict));
+        MS_ASSERT_TRUE(dict->entries == NULL);
+        MS_ASSERT_TRUE(dict->indices == NULL);
       }
     } else {
       MS_ASSERT_EQ(MS_OK, result);
@@ -1867,7 +1865,7 @@ MS_TEST(vm, keywordCallBindsScriptFunction) {
   MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 22)));
   struct MsObject* namesObject = msNewList(fixture.L, 1);
   struct MsList* names = (struct MsList*)namesObject;
-  MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, names,
       (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second")));
   MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, namesObject));
   MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
@@ -1924,9 +1922,9 @@ static void msVmFixtureInitCKeywordCall(struct MsVmFixture* fixture, MsCFunction
   }
   struct MsObject* namesObject = msNewList(fixture->L, 2);
   struct MsList* names = (struct MsList*)namesObject;
-  MS_ASSERT_EQ(MS_OK, msListAppend(fixture->L, names,
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture->L, names,
       (struct MsObject*)msStringFromCStr(&fixture->L->heap, "first")));
-  MS_ASSERT_EQ(MS_OK, msListAppend(fixture->L, names,
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture->L, names,
       (struct MsObject*)msStringFromCStr(&fixture->L->heap, "second")));
   MS_ASSERT_EQ(5, msProtoAddConst(&fixture->builder, namesObject));
   MS_ASSERT_EQ(5, msProtoEmitABC(&fixture->builder, MS_OP_CALL_KW, 2, 5));
@@ -2039,7 +2037,7 @@ static MsResult msVmTestRunNestedCCall(MsState* L, bool withKeywords, struct MsO
   if (withKeywords) {
     MS_ASSERT_EQ(2, msProtoAddConst(&builder, msNewInt(L, 42)));
     struct MsObject* namesObject = msNewList(L, 1);
-    MS_ASSERT_EQ(MS_OK, msListAppend(L, (struct MsList*)namesObject,
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)namesObject,
         (struct MsObject*)msStringFromCStr(&L->heap, "value")));
     MS_ASSERT_EQ(3, msProtoAddConst(&builder, namesObject));
     MS_ASSERT_EQ(2, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 2));
@@ -2092,7 +2090,7 @@ MS_TEST(vm, nestedCCallsRestoreKeywordCount) {
   MS_ASSERT_EQ(1, msProtoAddConst(&builder, msNewInt(L, 1)));
   MS_ASSERT_EQ(2, msProtoAddConst(&builder, msNewInt(L, 2)));
   struct MsObject* namesObject = msNewList(L, 1);
-  MS_ASSERT_EQ(MS_OK, msListAppend(L, (struct MsList*)namesObject,
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)namesObject,
       (struct MsObject*)msStringFromCStr(&L->heap, "value")));
   MS_ASSERT_EQ(3, msProtoAddConst(&builder, namesObject));
   MS_ASSERT_EQ(0, msProtoEmitABC(&builder, MS_OP_LOAD_CONST, 0, 0));
@@ -2152,7 +2150,7 @@ static struct MsProto* msVmTestReentryNestedProto(MsState* L, struct MsProto** c
   for (int i = 0; i < 8; ++i) {
     char name[16];
     snprintf(name, sizeof(name), "key%d", i);
-    MS_ASSERT_EQ(MS_OK, msListAppend(L, (struct MsList*)namesObject,
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)namesObject,
         (struct MsObject*)msStringFromCStr(&L->heap, name)));
   }
   MS_ASSERT_EQ(2, msProtoAddConst(&builder, namesObject));
@@ -2239,7 +2237,7 @@ MS_TEST(vm, cCallsKeepArgvStableAcrossSameCoroutineReentry) {
       struct MsList* names = (struct MsList*)namesObject;
       const char* nameText[] = {"alpha", "beta", "gamma"};
       for (int i = 0; i < 3; ++i) {
-        MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+        MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, names,
             (struct MsObject*)msStringFromCStr(&fixture.L->heap, nameText[i])));
         struct MsObject* value = msVmFixtureTestInt(&fixture, 33 + 11 * i);
         MS_ASSERT_EQ(i + 4, msProtoAddConst(&fixture.builder, value));
@@ -2269,7 +2267,7 @@ MS_TEST(vm, cCallsKeepArgvStableAcrossSameCoroutineReentry) {
   }
 }
 
-MS_TEST(vm, keywordCallSecondDictInsertionOomRestores) {
+MS_TEST(vm, keywordCallDictStorageOomRestores) {
   const int64_t failurePoints[] = {5, 6};
   for (int i = 0; i < 2; ++i) {
     struct MsVmFixture fixture;
@@ -2289,9 +2287,9 @@ MS_TEST(vm, keywordCallSecondDictInsertionOomRestores) {
     MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, second));
     struct MsObject* namesObject = msNewList(fixture.L, 2);
     struct MsList* names = (struct MsList*)namesObject;
-    MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, names,
         (struct MsObject*)msStringFromCStr(&fixture.L->heap, "first")));
-    MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, names,
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, names,
         (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second")));
     MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, namesObject));
     MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
@@ -2313,11 +2311,9 @@ MS_TEST(vm, keywordCallSecondDictInsertionOomRestores) {
         struct MsDict* dict = (struct MsDict*)fixture.co.scratch[0];
         MS_ASSERT_TRUE(dict != NULL);
         if (dict != NULL) {
-          MS_ASSERT_EQ(1, msDictLen(dict));
-          if (msDictLen(dict) == 1) {
-            MS_ASSERT_TRUE(dict->entries[0].key == names->items[0]);
-            MS_ASSERT_TRUE(dict->entries[0].value == first);
-          }
+          MS_ASSERT_EQ(0, msDictLen(dict));
+          MS_ASSERT_TRUE(dict->entries == NULL);
+          MS_ASSERT_TRUE(dict->indices == NULL);
         }
       }
     } else {
@@ -2349,12 +2345,12 @@ MS_TEST(vm, keywordAndTailCallsRejectMalformedTablesAndUnderflow) {
       } else {
         namesObject = msNewList(fixture.L, kind == 2 ? 2 : 1);
         if (kind == 1) {
-          MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, (struct MsList*)namesObject,
+          MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, (struct MsList*)namesObject,
               msVmFixtureTestInt(&fixture, 0)));
         } else {
-          MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, (struct MsList*)namesObject,
+          MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, (struct MsList*)namesObject,
               (struct MsObject*)msStringFromCStr(&fixture.L->heap, "first")));
-          MS_ASSERT_EQ(MS_OK, msListAppend(fixture.L, (struct MsList*)namesObject,
+          MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, (struct MsList*)namesObject,
               (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second")));
         }
       }
@@ -2495,6 +2491,162 @@ MS_TEST(vm, multiReturnBuildsList) {
   msVmFixtureDestroy(&fixture);
 }
 
+MS_TEST(vm, indexOperationsRejectInvalidOperandsAndRestore) {
+  const MsOpCode ops[] = {MS_OP_INDEX, MS_OP_SET_INDEX, MS_OP_DEL_INDEX};
+  const char* expected[] = {
+    "evaluation stack underflow", "list operation requires a list target", "list indices must be int"
+  };
+  for (size_t opIndex = 0; opIndex < sizeof(ops) / sizeof(ops[0]); ++opIndex) {
+    for (int kind = 0; kind < 3; ++kind) {
+      struct MsVmFixture fixture;
+      msVmFixtureInit(&fixture);
+      MsOpCode op = ops[opIndex];
+      int opPc = 0;
+      if (kind != 0) {
+        struct MsObject* target = kind == 1
+            ? msVmFixtureTestInt(&fixture, 42)
+            : msNewList(fixture.L, 0);
+        struct MsObject* index = kind == 2 ? msNewNil(fixture.L) : msVmFixtureTestInt(&fixture, 0);
+        MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, target));
+        MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, index));
+        MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+        MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+        opPc = 2;
+        if (op == MS_OP_SET_INDEX) {
+          MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
+          MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+          opPc = 3;
+        }
+      }
+      MS_ASSERT_EQ(opPc, msProtoEmitABC(&fixture.builder, op, 0, 0));
+      MS_ASSERT_EQ(opPc + 1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+      msVmFixtureRun(&fixture);
+      MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+      MS_ASSERT_TRUE(fixture.result == NULL);
+      const char* errorMessage = msStateErrorMessage(fixture.L);
+      MS_ASSERT_TRUE(errorMessage != NULL);
+      if (errorMessage != NULL) {
+        MS_ASSERT_TRUE(strstr(errorMessage, expected[kind]) != NULL);
+      }
+      MS_ASSERT_EQ(0, fixture.co.frameCount);
+      MS_ASSERT_EQ(0, fixture.co.stackTop);
+      msVmFixtureDestroy(&fixture);
+    }
+  }
+}
+
+MS_TEST(vm, buildContainersRecoverAfterUnderflow) {
+  const MsOpCode ops[] = {MS_OP_BUILD_LIST, MS_OP_BUILD_DICT};
+  for (size_t opIndex = 0; opIndex < sizeof(ops) / sizeof(ops[0]); ++opIndex) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MsOpCode op = ops[opIndex];
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, op, 1, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack underflow") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+
+    msStateClearError(fixture.L);
+    msProtoFree(fixture.proto);
+    fixture.proto = NULL;
+    msProtoBuilderDestroy(&fixture.builder);
+    msVmTestCallProtoBuilderInit(fixture.L, &fixture.builder, 8);
+    int count = op == MS_OP_BUILD_DICT ? 2 : 1;
+    for (int i = 0; i < count; ++i) {
+      struct MsObject* value = i == 0 && op == MS_OP_BUILD_DICT
+          ? (struct MsObject*)msStringFromCStr(&fixture.L->heap, "key")
+          : msVmFixtureTestInt(&fixture, 42);
+      MS_ASSERT_EQ(i, msProtoAddConst(&fixture.builder, value));
+      MS_ASSERT_EQ(i, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, (uint16_t)i));
+    }
+    MS_ASSERT_EQ(count, msProtoEmitABC(&fixture.builder, op, 1, 0));
+    MS_ASSERT_EQ(count + 1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_OK, fixture.status);
+    MS_ASSERT_TRUE(fixture.result != NULL);
+    if (fixture.result != NULL) {
+      MS_ASSERT_EQ(op == MS_OP_BUILD_DICT ? MS_TYPE_DICT : MS_TYPE_LIST, msObjectTag(fixture.result));
+      int64_t length = op == MS_OP_BUILD_DICT
+          ? msDictLen((struct MsDict*)fixture.result)
+          : msListLen((struct MsList*)fixture.result);
+      MS_ASSERT_EQ(1, length);
+    }
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, appendExtendsList) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_LIST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, 1, 0));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_TRUE(fixture.result != NULL);
+  if (fixture.result != NULL && msObjectTag(fixture.result) == MS_TYPE_LIST) {
+    struct MsList* list = (struct MsList*)fixture.result;
+    MS_ASSERT_EQ(1, msListLen(list));
+    MS_ASSERT_EQ(7, msIntWordValue(list->items[0]));
+  } else {
+    MS_ASSERT_TRUE(false);
+  }
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, appendUsesDepthTwoTarget) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* list = msNewList(fixture.L, 0);
+  struct MsObject* sentinel = msVmFixtureTestInt(&fixture, 99);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, list));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, sentinel));
+  MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, 2, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == sentinel);
+  MS_ASSERT_EQ(1, msListLen((struct MsList*)list));
+  if (msListLen((struct MsList*)list) == 1) {
+    MS_ASSERT_EQ(7, msIntWordValue(((struct MsList*)list)->items[0]));
+  }
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, appendRejectsInvalidDepth) {
+  for (int depth = 0; depth <= 2; depth += 2) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewList(fixture.L, 0)));
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 7)));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_APPEND, (uint8_t)depth, 0));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    const char* errorMessage = msStateErrorMessage(fixture.L);
+    MS_ASSERT_TRUE(errorMessage != NULL);
+    if (errorMessage != NULL) {
+      MS_ASSERT_TRUE(strstr(errorMessage, "invalid append depth") != NULL);
+    }
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
 MS_TEST(vm, tailCallReusesCurrentFrame) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -2579,7 +2731,7 @@ static void msVmFixtureInitTailBindingCall(struct MsVmFixture* fixture, bool wit
     MS_ASSERT_EQ(i + 1, msProtoEmitABC(&fixture->builder, MS_OP_LOAD_CONST, 0, (uint16_t)(i + 1)));
   }
   struct MsObject* namesObject = msNewList(fixture->L, 1);
-  MS_ASSERT_EQ(MS_OK, msListAppend(fixture->L, (struct MsList*)namesObject,
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture->L, (struct MsList*)namesObject,
       (struct MsObject*)msStringFromCStr(&fixture->L->heap, "other")));
   int namesIndex = valueCount + 1;
   MS_ASSERT_EQ(namesIndex, msProtoAddConst(&fixture->builder, namesObject));
@@ -2656,7 +2808,7 @@ MS_TEST(vm, tailCallAllocationFailuresRestore) {
       MS_ASSERT_TRUE(fixture.result == NULL);
       MS_ASSERT_EQ(0, fixture.co.stackTop);
     }
-    if (failAfter == 7) {
+    if (failAfter == 8) {
       sawPostBindingStackOom = true;
       MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
       MS_ASSERT_EQ(64, fixture.co.stackCap);
@@ -3259,12 +3411,17 @@ static const MsTestCase msTestCases[] = {
   {"Vm.CKeywordCallArgvOomRestores", testvmcKeywordCallArgvOomRestores},
   {"Vm.NestedCCallsRestoreKeywordCount", testvmnestedCCallsRestoreKeywordCount},
   {"Vm.CCallsKeepArgvStableAcrossSameCoroutineReentry", testvmcCallsKeepArgvStableAcrossSameCoroutineReentry},
-  {"Vm.KeywordCallSecondDictInsertionOomRestores", testvmkeywordCallSecondDictInsertionOomRestores},
+  {"Vm.KeywordCallDictStorageOomRestores", testvmkeywordCallDictStorageOomRestores},
   {"Vm.KeywordAndTailCallsRejectMalformedTablesAndUnderflow",
     testvmkeywordAndTailCallsRejectMalformedTablesAndUnderflow},
   {"Vm.CallValidationReportsLocationAndRestores", testvmcallValidationReportsLocationAndRestores},
   {"Vm.CallRejectsUnsupportedFunctionKinds", testvmcallRejectsUnsupportedFunctionKinds},
   {"Vm.MultiReturnBuildsList", testvmmultiReturnBuildsList},
+  {"Vm.IndexOperationsRejectInvalidOperandsAndRestore", testvmindexOperationsRejectInvalidOperandsAndRestore},
+  {"Vm.BuildContainersRecoverAfterUnderflow", testvmbuildContainersRecoverAfterUnderflow},
+  {"Vm.AppendExtendsList", testvmappendExtendsList},
+  {"Vm.AppendUsesDepthTwoTarget", testvmappendUsesDepthTwoTarget},
+  {"Vm.AppendRejectsInvalidDepth", testvmappendRejectsInvalidDepth},
   {"Vm.TailCallReusesCurrentFrame", testvmtailCallReusesCurrentFrame},
   {"Vm.TailCallBindsDefaultsVarArgsAndKwArgs", testvmtailCallBindsDefaultsVarArgsAndKwArgs},
   {"Vm.TailCallAllocationFailuresRestore", testvmtailCallAllocationFailuresRestore},
