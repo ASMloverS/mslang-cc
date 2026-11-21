@@ -2,46 +2,10 @@
 
 #include <string.h>
 
-#include <mslang/container.h>
-
 #include "core/ms_memory.h"
-#include "object/ms_dict.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
-
-struct MsObject* msNewList(MsState* L, int64_t capacity) {
-  if (L == NULL) {
-    return NULL;
-  }
-  if (capacity < 0) {
-    msRaiseValueError(L, "list capacity must be non-negative");
-    return NULL;
-  }
-  if ((uint64_t)capacity > SIZE_MAX / sizeof(struct MsObject*)) {
-    msStateSetOom(L);
-    return NULL;
-  }
-  struct MsList* list = (struct MsList*)msObjectAlloc(&L->heap, MS_TYPE_LIST, sizeof(struct MsList));
-  if (list == NULL) {
-    msStateSetOom(L);
-    return NULL;
-  }
-  list->items = NULL;
-  list->len = 0;
-  list->capacity = 0;
-  if (capacity > 0) {
-    list->items = (struct MsObject**)msAlloc((size_t)capacity * sizeof(*list->items));
-    if (list->items == NULL) {
-      msObjectFree(&L->heap, (struct MsObject*)list);
-      msStateSetOom(L);
-      return NULL;
-    }
-    list->capacity = capacity;
-    msGcAccountAlloc(&L->gc, (size_t)capacity * sizeof(*list->items));
-  }
-  return (struct MsObject*)list;
-}
 
 MsResult msListAppendValue(MsState* L, struct MsList* list, struct MsObject* value) {
   MS_ASSERT(list != NULL);
@@ -294,68 +258,6 @@ MsResult msListDelete(MsState* L, struct MsList* list, int64_t index) {
   --list->len;
   list->items[list->len] = NULL;
   return MS_OK;
-}
-
-int64_t msLen(MsState* L, MsObject* container) {
-  if (L == NULL) {
-    return -1;
-  }
-  if (container == NULL) {
-    msRaiseTypeError(L, "msLen() requires a container");
-    return -1;
-  }
-  switch (msObjectTag(container)) {
-    case MS_TYPE_STRING:
-      return msStringByteLen((struct MsString*)container);
-    case MS_TYPE_LIST:
-      return msListLen((struct MsList*)container);
-    case MS_TYPE_DICT:
-      return msDictLen((struct MsDict*)container);
-    default:
-      msRaiseTypeError(L, "msLen() requires a string, list, or dict");
-      return -1;
-  }
-}
-
-MsObject* msListGet(MsState* L, MsObject* list, int64_t index) {
-  if (L == NULL) {
-    return NULL;
-  }
-  if (list == NULL || msObjectTag(list) != MS_TYPE_LIST) {
-    msRaiseTypeError(L, "msListGet() requires a list");
-    return NULL;
-  }
-  return msListGetValue(L, (struct MsList*)list, index);
-}
-
-void msListSet(MsState* L, MsObject* list, int64_t index, MsObject* value) {
-  if (L == NULL) {
-    return;
-  }
-  if (list == NULL || msObjectTag(list) != MS_TYPE_LIST) {
-    msRaiseTypeError(L, "msListSet() requires a list");
-    return;
-  }
-  if (value == NULL) {
-    msRaiseTypeError(L, "msListSet() value must not be null");
-    return;
-  }
-  (void)msListSetValue(L, (struct MsList*)list, index, value);
-}
-
-void msListAppend(MsState* L, MsObject* list, MsObject* value) {
-  if (L == NULL) {
-    return;
-  }
-  if (list == NULL || msObjectTag(list) != MS_TYPE_LIST) {
-    msRaiseTypeError(L, "msListAppend() requires a list");
-    return;
-  }
-  if (value == NULL) {
-    msRaiseTypeError(L, "msListAppend() value must not be null");
-    return;
-  }
-  (void)msListAppendValue(L, (struct MsList*)list, value);
 }
 
 void msListReleaseStorage(struct MsList* list) {

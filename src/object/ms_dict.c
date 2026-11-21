@@ -2,8 +2,6 @@
 
 #include <string.h>
 
-#include <mslang/container.h>
-
 #include "core/ms_memory.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
@@ -112,24 +110,6 @@ static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
   dict->mask = newMask;
   msGcAccountAlloc(&L->gc, (size_t)newSize * (sizeof(*entries) + sizeof(*indices)));
   return MS_OK;
-}
-
-struct MsObject* msNewDict(MsState* L) {
-  if (L == NULL) {
-    return NULL;
-  }
-  struct MsDict* dict = (struct MsDict*)msObjectAlloc(&L->heap, MS_TYPE_DICT, sizeof(struct MsDict));
-  if (dict == NULL) {
-    msStateSetOom(L);
-    return NULL;
-  }
-  dict->entries = NULL;
-  dict->entriesLen = 0;
-  dict->used = 0;
-  dict->fill = 0;
-  dict->indices = NULL;
-  dict->mask = -1;
-  return (struct MsObject*)dict;
 }
 
 MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value) {
@@ -500,74 +480,6 @@ struct MsObject* msDictMethod(MsState* L, struct MsString* name, bool create) {
     return method;
   }
   return NULL;
-}
-
-MsObject* msDictGet(MsState* L, MsObject* dict, MsObject* key) {
-  if (L == NULL) {
-    return NULL;
-  }
-  if (dict == NULL || msObjectTag(dict) != MS_TYPE_DICT) {
-    msRaiseTypeError(L, "msDictGet() requires a dict");
-    return NULL;
-  }
-  if (key == NULL) {
-    msRaiseTypeError(L, "msDictGet() key must not be null");
-    return NULL;
-  }
-  struct MsObject* value = msDictGetValue(L, (struct MsDict*)dict, key);
-  if (value != NULL) {
-    return value;
-  }
-  return msStateErrorResult(L) == MS_OK ? msNewNil(L) : NULL;
-}
-
-void msDictSet(MsState* L, MsObject* dict, MsObject* key, MsObject* value) {
-  if (L == NULL) {
-    return;
-  }
-  if (dict == NULL || msObjectTag(dict) != MS_TYPE_DICT) {
-    msRaiseTypeError(L, "msDictSet() requires a dict");
-    return;
-  }
-  if (key == NULL) {
-    msRaiseTypeError(L, "msDictSet() key must not be null");
-    return;
-  }
-  if (value == NULL) {
-    msRaiseTypeError(L, "msDictSet() value must not be null");
-    return;
-  }
-  (void)msDictSetValue(L, (struct MsDict*)dict, key, value);
-}
-
-bool msDictContains(MsState* L, MsObject* dict, MsObject* key) {
-  if (L == NULL) {
-    return false;
-  }
-  if (dict == NULL || msObjectTag(dict) != MS_TYPE_DICT) {
-    msRaiseTypeError(L, "msDictContains() requires a dict");
-    return false;
-  }
-  if (key == NULL) {
-    msRaiseTypeError(L, "msDictContains() key must not be null");
-    return false;
-  }
-  return msDictContainsKey(L, (struct MsDict*)dict, key);
-}
-
-void msDictDelete(MsState* L, MsObject* dict, MsObject* key) {
-  if (L == NULL) {
-    return;
-  }
-  if (dict == NULL || msObjectTag(dict) != MS_TYPE_DICT) {
-    msRaiseTypeError(L, "msDictDelete() requires a dict");
-    return;
-  }
-  if (key == NULL) {
-    msRaiseTypeError(L, "msDictDelete() key must not be null");
-    return;
-  }
-  (void)msDictDeleteKey(L, (struct MsDict*)dict, key);
 }
 
 void msDictReleaseStorage(struct MsDict* dict) {

@@ -39,7 +39,9 @@ function(mslang_apply_asan target)
 endfunction()
 
 add_library(mslang ${MSLANG_LIBRARY_TYPE}
+    src/api/ms_container.c
     src/api/ms_gc.c
+    src/api/ms_object.c
     src/api/ms_state.c
     src/compiler/ms_compiler.c
     src/compiler/ms_scope.c

@@ -136,16 +136,6 @@ MsObject* msErrorGet(MsState* L) {
   return (struct MsObject*)error;
 }
 
-const char* msAsCString(MsState* L, MsObject* obj) {
-  if (L == NULL || obj == NULL || msObjectTag(obj) != MS_TYPE_STRING) {
-    if (L != NULL) {
-      msRaiseTypeError(L, "msAsCString() requires a string");
-    }
-    return NULL;
-  }
-  return msStringData((struct MsString*)obj);
-}
-
 void msRaiseRuntimeError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
@@ -189,27 +179,3 @@ void msRaiseOSError(MsState* L, int sysErrno, const char* fmt, ...) {
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma warning(pop)
 #endif
-
-struct MsObject* msNewNil(MsState* L) {
-  return msHeapNil(&L->heap);
-}
-
-struct MsObject* msNewBool(MsState* L, bool value) {
-  return msHeapBool(&L->heap, value);
-}
-
-struct MsObject* msNewInt(MsState* L, int64_t value) {
-  struct MsObject* object = (struct MsObject*)msIntNew(&L->heap, value);
-  if (object == NULL) {
-    msStateSetOom(L);
-  }
-  return object;
-}
-
-struct MsObject* msNewFloat(MsState* L, double value) {
-  struct MsObject* object = (struct MsObject*)msFloatNew(&L->heap, value);
-  if (object == NULL) {
-    msStateSetOom(L);
-  }
-  return object;
-}

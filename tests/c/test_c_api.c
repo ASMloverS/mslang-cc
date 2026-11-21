@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include <mslang/mslang.h>
@@ -50,10 +51,311 @@ MS_TEST(cApi, syntaxAndRuntimeResults) {
   msCloseState(L);
 }
 
+MS_TEST(cApi, scalarValues) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+
+  MsObject* nil = msNewNil(L);
+  MsObject* falseValue = msNewBool(L, false);
+  MsObject* trueValue = msNewBool(L, true);
+  MS_ASSERT_EQ(MS_TYPE_NIL, msTypeOf(nil));
+  MS_ASSERT_EQ(MS_TYPE_NIL, msTypeOf(NULL));
+  MS_ASSERT_EQ(MS_TYPE_BOOL, msTypeOf(falseValue));
+  MS_ASSERT_EQ(MS_TYPE_BOOL, msTypeOf(trueValue));
+  MS_ASSERT_TRUE(msIsNil(nil));
+  MS_ASSERT_TRUE(msIsNil(NULL));
+  MS_ASSERT_TRUE(!msIsNil(falseValue));
+  MS_ASSERT_TRUE(!msAsBool(L, nil));
+  MS_ASSERT_TRUE(!msAsBool(L, falseValue));
+  MS_ASSERT_TRUE(msAsBool(L, trueValue));
+
+  MsObject* integer = msNewInt(L, 5000);
+  MS_ASSERT_TRUE(integer != NULL);
+  msRootPush(L, integer);
+  MsObject* floating = msNewFloat(L, 3.75);
+  MS_ASSERT_TRUE(floating != NULL);
+  msRootPush(L, floating);
+  MsObject* string = msNewString(L, "truth");
+  MS_ASSERT_TRUE(string != NULL);
+  msRootPush(L, string);
+
+  MS_ASSERT_EQ(MS_TYPE_INT, msTypeOf(integer));
+  MS_ASSERT_EQ(MS_TYPE_FLOAT, msTypeOf(floating));
+  MS_ASSERT_EQ(MS_TYPE_STR, msTypeOf(string));
+  MS_ASSERT_EQ(5000, msAsInt(L, integer));
+  MS_ASSERT_TRUE(msAsFloat(L, integer) == 5000.0);
+  MS_ASSERT_EQ(3, msAsInt(L, floating));
+  MS_ASSERT_TRUE(msAsFloat(L, floating) == 3.75);
+  MS_ASSERT_TRUE(msAsBool(L, integer));
+  MS_ASSERT_TRUE(msAsBool(L, floating));
+  MS_ASSERT_TRUE(msAsBool(L, string));
+  MS_ASSERT_EQ(5, msStringLen(string));
+  MS_ASSERT_EQ(0, msStringLen(integer));
+  MS_ASSERT_EQ(0, msStringLen(NULL));
+  MS_ASSERT_TRUE(strcmp(msAsCString(L, string), "truth") == 0);
+
+  MsObject* zeroInt = msNewInt(L, 0);
+  msRootPush(L, zeroInt);
+  MsObject* zeroFloat = msNewFloat(L, 0.0);
+  MS_ASSERT_TRUE(zeroFloat != NULL);
+  msRootPush(L, zeroFloat);
+  MsObject* emptyString = msNewString(L, "");
+  MS_ASSERT_TRUE(emptyString != NULL);
+  msRootPush(L, emptyString);
+  MS_ASSERT_TRUE(!msAsBool(L, zeroInt));
+  MS_ASSERT_TRUE(!msAsBool(L, zeroFloat));
+  MS_ASSERT_TRUE(!msAsBool(L, emptyString));
+
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+}
+
+static void msTestAssertFloatIntRejected(MsState* L, double value) {
+  MsObject* object = msNewFloat(L, value);
+  MS_ASSERT_TRUE(object != NULL);
+  msRootPush(L, object);
+  MS_ASSERT_EQ(0, msAsInt(L, object));
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msRootPop(L);
+}
+
+MS_TEST(cApi, conversionFailuresAndBounds) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+
+  MsObject* integer = msNewInt(L, 7);
+  msRootPush(L, integer);
+  MS_ASSERT_TRUE(msAsCString(L, integer) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  MsObject* string = msNewString(L, "7");
+  MS_ASSERT_TRUE(string != NULL);
+  msRootPush(L, string);
+  MS_ASSERT_EQ(0, msAsInt(L, string));
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MS_ASSERT_TRUE(msAsFloat(L, string) == 0.0);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MS_ASSERT_TRUE(!msAsBool(L, NULL));
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msAsFloat(L, NULL) == 0.0);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+
+  MsObject* negative = msNewFloat(L, -3.75);
+  MS_ASSERT_TRUE(negative != NULL);
+  msRootPush(L, negative);
+  MS_ASSERT_EQ(-3, msAsInt(L, negative));
+  msRootPop(L);
+
+  MsObject* minimum = msNewFloat(L, -9223372036854775808.0);
+  MS_ASSERT_TRUE(minimum != NULL);
+  msRootPush(L, minimum);
+  MS_ASSERT_EQ(INT64_MIN, msAsInt(L, minimum));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msRootPop(L);
+
+  MsObject* belowMaximum = msNewFloat(L, 9223372036854774784.0);
+  MS_ASSERT_TRUE(belowMaximum != NULL);
+  msRootPush(L, belowMaximum);
+  MS_ASSERT_EQ(9223372036854774784LL, msAsInt(L, belowMaximum));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msRootPop(L);
+
+  msTestAssertFloatIntRejected(L, 9223372036854775808.0);
+  msTestAssertFloatIntRejected(L, -9223372036854777856.0);
+  msTestAssertFloatIntRejected(L, NAN);
+  msTestAssertFloatIntRejected(L, INFINITY);
+  msTestAssertFloatIntRejected(L, -INFINITY);
+
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+}
+
+MS_TEST(cApi, stringsAndConcatenation) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+
+  MsObject* text = msNewStringN(L, "a\0b", 3);
+  MS_ASSERT_TRUE(text != NULL);
+  MS_ASSERT_EQ(MS_TYPE_STR, msTypeOf(text));
+  MS_ASSERT_EQ(3, msStringLen(text));
+  MS_ASSERT_EQ(3, msLen(L, text));
+  msRootPush(L, text);
+  MsObject* suffix = msNewString(L, "c");
+  MS_ASSERT_TRUE(suffix != NULL);
+  msRootPush(L, suffix);
+  MsObject* joined = msStrConcat(L, text, suffix);
+  MS_ASSERT_TRUE(joined != NULL);
+  msRootPush(L, joined);
+  MS_ASSERT_EQ(4, msStringLen(joined));
+  MS_ASSERT_EQ(4, msLen(L, joined));
+  MS_ASSERT_TRUE(memcmp(msAsCString(L, joined), "a\0bc", 4) == 0);
+  MS_ASSERT_TRUE(msAsCString(L, joined)[4] == '\0');
+
+  MsObject* integer = msNewInt(L, 1);
+  msRootPush(L, integer);
+  MS_ASSERT_TRUE(msStrConcat(L, text, integer) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MS_ASSERT_TRUE(msStrConcat(L, NULL, suffix) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+}
+
+MS_TEST(cApi, listOperations) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+
+  MsObject* list = msNewList(L, 0);
+  MS_ASSERT_TRUE(list != NULL);
+  msRootPush(L, list);
+  MS_ASSERT_EQ(MS_TYPE_LIST, msTypeOf(list));
+  MS_ASSERT_EQ(0, msLen(L, list));
+  MS_ASSERT_TRUE(!msAsBool(L, list));
+
+  MsObject* one = msNewInt(L, 1);
+  msRootPush(L, one);
+  msListAppend(L, list, one);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MsObject* two = msNewInt(L, 2);
+  msRootPush(L, two);
+  msListAppend(L, list, two);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MsObject* three = msNewInt(L, 3);
+  msRootPush(L, three);
+  msListSet(L, list, -1, three);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MsObject* four = msNewInt(L, 4);
+  msRootPush(L, four);
+  msListAppend(L, list, four);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  MS_ASSERT_EQ(3, msLen(L, list));
+  MS_ASSERT_TRUE(msAsBool(L, list));
+  MS_ASSERT_EQ(1, msAsInt(L, msListGet(L, list, 0)));
+  MS_ASSERT_EQ(3, msAsInt(L, msListGet(L, list, 1)));
+  MS_ASSERT_EQ(4, msAsInt(L, msListGet(L, list, 2)));
+  MS_ASSERT_EQ(4, msAsInt(L, msListGet(L, list, -1)));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  MS_ASSERT_TRUE(msListGet(L, list, 3) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msListGet(L, one, 0) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msListSet(L, one, 0, two);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  msListAppend(L, one, two);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+}
+
+MS_TEST(cApi, dictOperations) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+
+  MsObject* dict = msNewDict(L);
+  MS_ASSERT_TRUE(dict != NULL);
+  msRootPush(L, dict);
+  MS_ASSERT_EQ(MS_TYPE_DICT, msTypeOf(dict));
+  MS_ASSERT_EQ(0, msLen(L, dict));
+  MS_ASSERT_TRUE(!msAsBool(L, dict));
+
+  MsObject* key = msNewString(L, "answer");
+  MS_ASSERT_TRUE(key != NULL);
+  msRootPush(L, key);
+  MsObject* value = msNewInt(L, 42);
+  msRootPush(L, value);
+  msDictSet(L, dict, key, value);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MS_ASSERT_TRUE(msDictContains(L, dict, key));
+  MS_ASSERT_EQ(42, msAsInt(L, msDictGet(L, dict, key)));
+  MS_ASSERT_EQ(1, msLen(L, dict));
+  MS_ASSERT_TRUE(msAsBool(L, dict));
+
+  MsObject* missing = msNewString(L, "missing");
+  MS_ASSERT_TRUE(missing != NULL);
+  msRootPush(L, missing);
+  MS_ASSERT_TRUE(!msDictContains(L, dict, missing));
+  MsObject* absent = msDictGet(L, dict, missing);
+  MS_ASSERT_TRUE(msIsNil(absent));
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  msDictDelete(L, dict, key);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  MS_ASSERT_TRUE(!msDictContains(L, dict, key));
+  MS_ASSERT_TRUE(msIsNil(msDictGet(L, dict, key)));
+  MS_ASSERT_EQ(0, msLen(L, dict));
+  msDictDelete(L, dict, key);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+
+  MsObject* listKey = msNewList(L, 0);
+  MS_ASSERT_TRUE(listKey != NULL);
+  msRootPush(L, listKey);
+  MS_ASSERT_TRUE(!msDictContains(L, dict, listKey));
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msDictGet(L, value, key) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+}
+
+MS_TEST(cApi, callableAndClassTypeTags) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "func f() { return nil }\n"
+      "class C { func m(self) { return nil } }\n"
+      "instance := C()\n"
+      "bound := instance.m\n"
+      "intClass := type(1)\n"));
+  MS_ASSERT_EQ(MS_TYPE_FUNCTION, msTypeOf(msGetGlobal(L, "f")));
+  MS_ASSERT_EQ(MS_TYPE_C_FUNCTION, msTypeOf(msGetGlobal(L, "print")));
+  MS_ASSERT_EQ(MS_TYPE_CLASS, msTypeOf(msGetGlobal(L, "C")));
+  MS_ASSERT_EQ(MS_TYPE_CLASS, msTypeOf(msGetGlobal(L, "intClass")));
+  MS_ASSERT_EQ(MS_TYPE_INSTANCE, msTypeOf(msGetGlobal(L, "instance")));
+  MS_ASSERT_EQ(MS_TYPE_FUNCTION, msTypeOf(msGetGlobal(L, "bound")));
+  msCloseState(L);
+}
+
 MS_TEST(cApi, nullArguments) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalString(NULL, ""));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(NULL, "", "null.ms"));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalFile(NULL, "null.ms"));
+  MS_ASSERT_TRUE(msNewNil(NULL) == NULL);
+  MS_ASSERT_TRUE(msNewBool(NULL, true) == NULL);
+  MS_ASSERT_TRUE(msNewInt(NULL, 1) == NULL);
+  MS_ASSERT_TRUE(msNewFloat(NULL, 1.0) == NULL);
+  MS_ASSERT_TRUE(msNewString(NULL, "text") == NULL);
+  MS_ASSERT_TRUE(msNewStringN(NULL, "text", 4) == NULL);
+  MS_ASSERT_TRUE(msNewList(NULL, 0) == NULL);
+  MS_ASSERT_TRUE(msNewDict(NULL) == NULL);
 
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -77,6 +379,12 @@ static const MsTestCase msTestCases[] = {
   {"cApi.publicSurfaceAndLifecycle", testcApipublicSurfaceAndLifecycle},
   {"cApi.evalAndGlobals", testcApievalAndGlobals},
   {"cApi.syntaxAndRuntimeResults", testcApisyntaxAndRuntimeResults},
+  {"cApi.scalarValues", testcApiscalarValues},
+  {"cApi.conversionFailuresAndBounds", testcApiconversionFailuresAndBounds},
+  {"cApi.stringsAndConcatenation", testcApistringsAndConcatenation},
+  {"cApi.listOperations", testcApilistOperations},
+  {"cApi.dictOperations", testcApidictOperations},
+  {"cApi.callableAndClassTypeTags", testcApicallableAndClassTypeTags},
   {"cApi.nullArguments", testcApinullArguments},
 };
 
