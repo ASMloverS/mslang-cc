@@ -661,6 +661,16 @@ MS_TEST(gc, publicConstructorOomPaths) {
   MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
   msStateClearError(L);
 
+  char longString[41];
+  memset(longString, 's', 40);
+  longString[40] = '\0';
+  msMemSetFailAfter(0);
+  MS_ASSERT_TRUE(msNewStringN(L, longString, 40) == NULL);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(L->error == NULL);
+  msStateClearError(L);
+
   msMemSetFailAfter(0);
   MS_ASSERT_TRUE(msNewList(L, 0) == NULL);
   msMemSetFailAfter(-1);

@@ -38,11 +38,13 @@ MsResult msStateErrorResult(const MsState* L);
 void msStateClearError(MsState* L);
 void msStateSetOom(MsState* L);
 void msStateSetError(MsState* L, MsResult result, const char* message, size_t messageLen);
+bool msStateAddSize(size_t left, size_t right, size_t* out);
 void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args);
 void msRaiseAssertionError(MsState* L, const char* fmt, ...);
 struct MsObject* msNewNil(MsState* L);
 struct MsObject* msNewBool(MsState* L, bool value);
 struct MsObject* msNewInt(MsState* L, int64_t value);
 struct MsObject* msNewFloat(MsState* L, double value);
+struct MsObject* msNewStringN(MsState* L, const char* data, size_t len);
 
 #endif  // MSLANG_SRC_VM_MS_STATE_INTERNAL_H_

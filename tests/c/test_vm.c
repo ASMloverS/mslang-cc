@@ -98,6 +98,22 @@ MS_TEST(vm, stateLifecycleGlobalsAndErrors) {
   msVmTestCloseState(L);
 }
 
+MS_TEST(vm, stateSizeAdditionChecksOverflow) {
+  size_t result = 17;
+  MS_ASSERT_TRUE(msStateAddSize(2, 3, &result));
+  MS_ASSERT_EQ(5, result);
+  MS_ASSERT_TRUE(msStateAddSize(SIZE_MAX, 0, &result));
+  MS_ASSERT_TRUE(result == SIZE_MAX);
+  MS_ASSERT_TRUE(msStateAddSize(SIZE_MAX - 1, 1, &result));
+  MS_ASSERT_TRUE(result == SIZE_MAX);
+
+  result = 17;
+  MS_ASSERT_TRUE(!msStateAddSize(SIZE_MAX, 1, &result));
+  MS_ASSERT_EQ(17, result);
+  MS_ASSERT_TRUE(!msStateAddSize(SIZE_MAX - 1, 2, &result));
+  MS_ASSERT_EQ(17, result);
+}
+
 MS_TEST(vm, functionObjects) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -3071,12 +3087,18 @@ MS_TEST(vm, targetedAllocationFailuresSetOom) {
   MS_ASSERT_TRUE(msStateErrorMessage(L) == NULL);
   msStateClearError(L);
 
+  char longMessage[129];
+  memset(longMessage, 'e', 128);
+  longMessage[128] = '\0';
   for (int64_t failAfter = 0; failAfter <= 2; ++failAfter) {
+    size_t rootDepth = L->gc.rootCount;
     msMemSetFailAfter(failAfter);
-    msRaiseRuntimeError(L, "formatted %s", "failure");
+    msRaiseRuntimeError(L, "formatted %s", longMessage);
     msMemSetFailAfter(-1);
     MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+    MS_ASSERT_TRUE(L->error == NULL);
     MS_ASSERT_TRUE(msStateErrorMessage(L) == NULL);
+    MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
     msStateClearError(L);
   }
 
@@ -3362,6 +3384,7 @@ MS_TEST(vm, makeClassRejectsExtremeStaticCount) {
 
 static const MsTestCase msTestCases[] = {
   {"Vm.StateLifecycleGlobalsAndErrors", testvmstateLifecycleGlobalsAndErrors},
+  {"Vm.StateSizeAdditionChecksOverflow", testvmstateSizeAdditionChecksOverflow},
   {"Vm.ClassOpcodesRejectMalformedStacks", testvmclassOpcodesRejectMalformedStacks},
   {"Vm.ClassAllocationFailuresRestore", testvmclassAllocationFailuresRestore},
   {"Vm.ClassCInitializerErrorPropagates", testvmclassCInitializerErrorPropagates},

@@ -23,6 +23,14 @@ void msStateSetError(MsState* L, MsResult result, const char* message, size_t me
   L->errorResult = result;
 }
 
+bool msStateAddSize(size_t left, size_t right, size_t* out) {
+  if (left > SIZE_MAX - right) {
+    return false;
+  }
+  *out = left + right;
+  return true;
+}
+
 void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args) {
   va_list measureArgs;
   va_copy(measureArgs, args);
@@ -33,14 +41,20 @@ void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const cha
     return;
   }
 
-  char* body = msAlloc((size_t)bodyLen + 1);
+  size_t bodySize = (size_t)bodyLen;
+  size_t bodyCapacity;
+  if (!msStateAddSize(bodySize, 1, &bodyCapacity)) {
+    msStateSetOom(L);
+    return;
+  }
+  char* body = msAlloc(bodyCapacity);
   if (body == NULL) {
     msStateSetOom(L);
     return;
   }
   va_list formatArgs;
   va_copy(formatArgs, args);
-  int written = vsnprintf(body, (size_t)bodyLen + 1, fmt, formatArgs);
+  int written = vsnprintf(body, bodyCapacity, fmt, formatArgs);
   va_end(formatArgs);
   if (written != bodyLen) {
     msFree(body);
@@ -51,18 +65,29 @@ void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const cha
   size_t prefixLen = strlen(prefix);
   size_t suffixLen = suffix == NULL ? 0 : strlen(suffix);
   size_t separatorLen = suffix == NULL ? 0 : 2;
-  size_t messageLen = prefixLen + (size_t)bodyLen + separatorLen + suffixLen;
-  char* message = msAlloc(messageLen + 1);
+  size_t bodyEnd;
+  size_t separatorEnd;
+  size_t messageLen;
+  size_t messageCapacity;
+  if (!msStateAddSize(prefixLen, bodySize, &bodyEnd)
+      || !msStateAddSize(bodyEnd, separatorLen, &separatorEnd)
+      || !msStateAddSize(separatorEnd, suffixLen, &messageLen)
+      || !msStateAddSize(messageLen, 1, &messageCapacity)) {
+    msFree(body);
+    msStateSetOom(L);
+    return;
+  }
+  char* message = msAlloc(messageCapacity);
   if (message == NULL) {
     msFree(body);
     msStateSetOom(L);
     return;
   }
   memcpy(message, prefix, prefixLen);
-  memcpy(message + prefixLen, body, (size_t)bodyLen);
+  memcpy(message + prefixLen, body, bodySize);
   if (suffix != NULL) {
-    memcpy(message + prefixLen + (size_t)bodyLen, ": ", separatorLen);
-    memcpy(message + prefixLen + (size_t)bodyLen + separatorLen, suffix, suffixLen);
+    memcpy(message + bodyEnd, ": ", separatorLen);
+    memcpy(message + separatorEnd, suffix, suffixLen);
   }
   message[messageLen] = '\0';
   msStateSetError(L, MS_ERROR_RUNTIME, message, messageLen);
