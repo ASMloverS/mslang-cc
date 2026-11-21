@@ -1,7 +1,11 @@
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <mslang/call.h>
+#include <mslang/gc.h>
 
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
@@ -1851,6 +1855,104 @@ MS_TEST(vm, cFunctionCallReturnsAndPropagatesErrors) {
   msVmFixtureDestroy(&fixture);
 }
 
+static struct MsObject* msVmTestCallApiGCAddOne(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_ASSERT_EQ(1, argc);
+  if (argc != 1 || argv == NULL || argv[0] == NULL) {
+    msRaiseTypeError(L, "expected one int");
+    return NULL;
+  }
+  msGCCollect(L);
+  return msNewInt(L, msIntWordValue(argv[0]) + 1);
+}
+
+static void msVmTestAssertPublicCallRejected(MsState* L, struct MsObject* callable,
+    int64_t argc, struct MsObject** argv, size_t rootDepth) {
+  MS_ASSERT_TRUE(msCallObject(L, callable, argc, argv) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  msStateClearError(L);
+}
+
+MS_TEST(vm, publicCallRootsArgumentsAndRestoresDepth) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* validation = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "validation"), msVmTestCAddOne);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, validation));
+  struct MsObject* argument = msNewInt(L, 41);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, argument));
+  struct MsObject* function = msNewCFunction(L,
+      msStringFromCStr(&L->heap, "collectingAddOne"), msVmTestCallApiGCAddOne);
+  msVmRootPop(L);
+
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* result = msCallObject(L, function, 1, &argument);
+  MS_ASSERT_TRUE(result != NULL);
+  MS_ASSERT_EQ(42, msIntWordValue(result));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+
+  MS_ASSERT_TRUE(msCallObject(NULL, validation, 0, NULL) == NULL);
+  MS_ASSERT_EQ(rootDepth + 1, L->gc.rootCount);
+  rootDepth = L->gc.rootCount;
+  msVmTestAssertPublicCallRejected(L, NULL, 0, NULL, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, -1, NULL, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, (int64_t)INT_MAX + 1, NULL, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, 1, NULL, rootDepth);
+  struct MsObject* nullArgument[] = {NULL};
+  msVmTestAssertPublicCallRejected(L, validation, 1, nullArgument, rootDepth);
+  msVmTestAssertPublicCallRejected(L, validation, 0, NULL, rootDepth);
+
+  struct MsObject* nonCallable = msNewInt(L, 1);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, nonCallable));
+  rootDepth = L->gc.rootCount;
+  msVmTestAssertPublicCallRejected(L, nonCallable, 0, NULL, rootDepth);
+  MS_ASSERT_TRUE(msCallMethod(L, nonCallable, "missing", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  msStateClearError(L);
+
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicMethodRestoresRootDepth) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "class Counter {\n"
+      "    func increment(self) {\n"
+      "        return 42\n"
+      "    }\n"
+      "}\n"
+      "counter := Counter()\n"));
+  struct MsObject* counter = msGetGlobal(L, "counter");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* result = msCallMethod(L, counter, "increment", 0, NULL);
+  MS_ASSERT_TRUE(result != NULL);
+  MS_ASSERT_EQ(42, msIntWordValue(result));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+  MS_ASSERT_TRUE(msCallMethod(L, counter, "missing", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+  MS_ASSERT_EQ(rootDepth + 1, L->gc.rootCount);
+  msStateClearError(L);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  msVmTestCloseState(L);
+}
+
 MS_TEST(vm, keywordCallBindsScriptFunction) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -3428,6 +3530,8 @@ static const MsTestCase msTestCases[] = {
   {"Vm.ScriptFunctionCallReturns42", testvmscriptFunctionCallReturns42},
   {"Vm.NestedScriptCallsGrowFrameArray", testvmnestedScriptCallsGrowFrameArray},
   {"Vm.CFunctionCallReturnsAndPropagatesErrors", testvmcFunctionCallReturnsAndPropagatesErrors},
+  {"Vm.PublicCallRootsArgumentsAndRestoresDepth", testvmpublicCallRootsArgumentsAndRestoresDepth},
+  {"Vm.PublicMethodRestoresRootDepth", testvmpublicMethodRestoresRootDepth},
   {"Vm.KeywordCallBindsScriptFunction", testvmkeywordCallBindsScriptFunction},
   {"Vm.CKeywordCallArgvAndCountRestore", testvmcKeywordCallArgvAndCountRestore},
   {"Vm.CTailCallReturnsAndRestoresKeywordCount", testvmcTailCallReturnsAndRestoresKeywordCount},

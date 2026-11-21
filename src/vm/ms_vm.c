@@ -460,12 +460,18 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   return MS_OK;
 }
 
-static MsResult msVmCallValue(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
+static MsResult msVmCallBoundMethod(MsState* L, struct MsCoroutine* co,
+    struct MsBoundMethod* method, const struct MsCallArgs* args, struct MsObject** out);
+
+MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
     const struct MsCallArgs* args, struct MsObject** out) {
   if (out == NULL) {
     return msVmRuntimeError(L, "null return slot");
   }
   *out = NULL;
+  if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD) {
+    return msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, args, out);
+  }
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
     if (result == MS_OK && *out == NULL) {
@@ -517,7 +523,7 @@ static MsResult msVmCallBoundMethod(MsState* L, struct MsCoroutine* co,
   struct MsCallArgs boundArgs = *args;
   boundArgs.pos = positional;
   boundArgs.posLen = positionalCount;
-  MsResult result = msVmCallValue(L, co, method->callable, &boundArgs, out);
+  MsResult result = msVmCallObject(L, co, method->callable, &boundArgs, out);
   msFree(positional);
   return result;
 }
@@ -580,7 +586,7 @@ static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct 
   initArgs.pos = positional;
   initArgs.posLen = positionalCount;
   struct MsObject* ignored = NULL;
-  MsResult result = msVmCallValue(L, co, init, &initArgs, &ignored);
+  MsResult result = msVmCallObject(L, co, init, &initArgs, &ignored);
   msFree(positional);
   if (result != MS_OK) {
     return result;

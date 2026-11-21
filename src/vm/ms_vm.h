@@ -3,6 +3,7 @@
 
 #include <mslang/error.h>
 
+#include "vm/ms_function.h"
 #include "vm/ms_proto.h"
 #include "vm/ms_upvalue.h"
 
@@ -43,6 +44,8 @@ MsResult msVmPushFrame(MsState* L, struct MsCoroutine* co, struct MsProto* proto
 MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt);
 MsResult msVmRootPush(MsState* L, struct MsObject* value);
 void msVmRootPop(MsState* L);
+MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
+    const struct MsCallArgs* args, struct MsObject** out);
 // Raw Proto calls require full ordinary arity and do not synthesize function-object defaults.
 MsResult msCallProto(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
     int argc, struct MsObject** argv, struct MsObject** out);

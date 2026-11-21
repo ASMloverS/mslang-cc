@@ -411,6 +411,149 @@ MS_TEST(cApi, dictOperations) {
   msCloseState(L);
 }
 
+static const char msCApiCallFixture[] =
+    "func add(a, b) {\n"
+    "    return a + b\n"
+    "}\n"
+    "\n"
+    "func zero() {\n"
+    "    return 42\n"
+    "}\n"
+    "\n"
+    "func withDefault(value = 7) {\n"
+    "    return value\n"
+    "}\n"
+    "\n"
+    "class Counter {\n"
+    "    func __init__(self, value) {\n"
+    "        self.value = value\n"
+    "    }\n"
+    "\n"
+    "    func increment(self, amount = 1) {\n"
+    "        self.value += amount\n"
+    "        return self.value\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "counter := Counter(10)\n";
+
+MS_TEST(cApi, callScriptAndCFunctions) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  MS_ASSERT_EQ(MS_OK, msEvalString(L, msCApiCallFixture));
+
+  MsObject* callable = msGetGlobal(L, "add");
+  msRootPush(L, callable);
+  MsObject* args[2];
+  args[0] = msNewInt(L, 20);
+  msRootPush(L, args[0]);
+  args[1] = msNewInt(L, 22);
+  msRootPush(L, args[1]);
+  MsObject* result = msCallObject(L, callable, 2, args);
+  MS_ASSERT_TRUE(result != NULL);
+  msRootPush(L, result);
+  MS_ASSERT_EQ(42, msAsInt(L, result));
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+
+  callable = msGetGlobal(L, "zero");
+  msRootPush(L, callable);
+  result = msCallObject(L, callable, 0, NULL);
+  MS_ASSERT_TRUE(result != NULL);
+  msRootPush(L, result);
+  MS_ASSERT_EQ(42, msAsInt(L, result));
+  msRootPop(L);
+  msRootPop(L);
+
+  callable = msGetGlobal(L, "withDefault");
+  msRootPush(L, callable);
+  result = msCallObject(L, callable, 0, NULL);
+  MS_ASSERT_TRUE(result != NULL);
+  msRootPush(L, result);
+  MS_ASSERT_EQ(7, msAsInt(L, result));
+  msRootPop(L);
+  msRootPop(L);
+
+  callable = msGetGlobal(L, "abs");
+  msRootPush(L, callable);
+  MsObject* negative = msNewInt(L, -5);
+  msRootPush(L, negative);
+  result = msCallObject(L, callable, 1, &negative);
+  MS_ASSERT_TRUE(result != NULL);
+  msRootPush(L, result);
+  MS_ASSERT_EQ(5, msAsInt(L, result));
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  msCloseState(L);
+}
+
+MS_TEST(cApi, callMethodsAndAccessAttributes) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  MS_ASSERT_EQ(MS_OK, msEvalString(L, msCApiCallFixture));
+
+  MsObject* counter = msGetGlobal(L, "counter");
+  msRootPush(L, counter);
+  MsObject* result = msCallMethod(L, counter, "increment", 0, NULL);
+  MS_ASSERT_TRUE(result != NULL);
+  msRootPush(L, result);
+  MS_ASSERT_EQ(11, msAsInt(L, result));
+
+  MsObject* amount = msNewInt(L, 5);
+  msRootPush(L, amount);
+  MsObject* secondResult = msCallMethod(L, counter, "increment", 1, &amount);
+  MS_ASSERT_TRUE(secondResult != NULL);
+  msRootPush(L, secondResult);
+  MS_ASSERT_EQ(16, msAsInt(L, secondResult));
+
+  MsObject* value = msGetAttr(L, counter, "value");
+  MS_ASSERT_TRUE(value != NULL);
+  msRootPush(L, value);
+  MS_ASSERT_EQ(16, msAsInt(L, value));
+  MS_ASSERT_TRUE(msHasAttr(L, counter, "value"));
+
+  MsObject* replacement = msNewInt(L, 40);
+  msRootPush(L, replacement);
+  msSetAttr(L, counter, "value", replacement);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MsObject* updated = msGetAttr(L, counter, "value");
+  MS_ASSERT_TRUE(updated != NULL);
+  msRootPush(L, updated);
+  MS_ASSERT_EQ(40, msAsInt(L, updated));
+
+  msDelAttr(L, counter, "value");
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_TRUE(!msHasAttr(L, counter, "value"));
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_TRUE(msGetAttr(L, counter, "value") == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+
+  MS_ASSERT_TRUE(msCallMethod(L, counter, "missing", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  msSetAttr(L, counter, "notCallable", replacement);
+  MS_ASSERT_TRUE(msCallMethod(L, counter, "notCallable", 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+  MS_ASSERT_TRUE(msCallObject(L, replacement, 0, NULL) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+}
+
 MS_TEST(cApi, callableAndClassTypeTags) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -492,6 +635,8 @@ static const MsTestCase msTestCases[] = {
   {"cApi.stringsAndConcatenation", testcApistringsAndConcatenation},
   {"cApi.listOperations", testcApilistOperations},
   {"cApi.dictOperations", testcApidictOperations},
+  {"cApi.callScriptAndCFunctions", testcApicallScriptAndCFunctions},
+  {"cApi.callMethodsAndAccessAttributes", testcApicallMethodsAndAccessAttributes},
   {"cApi.callableAndClassTypeTags", testcApicallableAndClassTypeTags},
   {"cApi.nullArguments", testcApinullArguments},
 };
