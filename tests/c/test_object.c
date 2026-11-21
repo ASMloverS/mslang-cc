@@ -727,7 +727,7 @@ MS_TEST(object, listInsertAndRemoveOomPreserveItems) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
-MS_TEST(object, dictHashStorageGrowthTombstonesAndIteration) {
+MS_TEST(object, dictHashStorageGrowthReinsertionAndIteration) {
   msMemResetStats();
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -801,19 +801,22 @@ MS_TEST(object, dictHashStorageGrowthTombstonesAndIteration) {
     int index = deleted[i];
     values[index] = msNewInt(L, 200 + index);
     MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, (struct MsObject*)keys[index], values[index]));
-    MS_ASSERT_TRUE(dict->entries[index].key == (struct MsObject*)keys[index]);
+    MS_ASSERT_TRUE(dict->entries[index].key == NULL);
+    MS_ASSERT_TRUE(dict->entries[12 + (int64_t)i].key == (struct MsObject*)keys[index]);
   }
   MS_ASSERT_EQ(12, dict->used);
-  MS_ASSERT_EQ(12, dict->fill);
-  MS_ASSERT_EQ(12, dict->entriesLen);
+  MS_ASSERT_EQ(15, dict->fill);
+  MS_ASSERT_EQ(15, dict->entriesLen);
 
+  const int expectedOrder[] = {1, 2, 3, 4, 6, 7, 9, 10, 11, 0, 5, 8};
   int64_t cursor = 0;
-  for (int i = 0; i < 12; ++i) {
+  for (size_t i = 0; i < sizeof(expectedOrder) / sizeof(expectedOrder[0]); ++i) {
+    int index = expectedOrder[i];
     struct MsObject* key = NULL;
     struct MsObject* value = NULL;
     MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
-    MS_ASSERT_TRUE(key == (struct MsObject*)keys[i]);
-    MS_ASSERT_TRUE(value == values[i]);
+    MS_ASSERT_TRUE(key == (struct MsObject*)keys[index]);
+    MS_ASSERT_TRUE(value == values[index]);
   }
   struct MsObject* key = NULL;
   struct MsObject* value = NULL;
@@ -824,7 +827,7 @@ MS_TEST(object, dictHashStorageGrowthTombstonesAndIteration) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
-MS_TEST(object, dictProbeVisitsAllSlots) {
+MS_TEST(object, dictProbeVisitsAllSlotsAndReinsertsAtEnd) {
   msMemResetStats();
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -861,18 +864,19 @@ MS_TEST(object, dictProbeVisitsAllSlots) {
 
   MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, (struct MsObject*)firstKey, firstValue));
   MS_ASSERT_EQ(2, dict->used);
-  MS_ASSERT_EQ(2, dict->entriesLen);
-  MS_ASSERT_EQ(2, dict->fill);
+  MS_ASSERT_EQ(3, dict->entriesLen);
+  MS_ASSERT_EQ(3, dict->fill);
   MS_ASSERT_EQ(7, dict->mask);
-  MS_ASSERT_TRUE(dict->entries[0].key == (struct MsObject*)firstKey);
+  MS_ASSERT_TRUE(dict->entries[0].key == NULL);
   MS_ASSERT_TRUE(dict->entries[1].key == (struct MsObject*)secondKey);
+  MS_ASSERT_TRUE(dict->entries[2].key == (struct MsObject*)firstKey);
   int64_t cursor = 0;
   struct MsObject* key = NULL;
   struct MsObject* value = NULL;
   MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
-  MS_ASSERT_TRUE(key == (struct MsObject*)firstKey && value == firstValue);
-  MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
   MS_ASSERT_TRUE(key == (struct MsObject*)secondKey && value == secondValue);
+  MS_ASSERT_TRUE(msDictNext(dict, &cursor, &key, &value));
+  MS_ASSERT_TRUE(key == (struct MsObject*)firstKey && value == firstValue);
   MS_ASSERT_TRUE(!msDictNext(dict, &cursor, &key, &value));
   msCloseState(L);
   struct MsMemStats stats;
@@ -1433,8 +1437,8 @@ static const MsTestCase msTestCases[] = {
   {"object.truthinessTable", testobjecttruthinessTable},
   {"object.listNormalizeIndexAndMutation", testobjectlistNormalizeIndexAndMutation},
   {"object.listInsertAndRemoveOomPreserveItems", testobjectlistInsertAndRemoveOomPreserveItems},
-  {"object.dictHashStorageGrowthTombstonesAndIteration", testobjectdictHashStorageGrowthTombstonesAndIteration},
-  {"object.dictProbeVisitsAllSlots", testobjectdictProbeVisitsAllSlots},
+  {"object.dictHashStorageGrowthReinsertionAndIteration", testobjectdictHashStorageGrowthReinsertionAndIteration},
+  {"object.dictProbeVisitsAllSlotsAndReinsertsAtEnd", testobjectdictProbeVisitsAllSlotsAndReinsertsAtEnd},
   {"object.dictGrowthOomPreservesStorage", testobjectdictGrowthOomPreservesStorage},
   {"object.dictEqualityPropagatesHashErrors", testobjectdictEqualityPropagatesHashErrors},
   {"object.dictSetAndRemovePropagateKeyComparisonErrors", testobjectdictSetAndRemovePropagateKeyComparisonErrors},

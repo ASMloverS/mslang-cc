@@ -159,7 +159,6 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
     }
   }
   int64_t slot = -1;
-  int64_t firstDeleted = -1;
   for (;;) {
     if (dict->entriesLen >= INT32_MAX) {
       msStateSetOom(L);
@@ -167,14 +166,9 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
     }
     size = dict->mask + 1;
     slot = (int64_t)(hash & (uint32_t)dict->mask);
-    firstDeleted = -1;
     for (int64_t probes = 0; probes < size && dict->indices[slot] != 0; ++probes) {
       int32_t stored = dict->indices[slot];
-      if (stored < 0) {
-        if (firstDeleted < 0) {
-          firstDeleted = slot;
-        }
-      } else {
+      if (stored > 0) {
         int64_t entryIndex = (int64_t)stored - 1;
         struct MsDictEntry* entry = &dict->entries[entryIndex];
         if (entry->hash == hash) {
@@ -199,14 +193,8 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
       return result;
     }
   }
-  int64_t entryIndex = 0;
-  if (firstDeleted >= 0) {
-    slot = firstDeleted;
-    entryIndex = -(int64_t)dict->indices[slot] - 1;
-  } else {
-    ++dict->fill;
-    entryIndex = dict->entriesLen++;
-  }
+  int64_t entryIndex = dict->entriesLen++;
+  ++dict->fill;
   dict->indices[slot] = (int32_t)(entryIndex + 1);
   dict->entries[entryIndex].key = key;
   dict->entries[entryIndex].value = value;
