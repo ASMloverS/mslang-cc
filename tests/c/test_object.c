@@ -1131,7 +1131,7 @@ MS_TEST(object, dictSnapshotOomRestoresRootStack) {
     msMemSetFailAfter(failAfter);
     struct MsObject* snapshot = items(L, 1, argv);
     msMemSetFailAfter(-1);
-    MS_ASSERT_EQ(0, L->main.stackTop);
+    MS_ASSERT_EQ(0, L->gc.rootCount);
     if (failAfter < 5) {
       MS_ASSERT_TRUE(snapshot == NULL);
       MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
@@ -1148,8 +1148,9 @@ MS_TEST(object, dictSnapshotOomRestoresRootStack) {
       MS_ASSERT_TRUE(item->items[0] == key);
       MS_ASSERT_TRUE(item->items[1] == value);
     }
-    msCoroutineDestroy(&L->main);
-    msCoroutineInit(&L->main);
+    msFree(L->gc.roots);
+    L->gc.roots = NULL;
+    L->gc.rootCapacity = 0;
   }
   msCloseState(L);
   struct MsMemStats stats;
@@ -1175,12 +1176,12 @@ MS_TEST(object, dictSnapshotNestedRootGrowthOomRestoresBaseline) {
   struct MsObject* argv[] = {(struct MsObject*)dict};
 
   MS_ASSERT_EQ(MS_OK, msVmRootPush(L, msNewNil(L)));
-  while (L->main.stackTop < L->main.stackCap - 1) {
+  while (L->gc.rootCount < L->gc.rootCapacity - 1) {
     MS_ASSERT_EQ(MS_OK, msVmRootPush(L, msNewNil(L)));
   }
-  int baseline = L->main.stackTop;
-  int initialCapacity = L->main.stackCap;
-  struct MsObject** initialStack = L->main.stack;
+  size_t baseline = L->gc.rootCount;
+  size_t initialCapacity = L->gc.rootCapacity;
+  struct MsObject** initialRoots = L->gc.roots;
   MS_ASSERT_EQ(initialCapacity - 1, baseline);
 
   msMemSetFailAfter(4);
@@ -1188,15 +1189,15 @@ MS_TEST(object, dictSnapshotNestedRootGrowthOomRestoresBaseline) {
   msMemSetFailAfter(-1);
   MS_ASSERT_TRUE(snapshot == NULL);
   MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
-  MS_ASSERT_EQ(baseline, L->main.stackTop);
-  MS_ASSERT_EQ(initialCapacity, L->main.stackCap);
-  MS_ASSERT_TRUE(L->main.stack == initialStack);
+  MS_ASSERT_EQ(baseline, L->gc.rootCount);
+  MS_ASSERT_EQ(initialCapacity, L->gc.rootCapacity);
+  MS_ASSERT_TRUE(L->gc.roots == initialRoots);
   msStateClearError(L);
 
-  while (L->main.stackTop > 0) {
+  while (L->gc.rootCount > 0) {
     msVmRootPop(L);
   }
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   msCloseState(L);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -1249,7 +1250,7 @@ MS_TEST(object, dictMethodCacheOomRetriesAndBoundMethod) {
   MS_ASSERT_TRUE(bound == NULL);
   MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
   MS_ASSERT_TRUE(L->dictMethods[0] == getMethod);
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   msStateClearError(L);
   bound = msObjGetAttr(L, dict, getName);
   MS_ASSERT_TRUE(bound != NULL);
@@ -1466,17 +1467,17 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, first, second));
   const char* longName = "attribute-name-that-is-longer-than-the-intern-limit";
   msSetAttr(L, first, longName, msNewInt(L, 77));
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   struct MsObject* attr = msGetAttr(L, first, longName);
   MS_ASSERT_TRUE(attr != NULL && msIntWordValue(attr) == 77);
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   MS_ASSERT_TRUE(msHasAttr(L, first, longName));
   msDelAttr(L, first, longName);
   MS_ASSERT_TRUE(!msHasAttr(L, first, longName));
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   msSetAttr(L, first, NULL, msNewInt(L, 0));
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   msStateClearError(L);
   msCoroutineDestroy(&L->main);
   msCoroutineInit(&L->main);
@@ -1484,7 +1485,7 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   msSetAttr(L, first, longName, msNewInt(L, 0));
   msMemSetFailAfter(-1);
   MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
-  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
   msStateClearError(L);
   MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, (struct MsClass*)klass,
       msStringFromCStr(&L->heap, "method-name-that-is-longer-than-the-intern-limit"), msNewInt(L, 1)));

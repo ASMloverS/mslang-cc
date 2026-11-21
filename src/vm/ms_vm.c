@@ -133,21 +133,11 @@ MsResult msVmRootPush(MsState* L, struct MsObject* value) {
   if (L == NULL) {
     return MS_ERROR_RUNTIME;
   }
-  if (value == NULL) {
-    return msVmRuntimeError(L, "invalid root value");
-  }
-  struct MsCoroutine* co = &L->main;
-  MsResult result = msVmEnsureStack(L, co, co->stackTop + 1);
-  if (result != MS_OK) {
-    return result;
-  }
-  co->stack[co->stackTop++] = value;
-  return MS_OK;
+  return msGcRootPush(L, value);
 }
 
 void msVmRootPop(MsState* L) {
-  MS_ASSERT(L != NULL && L->main.stackTop > 0);
-  --L->main.stackTop;
+  msGcRootPop(L);
 }
 
 static MsResult msVmEnsureFrames(MsState* L, struct MsCoroutine* co, int needed) {
@@ -200,6 +190,7 @@ static MsResult msVmEnsureScratch(MsState* L, struct MsCoroutine* co, int needed
   if (scratch == NULL) {
     return msVmOom(L);
   }
+  memset(scratch + co->scratchCap, 0, (size_t)(newCap - co->scratchCap) * sizeof(*scratch));
   co->scratch = scratch;
   co->scratchCap = newCap;
   return MS_OK;
@@ -314,7 +305,9 @@ static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
   if (result != MS_OK) {
     return result;
   }
+  co->scratchLen = boundCount;
   result = msFunctionBindArgs(L, function, args, co->scratch);
+  co->scratchLen = 0;
   if (result != MS_OK) {
     return result;
   }
@@ -389,7 +382,9 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   }
   struct MsCallArgs boundArgs = *args;
   boundArgs.pos = argv;
+  co->scratchLen = boundCount;
   result = msFunctionBindArgs(L, function, &boundArgs, co->scratch);
+  co->scratchLen = 0;
   if (result != MS_OK) {
     return result;
   }

@@ -29,6 +29,7 @@ struct MsCoroutine {
   int stackTop;
   int stackCap;
   struct MsObject** scratch;
+  int scratchLen;
   int scratchCap;
   struct MsUpvalue* openUpvalues;
 };

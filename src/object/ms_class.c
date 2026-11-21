@@ -352,12 +352,12 @@ static MsResult msClassPublicName(MsState* L, const char* name, struct MsString*
     msStateSetOom(L);
     return MS_ERROR_OOM;
   }
-  L->main.stack[L->main.stackTop - 1] = (struct MsObject*)*out;
+  L->gc.roots[L->gc.rootCount - 1] = (struct MsObject*)*out;
   return MS_OK;
 }
 
-static void msClassPublicNamePop(MsState* L, int rootTop) {
-  if (L->main.stackTop > rootTop) {
+static void msClassPublicNamePop(MsState* L, size_t rootTop) {
+  if (L->gc.rootCount > rootTop) {
     msVmRootPop(L);
   }
 }
@@ -371,7 +371,7 @@ struct MsObject* msGetAttr(MsState* L, struct MsObject* obj, const char* name) {
     return NULL;
   }
   struct MsString* string = NULL;
-  int rootTop = L->main.stackTop;
+  size_t rootTop = L->gc.rootCount;
   if (msClassPublicName(L, name, &string) != MS_OK) {
     msClassPublicNamePop(L, rootTop);
     return NULL;
@@ -390,7 +390,7 @@ void msSetAttr(MsState* L, struct MsObject* obj, const char* name, struct MsObje
     return;
   }
   struct MsString* string = NULL;
-  int rootTop = L->main.stackTop;
+  size_t rootTop = L->gc.rootCount;
   if (msClassPublicName(L, name, &string) == MS_OK) {
     msObjSetAttr(L, obj, string, value);
   }
@@ -406,7 +406,7 @@ bool msHasAttr(MsState* L, struct MsObject* obj, const char* name) {
     return false;
   }
   struct MsString* string = NULL;
-  int rootTop = L->main.stackTop;
+  size_t rootTop = L->gc.rootCount;
   if (msClassPublicName(L, name, &string) != MS_OK) {
     msClassPublicNamePop(L, rootTop);
     return false;
@@ -425,7 +425,7 @@ void msDelAttr(MsState* L, struct MsObject* obj, const char* name) {
     return;
   }
   struct MsString* string = NULL;
-  int rootTop = L->main.stackTop;
+  size_t rootTop = L->gc.rootCount;
   if (msClassPublicName(L, name, &string) == MS_OK) {
     msObjDelAttr(L, obj, string);
   }

@@ -91,10 +91,137 @@ MS_TEST(gc, cyclicGraphMarkingTerminates) {
   msCloseState(L);
 }
 
+MS_TEST(gc, collectsOnlyUnreachableObjects) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsString* globalName = msStringFromCStr(&L->heap, "rooted_global");
+  struct MsObject* globalValue = msNewInt(L, 6000);
+  MS_ASSERT_EQ(MS_OK, msStateSetGlobal(L, globalName, globalValue));
+  L->main.stack = msAlloc(2 * sizeof(*L->main.stack));
+  MS_ASSERT_TRUE(L->main.stack != NULL);
+  L->main.stackCap = 2;
+  struct MsObject* stackValue = msNewInt(L, 6001);
+  L->main.stack[L->main.stackTop++] = stackValue;
+  struct MsObject* explicitValue = msNewInt(L, 6002);
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, explicitValue));
+  struct MsObject* cachedMethod = msNewInt(L, 6003);
+  L->listMethods[0] = cachedMethod;
+  char errorBytes[41];
+  memset(errorBytes, 'e', 40);
+  msStateSetError(L, MS_ERROR_RUNTIME, errorBytes, 40);
+  struct MsString* error = L->error;
+  struct MsString* interned = msStringFromCStr(&L->heap, "gc_interned_root");
+
+  struct MsObject* cycleA = msNewList(L, 0);
+  struct MsObject* cycleB = msNewList(L, 0);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)cycleA, cycleB));
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)cycleB, cycleA));
+  char garbageBytes[41];
+  memset(garbageBytes, 'g', 40);
+  MS_ASSERT_TRUE(msStringNew(&L->heap, garbageBytes, 40) != NULL);
+  struct MsGcStats before;
+  msGcGetStats(L, &before);
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  struct MsGcStats after;
+  msGcGetStats(L, &after);
+  MS_ASSERT_EQ(before.objectCount - 3, after.objectCount);
+  MS_ASSERT_EQ(before.collectCount + 1, after.collectCount);
+  MS_ASSERT_EQ(0, after.allocBytes);
+  MS_ASSERT_EQ(6000, msIntWordValue(globalValue));
+  MS_ASSERT_EQ(6001, msIntWordValue(stackValue));
+  MS_ASSERT_EQ(6002, msIntWordValue(explicitValue));
+  MS_ASSERT_EQ(6003, msIntWordValue(cachedMethod));
+  MS_ASSERT_TRUE(L->error == error);
+  MS_ASSERT_TRUE(msStringFromCStr(&L->heap, "gc_interned_root") == interned);
+  MS_ASSERT_TRUE(msStateGetGlobal(L, globalName) == globalValue);
+  size_t liveBytes = 0;
+  for (struct MsObject* obj = L->gc.allObjects; obj != NULL; obj = obj->header.gcNext) {
+    MS_ASSERT_EQ(MS_GC_WHITE, obj->header.markColor);
+    liveBytes += msObjSize(obj);
+  }
+  MS_ASSERT_EQ(liveBytes, after.lastLiveBytes);
+  MS_ASSERT_TRUE(after.thresholdBytes == MS_GC_MIN_THRESHOLD_BYTES
+      || after.thresholdBytes == after.lastLiveBytes * 2);
+  msCloseState(L);
+  struct MsMemStats memory;
+  msMemGetStats(&memory);
+  MS_ASSERT_EQ(0, memory.liveBlocks);
+}
+
+MS_TEST(gc, preservesCallFrameProtoUpvalueAndScratchRoots) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  char bytes[41];
+  memset(bytes, 'p', 40);
+  struct MsObject* constant = (struct MsObject*)msStringNew(&L->heap, bytes, 40);
+  struct MsObject* upvalueValue = msNewInt(L, 8000);
+  struct MsObject* scratchValue = msNewInt(L, 8001);
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->consts = msAlloc(sizeof(*proto->consts));
+  proto->consts[0] = constant;
+  proto->constsLen = 1;
+  struct MsUpvalue upvalue = {.closed = upvalueValue, .location = &upvalue.closed};
+  struct MsUpvalue* upvalues[] = {&upvalue};
+  L->main.frames = msAlloc(sizeof(*L->main.frames));
+  memset(L->main.frames, 0, sizeof(*L->main.frames));
+  L->main.framesCap = 1;
+  L->main.frameCount = 1;
+  L->main.frames[0].proto = proto;
+  L->main.frames[0].upvalues = upvalues;
+  L->main.frames[0].upvalueCount = 1;
+  L->main.scratch = msAlloc(sizeof(*L->main.scratch));
+  L->main.scratch[0] = scratchValue;
+  L->main.scratchLen = 1;
+  L->main.scratchCap = 1;
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(constant));
+  MS_ASSERT_EQ(8000, msIntWordValue(upvalueValue));
+  MS_ASSERT_EQ(8001, msIntWordValue(scratchValue));
+  L->main.frameCount = 0;
+  L->main.frames[0].upvalues = NULL;
+  msFree(L->main.frames);
+  L->main.frames = NULL;
+  L->main.framesCap = 0;
+  msProtoFree(proto);
+  L->main.scratchLen = 0;
+  msCloseState(L);
+}
+
+MS_TEST(gc, vmRootWrappersUseExplicitRootStack) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* value = msNewInt(L, 7000);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, NULL));
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, value));
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  MS_ASSERT_EQ(2, L->gc.rootCount);
+  MS_ASSERT_TRUE(L->gc.roots[0] == NULL);
+  MS_ASSERT_TRUE(L->gc.roots[1] == value);
+  msVmRootPop(L);
+  msVmRootPop(L);
+  MS_ASSERT_EQ(0, L->gc.rootCount);
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
   {"gc.marksNestedGraphWithBudget", testgcmarksNestedGraphWithBudget},
   {"gc.cyclicGraphMarkingTerminates", testgccyclicGraphMarkingTerminates},
+  {"gc.collectsOnlyUnreachableObjects", testgccollectsOnlyUnreachableObjects},
+  {"gc.preservesCallFrameProtoUpvalueAndScratchRoots", testgcpreservesCallFrameProtoUpvalueAndScratchRoots},
+  {"gc.vmRootWrappersUseExplicitRootStack", testgcvmRootWrappersUseExplicitRootStack},
 };
 
 MS_TEST_MAIN(msTestCases)
