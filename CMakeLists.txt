@@ -39,7 +39,8 @@ function(mslang_apply_asan target)
 endfunction()
 
 add_library(mslang ${MSLANG_LIBRARY_TYPE}
-    src/ms_version.c
+    src/api/ms_gc.c
+    src/api/ms_state.c
     src/compiler/ms_compiler.c
     src/compiler/ms_scope.c
     src/object/ms_class.c
@@ -64,6 +65,11 @@ add_library(mslang ${MSLANG_LIBRARY_TYPE}
     src/vm/ms_upvalue.c
     src/vm/ms_vm.c)
 set_target_properties(mslang PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+if(MSLANG_BUILD_SHARED)
+  target_compile_definitions(mslang
+      PRIVATE MSLANG_BUILD_SHARED
+      PUBLIC MSLANG_SHARED)
+endif()
 target_include_directories(mslang
     PUBLIC
         "${PROJECT_SOURCE_DIR}/include"
@@ -108,6 +114,7 @@ if(MSLANG_BUILD_TESTS)
     add_test(NAME ${name} COMMAND ${name})
   endfunction()
   mslang_add_c_test(test_ms_test)
+  mslang_add_c_test(test_c_api)
   mslang_add_c_test(test_gc)
   mslang_add_c_test(test_object)
   mslang_add_c_test(test_string)

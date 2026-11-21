@@ -566,7 +566,7 @@ MS_TEST(vm, slowOperatorSemantics) {
   struct MsObject* empty = (struct MsObject*)msStringFromCStr(&L->heap, "");
   result = msObjectBinaryOp(L, MS_OP_ADD, empty, empty);
   MS_ASSERT_TRUE(result != NULL);
-  MS_ASSERT_EQ(0, (long long)msStringLen((struct MsString*)result));
+  MS_ASSERT_EQ(0, (long long)msStringByteLen((struct MsString*)result));
 
   const char nulLhs[] = {'a', '\0', 'b'};
   const char nulRhs[] = {'c', '\0', 'd'};
@@ -575,7 +575,7 @@ MS_TEST(vm, slowOperatorSemantics) {
       (struct MsObject*)msStringNew(&L->heap, nulLhs, sizeof(nulLhs)),
       (struct MsObject*)msStringNew(&L->heap, nulRhs, sizeof(nulRhs)));
   MS_ASSERT_TRUE(result != NULL);
-  MS_ASSERT_EQ(6, (long long)msStringLen((struct MsString*)result));
+  MS_ASSERT_EQ(6, (long long)msStringByteLen((struct MsString*)result));
   MS_ASSERT_EQ(0, memcmp(msStringData((struct MsString*)result), nulExpected, sizeof(nulExpected)));
 
   result = msObjectBinaryOp(L, MS_OP_FLOORDIV, msNewFloat(L, -7.0), msNewFloat(L, 2.0));

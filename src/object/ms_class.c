@@ -206,7 +206,7 @@ bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
     return false;
   }
   for (int i = 0; i < MS_TYPE_COUNT; ++i) {
-    if (obj == (const struct MsObject*)msHeapType(&L->heap, (MsTypeTag)i)) {
+    if (obj == (const struct MsObject*)msHeapType(&L->heap, (MsObjTag)i)) {
       return false;
     }
   }

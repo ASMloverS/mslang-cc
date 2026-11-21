@@ -6,10 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <mslang/object.h>
-
 #include "core/ms_memory.h"
-#include "vm/ms_builtin.h"
 
 void msStateSetOom(MsState* L) {
   L->error = NULL;
@@ -26,7 +23,7 @@ void msStateSetError(MsState* L, MsResult result, const char* message, size_t me
   L->errorResult = result;
 }
 
-static void msStateRaiseV(MsState* L, const char* prefix, const char* fmt, va_list args) {
+static void msStateRaiseV(MsState* L, const char* prefix, const char* suffix, const char* fmt, va_list args) {
   va_list measureArgs;
   va_copy(measureArgs, args);
   int bodyLen = vsnprintf(NULL, 0, fmt, measureArgs);
@@ -52,55 +49,25 @@ static void msStateRaiseV(MsState* L, const char* prefix, const char* fmt, va_li
   }
 
   size_t prefixLen = strlen(prefix);
-  char* message = msAlloc(prefixLen + (size_t)bodyLen + 1);
+  size_t suffixLen = suffix == NULL ? 0 : strlen(suffix);
+  size_t separatorLen = suffix == NULL ? 0 : 2;
+  size_t messageLen = prefixLen + (size_t)bodyLen + separatorLen + suffixLen;
+  char* message = msAlloc(messageLen + 1);
   if (message == NULL) {
     msFree(body);
     msStateSetOom(L);
     return;
   }
   memcpy(message, prefix, prefixLen);
-  memcpy(message + prefixLen, body, (size_t)bodyLen + 1);
-  msStateSetError(L, MS_ERROR_RUNTIME, message, prefixLen + (size_t)bodyLen);
+  memcpy(message + prefixLen, body, (size_t)bodyLen);
+  if (suffix != NULL) {
+    memcpy(message + prefixLen + (size_t)bodyLen, ": ", separatorLen);
+    memcpy(message + prefixLen + (size_t)bodyLen + separatorLen, suffix, suffixLen);
+  }
+  message[messageLen] = '\0';
+  msStateSetError(L, MS_ERROR_RUNTIME, message, messageLen);
   msFree(message);
   msFree(body);
-}
-
-MsState* msNewState(void) {
-  MsState* L = msAlloc(sizeof(*L));
-  if (L == NULL) {
-    return NULL;
-  }
-  memset(L, 0, sizeof(*L));
-  msGcInit(&L->gc);
-  if (msHeapInit(L, &L->heap) != MS_OK) {
-    msGcDestroy(&L->gc);
-    msFree(L);
-    return NULL;
-  }
-  msCoroutineInit(&L->main);
-  L->initName = msStringFromCStr(&L->heap, "__init__");
-  if (L->initName == NULL) {
-    msStateSetOom(L);
-  } else {
-    msBuiltinRegisterAll(L);
-  }
-  if (L->errorResult != MS_OK) {
-    msCloseState(L);
-    return NULL;
-  }
-  return L;
-}
-
-void msCloseState(MsState* L) {
-  if (L == NULL) {
-    return;
-  }
-  msCoroutineDestroy(&L->main);
-  msFree(L->globals);
-  msGcFreeAllObjects(L);
-  msGcDestroy(&L->gc);
-  msHeapDestroy(&L->heap);
-  msFree(L);
 }
 
 struct MsObject* msStateGetGlobal(MsState* L, const struct MsString* name) {
@@ -182,30 +149,46 @@ const char* msAsCString(MsState* L, MsObject* obj) {
 void msRaiseRuntimeError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  msStateRaiseV(L, "", fmt, args);
+  msStateRaiseV(L, "", NULL, fmt, args);
   va_end(args);
 }
 
 void msRaiseTypeError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  msStateRaiseV(L, "TypeError: ", fmt, args);
+  msStateRaiseV(L, "TypeError: ", NULL, fmt, args);
   va_end(args);
 }
 
 void msRaiseValueError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  msStateRaiseV(L, "ValueError: ", fmt, args);
+  msStateRaiseV(L, "ValueError: ", NULL, fmt, args);
   va_end(args);
 }
 
 void msRaiseAssertionError(MsState* L, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  msStateRaiseV(L, "AssertionError: ", fmt, args);
+  msStateRaiseV(L, "AssertionError: ", NULL, fmt, args);
   va_end(args);
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#endif
+
+void msRaiseOSError(MsState* L, int sysErrno, const char* fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  msStateRaiseV(L, "OSError: ", strerror(sysErrno), fmt, args);
+  va_end(args);
+}
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 struct MsObject* msNewNil(MsState* L) {
   return msHeapNil(&L->heap);

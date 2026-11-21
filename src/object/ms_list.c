@@ -219,8 +219,8 @@ struct MsObject* msListMethod(MsState* L, struct MsString* name, bool create) {
   MS_ASSERT(L != NULL && name != NULL);
   for (size_t i = 0; i < MS_ARRAY_LEN(msListMethodTable); ++i) {
     const struct MsListMethodEntry* entry = &msListMethodTable[i];
-    if (msStringLen(name) != strlen(entry->name)
-        || memcmp(msStringData(name), entry->name, msStringLen(name)) != 0) {
+    if (msStringByteLen(name) != strlen(entry->name)
+        || memcmp(msStringData(name), entry->name, msStringByteLen(name)) != 0) {
       continue;
     }
     if (!create) {
@@ -306,7 +306,7 @@ int64_t msLen(MsState* L, MsObject* container) {
   }
   switch (msObjectTag(container)) {
     case MS_TYPE_STRING:
-      return msStringLen((struct MsString*)container);
+      return msStringByteLen((struct MsString*)container);
     case MS_TYPE_LIST:
       return msListLen((struct MsList*)container);
     case MS_TYPE_DICT:

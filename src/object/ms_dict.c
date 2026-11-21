@@ -477,8 +477,8 @@ struct MsObject* msDictMethod(MsState* L, struct MsString* name, bool create) {
   MS_ASSERT(L != NULL && name != NULL);
   for (size_t i = 0; i < MS_ARRAY_LEN(msDictMethodTable); ++i) {
     const struct MsDictMethodEntry* entry = &msDictMethodTable[i];
-    if (msStringLen(name) != strlen(entry->name)
-        || memcmp(msStringData(name), entry->name, msStringLen(name)) != 0) {
+    if (msStringByteLen(name) != strlen(entry->name)
+        || memcmp(msStringData(name), entry->name, msStringByteLen(name)) != 0) {
       continue;
     }
     if (!create) {

@@ -84,7 +84,7 @@ static void msTestAssertOps(const struct MsProto* proto, const MsOpCode* ops, si
 }
 
 static const struct MsObject* msTestConstAt(const struct MsProto* proto, int index,
-    MsTypeTag expectedTag) {
+    MsObjTag expectedTag) {
   MS_ASSERT_TRUE(proto != NULL);
   if (proto == NULL) {
     return NULL;
@@ -102,7 +102,7 @@ static const struct MsObject* msTestConstAt(const struct MsProto* proto, int ind
   if (value == NULL) {
     return NULL;
   }
-  MsTypeTag actualTag = msObjectTag(value);
+  MsObjTag actualTag = msObjectTag(value);
   MS_ASSERT_EQ(expectedTag, actualTag);
   if (actualTag != expectedTag) {
     return NULL;
@@ -223,14 +223,14 @@ MS_TEST(compiler, stringLiteralDecoding) {
     const struct MsString* raw =
         (const struct MsString*)msTestConstAt(fix.proto, 1, MS_TYPE_STRING);
     if (escaped != NULL) {
-      MS_ASSERT_EQ(3, (long long)msStringLen(escaped));
-      if (msStringLen(escaped) >= 3) {
+      MS_ASSERT_EQ(3, (long long)msStringByteLen(escaped));
+      if (msStringByteLen(escaped) >= 3) {
         MS_ASSERT_TRUE(memcmp(msStringData(escaped), "a\nA", 3) == 0);
       }
     }
     if (raw != NULL) {
-      MS_ASSERT_EQ(3, (long long)msStringLen(raw));
-      if (msStringLen(raw) >= 3) {
+      MS_ASSERT_EQ(3, (long long)msStringByteLen(raw));
+      if (msStringByteLen(raw) >= 3) {
         MS_ASSERT_TRUE(memcmp(msStringData(raw), "a\\n", 3) == 0);
       }
     }

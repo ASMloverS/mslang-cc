@@ -221,7 +221,7 @@ bool msFunctionIsCallable(const struct MsObject* obj) {
   if (obj == NULL) {
     return false;
   }
-  MsTypeTag tag = msObjectTag(obj);
+  MsObjTag tag = msObjectTag(obj);
   return tag == MS_TYPE_FUNCTION || tag == MS_TYPE_C_FUNCTION;
 }
 

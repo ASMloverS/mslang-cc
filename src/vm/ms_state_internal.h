@@ -1,6 +1,7 @@
 #ifndef MSLANG_SRC_VM_MS_STATE_INTERNAL_H_
 #define MSLANG_SRC_VM_MS_STATE_INTERNAL_H_
 
+#include <mslang/error.h>
 #include <mslang/state.h>
 
 #include "object/ms_object.h"
@@ -27,6 +28,7 @@ struct MsState {
   int64_t cKeywordCount;
 };
 
+MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName);
 struct MsObject* msStateGetGlobal(MsState* L, const struct MsString* name);
 MsResult msStateSetGlobal(MsState* L, const struct MsString* name, struct MsObject* value);
 const char* msStateErrorMessage(const MsState* L);
@@ -34,9 +36,6 @@ MsResult msStateErrorResult(const MsState* L);
 void msStateClearError(MsState* L);
 void msStateSetOom(MsState* L);
 void msStateSetError(MsState* L, MsResult result, const char* message, size_t messageLen);
-void msRaiseRuntimeError(MsState* L, const char* fmt, ...);
-void msRaiseTypeError(MsState* L, const char* fmt, ...);
-void msRaiseValueError(MsState* L, const char* fmt, ...);
 void msRaiseAssertionError(MsState* L, const char* fmt, ...);
 struct MsObject* msNewNil(MsState* L);
 struct MsObject* msNewBool(MsState* L, bool value);

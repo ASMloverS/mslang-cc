@@ -18,18 +18,21 @@ static char* msEvalReadFile(MsState* L, const char* path, size_t* outLen) {
   *outLen = 0;
   FILE* file = fopen(path, "rb");
   if (file == NULL) {
-    msRaiseRuntimeError(L, "%s: I/O error (errno %d)", path, errno);
+    int sysErrno = errno;
+    msRaiseOSError(L, sysErrno, "%s", path);
     return NULL;
   }
   if (fseek(file, 0, SEEK_END) != 0) {
-    msRaiseRuntimeError(L, "%s: I/O error (errno %d)", path, errno);
+    int sysErrno = errno;
     fclose(file);
+    msRaiseOSError(L, sysErrno, "%s", path);
     return NULL;
   }
   long size = ftell(file);
   if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
-    msRaiseRuntimeError(L, "%s: I/O error (errno %d)", path, errno);
+    int sysErrno = errno;
     fclose(file);
+    msRaiseOSError(L, sysErrno, "%s", path);
     return NULL;
   }
   char* source = msAlloc((size_t)size + 1);
@@ -40,9 +43,10 @@ static char* msEvalReadFile(MsState* L, const char* path, size_t* outLen) {
   }
   size_t readLen = fread(source, 1, (size_t)size, file);
   if (readLen != (size_t)size) {
-    msRaiseRuntimeError(L, "%s: failed to read file", path);
+    int sysErrno = errno;
     msFree(source);
     fclose(file);
+    msRaiseOSError(L, sysErrno, "%s", path);
     return NULL;
   }
   fclose(file);
@@ -82,27 +86,20 @@ static void msEvalSetDiagnostics(MsState* L, const struct MsDiagList* diags) {
   msFree(message);
 }
 
-MsResult msEvalFile(MsState* L, const char* path) {
+MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName) {
   if (L == NULL) {
     return MS_ERROR_RUNTIME;
   }
-  if (path == NULL) {
-    msRaiseRuntimeError(L, "msEvalFile() requires a path");
+  if (source == NULL || chunkName == NULL) {
+    msRaiseRuntimeError(L, "msEvalSource() requires source and chunk name");
     return MS_ERROR_RUNTIME;
   }
   msStateClearError(L);
-  size_t sourceLen = 0;
-  char* source = msEvalReadFile(L, path, &sourceLen);
-  if (source == NULL) {
-    return msStateErrorResult(L);
-  }
-
   msGcDisable(L);
   struct MsDiagList diags;
-  MsResult result = msDiagListInit(&diags, path);
+  MsResult result = msDiagListInit(&diags, chunkName);
   if (result != MS_OK) {
     msStateSetOom(L);
-    msFree(source);
     msGcEnable(L);
     return result;
   }
@@ -112,10 +109,10 @@ MsResult msEvalFile(MsState* L, const char* path) {
   struct MsCompiler compiler;
   struct MsAst* root = NULL;
   struct MsProto* proto = NULL;
-  msLexerInit(&lexer, source, sourceLen, path, &diags);
+  msLexerInit(&lexer, source, sourceLen, chunkName, &diags);
   msAstArenaInit(&arena);
   msParserInit(&parser, &lexer, &arena, &diags);
-  msCompilerInit(&compiler, &L->heap, &diags, path, MS_COMPILE_DEFAULT);
+  msCompilerInit(&compiler, &L->heap, &diags, chunkName, MS_COMPILE_DEFAULT);
   msCompilerSetState(&compiler, L);
 
   result = msParserParse(&parser, &root);
@@ -125,7 +122,6 @@ MsResult msEvalFile(MsState* L, const char* path) {
   msCompilerDestroy(&compiler);
   msAstArenaDestroy(&arena);
   msLexerDestroy(&lexer);
-  msFree(source);
 
   if (result == MS_ERROR_SYNTAX) {
     msEvalSetDiagnostics(L, &diags);
@@ -159,5 +155,24 @@ MsResult msEvalFile(MsState* L, const char* path) {
       result = msStateErrorResult(L);
     }
   }
+  return result;
+}
+
+MsResult msEvalFile(MsState* L, const char* path) {
+  if (L == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (path == NULL) {
+    msRaiseRuntimeError(L, "msEvalFile() requires a path");
+    return MS_ERROR_RUNTIME;
+  }
+  msStateClearError(L);
+  size_t sourceLen = 0;
+  char* source = msEvalReadFile(L, path, &sourceLen);
+  if (source == NULL) {
+    return msStateErrorResult(L);
+  }
+  MsResult result = msEvalSource(L, source, sourceLen, path);
+  msFree(source);
   return result;
 }

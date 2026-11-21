@@ -1,20 +1,32 @@
 #ifndef MSLANG_INCLUDE_MSLANG_ERROR_H_
 #define MSLANG_INCLUDE_MSLANG_ERROR_H_
 
-// Result codes shared by the public C API and internal modules. The value
-// set matches 09-c-api.md section 4 and is frozen: extend only by appending.
-typedef enum {
-  MS_OK = 0,          // success
-  MS_ERROR_RUNTIME,   // runtime error (exception raised or pending)
-  MS_ERROR_SYNTAX,    // compilation failed; diagnostics hold the details
-  MS_ERROR_OOM        // allocation failure
-} MsResult;
+#include <stdbool.h>
 
-typedef struct MsObject MsObject;
-typedef struct MsState MsState;
+#include <mslang/state.h>
 
-// Returns the current error object and clears L's error slot. The object remains owned by L; NULL means no
-// error was pending. L itself may be NULL, in which case the function returns NULL.
-MsObject* msErrorGet(MsState* L);
+// Returns whether L has a pending runtime, syntax, or allocation error. NULL L returns false.
+MS_API bool msErrorOccurred(MsState* L);
+
+// Takes and clears L's current error object. Root the returned object before subsequent allocation.
+MS_API MsObject* msErrorGet(MsState* L);
+
+// Clears L's current error. L may be NULL.
+MS_API void msErrorClear(MsState* L);
+
+// Sets excObj as L's pending runtime error. L and excObj must be non-NULL.
+MS_API void msRaise(MsState* L, MsObject* excObj);
+
+// Raises a formatted TypeError. Formatting or allocation failure is reported as OOM where applicable.
+MS_API void msRaiseTypeError(MsState* L, const char* fmt, ...);
+
+// Raises a formatted ValueError. Formatting or allocation failure is reported as OOM where applicable.
+MS_API void msRaiseValueError(MsState* L, const char* fmt, ...);
+
+// Raises a formatted RuntimeError. Formatting or allocation failure is reported as OOM where applicable.
+MS_API void msRaiseRuntimeError(MsState* L, const char* fmt, ...);
+
+// Raises a formatted OSError and appends the system message for sysErrno.
+MS_API void msRaiseOSError(MsState* L, int sysErrno, const char* fmt, ...);
 
 #endif  // MSLANG_INCLUDE_MSLANG_ERROR_H_
