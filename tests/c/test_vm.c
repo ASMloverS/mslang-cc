@@ -2535,6 +2535,50 @@ MS_TEST(vm, indexOperationsRejectInvalidOperandsAndRestore) {
   }
 }
 
+MS_TEST(vm, buildContainersRecoverAfterUnderflow) {
+  const MsOpCode ops[] = {MS_OP_BUILD_LIST, MS_OP_BUILD_DICT};
+  for (size_t opIndex = 0; opIndex < sizeof(ops) / sizeof(ops[0]); ++opIndex) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MsOpCode op = ops[opIndex];
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, op, 1, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack underflow") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+
+    msStateClearError(fixture.L);
+    msProtoFree(fixture.proto);
+    fixture.proto = NULL;
+    msProtoBuilderDestroy(&fixture.builder);
+    msVmTestCallProtoBuilderInit(fixture.L, &fixture.builder, 8);
+    int count = op == MS_OP_BUILD_DICT ? 2 : 1;
+    for (int i = 0; i < count; ++i) {
+      struct MsObject* value = i == 0 && op == MS_OP_BUILD_DICT
+          ? (struct MsObject*)msStringFromCStr(&fixture.L->heap, "key")
+          : msVmFixtureTestInt(&fixture, 42);
+      MS_ASSERT_EQ(i, msProtoAddConst(&fixture.builder, value));
+      MS_ASSERT_EQ(i, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, (uint16_t)i));
+    }
+    MS_ASSERT_EQ(count, msProtoEmitABC(&fixture.builder, op, 1, 0));
+    MS_ASSERT_EQ(count + 1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_OK, fixture.status);
+    MS_ASSERT_TRUE(fixture.result != NULL);
+    if (fixture.result != NULL) {
+      MS_ASSERT_EQ(op == MS_OP_BUILD_DICT ? MS_TYPE_DICT : MS_TYPE_LIST, msObjectTag(fixture.result));
+      int64_t length = op == MS_OP_BUILD_DICT
+          ? msDictLen((struct MsDict*)fixture.result)
+          : msListLen((struct MsList*)fixture.result);
+      MS_ASSERT_EQ(1, length);
+    }
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
 MS_TEST(vm, appendExtendsList) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -3374,6 +3418,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.CallRejectsUnsupportedFunctionKinds", testvmcallRejectsUnsupportedFunctionKinds},
   {"Vm.MultiReturnBuildsList", testvmmultiReturnBuildsList},
   {"Vm.IndexOperationsRejectInvalidOperandsAndRestore", testvmindexOperationsRejectInvalidOperandsAndRestore},
+  {"Vm.BuildContainersRecoverAfterUnderflow", testvmbuildContainersRecoverAfterUnderflow},
   {"Vm.AppendExtendsList", testvmappendExtendsList},
   {"Vm.AppendUsesDepthTwoTarget", testvmappendUsesDepthTwoTarget},
   {"Vm.AppendRejectsInvalidDepth", testvmappendRejectsInvalidDepth},

@@ -14,8 +14,8 @@ static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
   return (slot + 1) & mask;
 }
 
-static int64_t msDictFindEntry(const struct MsDict* dict, const struct MsObject* key, uint32_t hash,
-    int64_t* slotOut) {
+static int64_t msDictFindEntry(MsState* L, const struct MsDict* dict, const struct MsObject* key,
+    uint32_t hash, int64_t* slotOut) {
   if (dict->indices == NULL) {
     return -1;
   }
@@ -26,7 +26,7 @@ static int64_t msDictFindEntry(const struct MsDict* dict, const struct MsObject*
     if (stored > 0) {
       int64_t entryIndex = (int64_t)stored - 1;
       const struct MsDictEntry* entry = &dict->entries[entryIndex];
-      if (entry->hash == hash && msObjectValueEquals(entry->key, key)) {
+      if (entry->hash == hash && msObjectValueEquals(L, entry->key, key)) {
         if (slotOut != NULL) {
           *slotOut = slot;
         }
@@ -95,6 +95,9 @@ static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
 }
 
 struct MsObject* msNewDict(MsState* L) {
+  if (L == NULL) {
+    return NULL;
+  }
   struct MsDict* dict = (struct MsDict*)msObjectAlloc(&L->heap, MS_TYPE_DICT, sizeof(struct MsDict));
   if (dict == NULL) {
     msStateSetOom(L);
@@ -115,7 +118,7 @@ MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, s
   if (!msObjectHash(L, key, &hash)) {
     return msStateErrorResult(L);
   }
-  int64_t existing = msDictFindEntry(dict, key, hash, NULL);
+  int64_t existing = msDictFindEntry(L, dict, key, hash, NULL);
   if (existing >= 0) {
     dict->entries[existing].value = value;
     return MS_OK;
@@ -146,7 +149,7 @@ MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, s
       } else {
         int64_t entryIndex = (int64_t)stored - 1;
         struct MsDictEntry* entry = &dict->entries[entryIndex];
-        if (entry->hash == hash && msObjectValueEquals(entry->key, key)) {
+        if (entry->hash == hash && msObjectValueEquals(L, entry->key, key)) {
           entry->value = value;
           return MS_OK;
         }
@@ -183,7 +186,7 @@ struct MsObject* msDictGetValue(MsState* L, struct MsDict* dict, struct MsObject
   if (!msObjectHash(L, key, &hash)) {
     return NULL;
   }
-  int64_t entryIndex = msDictFindEntry(dict, key, hash, NULL);
+  int64_t entryIndex = msDictFindEntry(L, dict, key, hash, NULL);
   return entryIndex < 0 ? NULL : dict->entries[entryIndex].value;
 }
 
@@ -202,7 +205,7 @@ static MsResult msDictRemoveEntry(MsState* L, struct MsDict* dict, struct MsObje
     return msStateErrorResult(L);
   }
   int64_t slot = -1;
-  int64_t entryIndex = msDictFindEntry(dict, key, hash, &slot);
+  int64_t entryIndex = msDictFindEntry(L, dict, key, hash, &slot);
   if (entryIndex < 0) {
     if (raiseMissing) {
       msRaiseRuntimeError(L, "KeyError");
@@ -228,6 +231,33 @@ MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key) 
 struct MsObject* msDictPop(MsState* L, struct MsDict* dict, struct MsObject* key) {
   struct MsObject* value = NULL;
   return msDictRemoveEntry(L, dict, key, true, &value) == MS_OK ? value : NULL;
+}
+
+bool msDictEqual(MsState* L, struct MsDict* a, struct MsDict* b) {
+  MS_ASSERT(L != NULL && a != NULL && b != NULL);
+  if (a == b) {
+    return true;
+  }
+  if (a->used != b->used) {
+    return false;
+  }
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  while (msDictNext(a, &cursor, &key, &value)) {
+    uint32_t hash = 0;
+    if (!msObjectHash(L, key, &hash)) {
+      return false;
+    }
+    int64_t entryIndex = msDictFindEntry(L, b, key, hash, NULL);
+    if (msStateErrorResult(L) != MS_OK) {
+      return false;
+    }
+    if (entryIndex < 0 || !msObjectValueEquals(L, value, b->entries[entryIndex].value)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 MsResult msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src) {

@@ -102,7 +102,7 @@ static bool msProtoConstEquals(const struct MsObject* a, const struct MsObject* 
       return false;
     }
   }
-  return msObjectValueEquals(a, b);
+  return msObjectValueEquals(NULL, a, b);
 }
 
 static void msProtoReleaseContents(struct MsProto* proto) {

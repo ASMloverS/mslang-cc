@@ -24,6 +24,7 @@ MsResult msListInsert(MsState* L, struct MsList* list, int64_t index, struct MsO
 struct MsObject* msListPop(MsState* L, struct MsList* list);
 bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value);
 bool msListContains(MsState* L, struct MsList* list, struct MsObject* value);
+bool msListEqual(MsState* L, struct MsList* a, struct MsList* b);
 struct MsObject* msListMethod(MsState* L, struct MsString* name, bool create);
 MsResult msListDelete(MsState* L, struct MsList* list, int64_t index);
 void msListReleaseStorage(struct MsList* list);

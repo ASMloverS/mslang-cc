@@ -30,6 +30,7 @@ struct MsObject* msDictGetValue(MsState* L, struct MsDict* dict, struct MsObject
 bool msDictContainsKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 struct MsObject* msDictPop(MsState* L, struct MsDict* dict, struct MsObject* key);
+bool msDictEqual(MsState* L, struct MsDict* a, struct MsDict* b);
 MsResult msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src);
 bool msDictNext(const struct MsDict* dict, int64_t* cursor, struct MsObject** key, struct MsObject** value);
 struct MsObject* msDictMethod(MsState* L, struct MsString* name, bool create);

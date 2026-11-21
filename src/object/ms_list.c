@@ -11,6 +11,9 @@
 #include "vm/ms_state_internal.h"
 
 struct MsObject* msNewList(MsState* L, int64_t capacity) {
+  if (L == NULL) {
+    return NULL;
+  }
   if (capacity < 0) {
     msRaiseValueError(L, "list capacity must be non-negative");
     return NULL;
@@ -101,7 +104,11 @@ bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value) {
   MS_ASSERT(list != NULL);
   MS_ASSERT(value != NULL);
   for (int64_t i = 0; i < list->len; ++i) {
-    if (!msObjectValueEquals(list->items[i], value)) {
+    bool equal = msObjectValueEquals(L, list->items[i], value);
+    if (msStateErrorResult(L) != MS_OK) {
+      return false;
+    }
+    if (!equal) {
       continue;
     }
     int64_t remaining = list->len - i - 1;
@@ -115,15 +122,32 @@ bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value) {
 }
 
 bool msListContains(MsState* L, struct MsList* list, struct MsObject* value) {
-  MS_UNUSED(L);
   MS_ASSERT(list != NULL);
   MS_ASSERT(value != NULL);
   for (int64_t i = 0; i < list->len; ++i) {
-    if (msObjectValueEquals(list->items[i], value)) {
+    if (msObjectValueEquals(L, list->items[i], value)) {
       return true;
+    }
+    if (msStateErrorResult(L) != MS_OK) {
+      return false;
     }
   }
   return false;
+}
+
+bool msListEqual(MsState* L, struct MsList* a, struct MsList* b) {
+  if (a == b) {
+    return true;
+  }
+  if (a->len != b->len) {
+    return false;
+  }
+  for (int64_t i = 0; i < a->len; ++i) {
+    if (!msObjectValueEquals(L, a->items[i], b->items[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 static struct MsList* msListMethodSelf(MsState* L, const char* name, int64_t argc,

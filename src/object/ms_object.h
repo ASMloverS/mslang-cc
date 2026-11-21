@@ -127,8 +127,8 @@ static inline MsTypeTag msObjectTag(const struct MsObject* obj) {
 struct MsType* msHeapType(struct MsHeap* heap, MsTypeTag tag);     // &heap->types[tag]
 const char* msTypeTagName(MsTypeTag tag);                          // static name table
 
-// Value equality per 02-types section 6. Signature fixed by task 05's assumption.
-bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b);
+// Value equality per 02-types section 6. L propagates nested dict lookup errors.
+bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsObject* b);
 
 // Hash consistent with msObjectValueEquals: equal values hash equal.
 // Returns false and sets TypeError for unsupported tags.

@@ -442,36 +442,36 @@ MS_TEST(object, valueEqualsScalars) {
   struct MsHeap heap;
   MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
   struct MsObject* nilA = msHeapNil(&heap);
-  MS_ASSERT_TRUE(msObjectValueEquals(nilA, nilA));
-  MS_ASSERT_TRUE(msObjectValueEquals(msHeapBool(&heap, true), msHeapBool(&heap, true)));
-  MS_ASSERT_TRUE(!msObjectValueEquals(msHeapBool(&heap, true), msHeapBool(&heap, false)));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, nilA, nilA));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, msHeapBool(&heap, true), msHeapBool(&heap, true)));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, msHeapBool(&heap, true), msHeapBool(&heap, false)));
   struct MsInt* i42a = msIntNew(&heap, 5000);    // uncached: distinct objects, equal value
   struct MsInt* i42b = msIntNew(&heap, 5000);
   struct MsInt* i43 = msIntNew(&heap, 5001);
   struct MsFloat* f42 = msFloatNew(&heap, 5000.0);
   MS_ASSERT_TRUE(i42a != i42b);
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)i42a, (struct MsObject*)i42b));
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)i42a, (struct MsObject*)i43));
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)i42a, (struct MsObject*)f42));
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)f42, (struct MsObject*)i42a));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)i42b));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)i43));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)f42));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)f42, (struct MsObject*)i42a));
   struct MsFloat* fHalf = msFloatNew(&heap, 5000.5);
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)i42a, (struct MsObject*)fHalf));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)fHalf));
   struct MsObject* trueObject = msHeapBool(&heap, true);
   struct MsObject* falseObject = msHeapBool(&heap, false);
   struct MsObject* oneObject = (struct MsObject*)msIntNew(&heap, 1);
   struct MsObject* zeroObject = (struct MsObject*)msIntNew(&heap, 0);
   struct MsObject* oneFloat = (struct MsObject*)msFloatNew(&heap, 1.0);
   struct MsObject* zeroFloat = (struct MsObject*)msFloatNew(&heap, 0.0);
-  MS_ASSERT_TRUE(msObjectValueEquals(trueObject, oneObject));
-  MS_ASSERT_TRUE(msObjectValueEquals(oneObject, trueObject));
-  MS_ASSERT_TRUE(msObjectValueEquals(trueObject, oneFloat));
-  MS_ASSERT_TRUE(msObjectValueEquals(oneFloat, trueObject));
-  MS_ASSERT_TRUE(msObjectValueEquals(falseObject, zeroObject));
-  MS_ASSERT_TRUE(msObjectValueEquals(zeroObject, falseObject));
-  MS_ASSERT_TRUE(msObjectValueEquals(falseObject, zeroFloat));
-  MS_ASSERT_TRUE(msObjectValueEquals(zeroFloat, falseObject));
-  MS_ASSERT_TRUE(!msObjectValueEquals(trueObject, zeroObject));
-  MS_ASSERT_TRUE(!msObjectValueEquals(falseObject, oneFloat));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, trueObject, oneObject));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, oneObject, trueObject));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, trueObject, oneFloat));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, oneFloat, trueObject));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, falseObject, zeroObject));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, zeroObject, falseObject));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, falseObject, zeroFloat));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, zeroFloat, falseObject));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, trueObject, zeroObject));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, falseObject, oneFloat));
   msHeapDestroy(&heap);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -485,12 +485,12 @@ MS_TEST(object, valueEqualsNaNAndIdentity) {
   struct MsFloat* nanA = msFloatNew(&heap, NAN);
   struct MsFloat* nanB = msFloatNew(&heap, NAN);
   MS_ASSERT_TRUE(nanA != nanB);
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)nanA, (struct MsObject*)nanB));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)nanA, (struct MsObject*)nanB));
   // NaN is unequal even to itself (02-types section 3.2); the identity fast
   // path must not override that, but still works for ordinary floats.
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)nanA, (struct MsObject*)nanA));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)nanA, (struct MsObject*)nanA));
   struct MsFloat* ordinary = msFloatNew(&heap, 1.5);
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)ordinary, (struct MsObject*)ordinary));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)ordinary, (struct MsObject*)ordinary));
   msHeapDestroy(&heap);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -507,14 +507,14 @@ MS_TEST(object, valueEqualsStringAndCrossTag) {
   struct MsString* s1 = msStringNew(&heap, buf, 40);   // long: not interned
   struct MsString* s2 = msStringNew(&heap, buf, 40);
   MS_ASSERT_TRUE(s1 != s2);
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)s1, (struct MsObject*)s2));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)s1, (struct MsObject*)s2));
   struct MsString* other = msStringFromCStr(&heap, "short-str");
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)s1, (struct MsObject*)other));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)s1, (struct MsObject*)other));
   struct MsInt* i1 = msIntNew(&heap, 1);
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)i1, (struct MsObject*)other));
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)other, (struct MsObject*)i1));
-  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i1));
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)i1, NULL));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i1, (struct MsObject*)other));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)other, (struct MsObject*)i1));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, NULL, (struct MsObject*)i1));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i1, NULL));
   msHeapDestroy(&heap);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -569,7 +569,7 @@ MS_TEST(object, hashConsistentWithEquals) {
                (long long)msTestObjectHash(L, (struct MsObject*)fHalfB));
   struct MsInt* iZero = msIntNew(heap, 0);
   struct MsFloat* fNegZero2 = msFloatNew(heap, -0.0);
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)iZero, (struct MsObject*)fNegZero2));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)iZero, (struct MsObject*)fNegZero2));
   MS_ASSERT_EQ((long long)msTestObjectHash(L, (struct MsObject*)iZero),
                (long long)msTestObjectHash(L, (struct MsObject*)fNegZero2));
   msCloseState(L);
@@ -588,17 +588,17 @@ MS_TEST(object, valueEqualsLargeIntPrecision) {
   struct MsHeap* heap = &L->heap;
   struct MsInt* big = msIntNew(heap, 9007199254740993LL);
   struct MsFloat* bigF = msFloatNew(heap, 9007199254740992.0);
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)big, (struct MsObject*)bigF));
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)bigF, (struct MsObject*)big));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)big, (struct MsObject*)bigF));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)bigF, (struct MsObject*)big));
   struct MsInt* e60 = msIntNew(heap, 1152921504606846976LL);
   struct MsFloat* e60F = msFloatNew(heap, 1152921504606846976.0);
-  MS_ASSERT_TRUE(msObjectValueEquals((struct MsObject*)e60, (struct MsObject*)e60F));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)e60, (struct MsObject*)e60F));
   MS_ASSERT_EQ((long long)msTestObjectHash(L, (struct MsObject*)e60),
                (long long)msTestObjectHash(L, (struct MsObject*)e60F));
   struct MsFloat* huge = msFloatNew(heap, 9223372036854775808.0);
   struct MsInt* iMax = msIntNew(heap, INT64_MAX);
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)huge, (struct MsObject*)iMax));
-  MS_ASSERT_TRUE(!msObjectValueEquals((struct MsObject*)iMax, (struct MsObject*)huge));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)huge, (struct MsObject*)iMax));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)iMax, (struct MsObject*)huge));
   msCloseState(L);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -671,6 +671,53 @@ MS_TEST(object, listNormalizeIndexAndMutation) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msListSetValue(L, list, 4, value));
   msStateClearError(L);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msListDelete(L, list, -5));
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
+MS_TEST(object, listInsertAndRemoveOomPreserveItems) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsList* list = (struct MsList*)msNewList(L, 1);
+  struct MsObject* first = msNewInt(L, 1);
+  struct MsObject* second = msNewInt(L, 2);
+  struct MsObject* missing = msNewInt(L, 3);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, list, first));
+  struct MsObject** oldItems = list->items;
+
+  msMemSetFailAfter(0);
+  MsResult insertResult = msListInsert(L, list, 0, second);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, insertResult);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(list->items == oldItems);
+  MS_ASSERT_EQ(1, list->len);
+  MS_ASSERT_EQ(1, list->capacity);
+  MS_ASSERT_TRUE(list->items[0] == first);
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_OK, msListInsert(L, list, 0, second));
+  MS_ASSERT_EQ(2, list->len);
+  MS_ASSERT_TRUE(list->items[0] == second);
+  MS_ASSERT_TRUE(list->items[1] == first);
+
+  msMemSetFailAfter(0);
+  bool removed = msListRemove(L, list, missing);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(!removed);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(2, list->len);
+  MS_ASSERT_TRUE(list->items[0] == second);
+  MS_ASSERT_TRUE(list->items[1] == first);
+  msStateClearError(L);
+  MS_ASSERT_TRUE(msListRemove(L, list, second));
+  MS_ASSERT_EQ(1, list->len);
+  MS_ASSERT_TRUE(list->items[0] == first);
   msCloseState(L);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -867,6 +914,35 @@ MS_TEST(object, dictGrowthOomPreservesStorage) {
   MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, (struct MsObject*)keys[6], values[6]));
   MS_ASSERT_EQ(7, dict->used);
   MS_ASSERT_EQ(15, dict->mask);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
+MS_TEST(object, dictEqualityPropagatesHashErrors) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsDict* left = (struct MsDict*)msNewDict(L);
+  struct MsDict* right = (struct MsDict*)msNewDict(L);
+  struct MsObject* key = (struct MsObject*)msStringFromCStr(&L->heap, "key");
+  struct MsObject* value = msNewInt(L, 42);
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, left, key, value));
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, right, key, value));
+  MS_ASSERT_TRUE(msDictEqual(L, left, right));
+  MS_ASSERT_TRUE(msDictEqual(L, left, left));
+
+  left->entries[0].key = msNewList(L, 0);
+  MS_ASSERT_TRUE(!msDictEqual(L, left, right));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(L), "unhashable type: 'list'") != NULL);
+  msStateClearError(L);
+  left->entries[0].key = key;
+  MS_ASSERT_TRUE(msDictEqual(L, left, right));
   msCloseState(L);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -1073,6 +1149,8 @@ MS_TEST(object, unhashableKeysSetErrors) {
 }
 
 MS_TEST(object, publicContainerApi) {
+  MS_ASSERT_TRUE(msNewList(NULL, 0) == NULL);
+  MS_ASSERT_TRUE(msNewDict(NULL) == NULL);
   msMemResetStats();
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -1130,6 +1208,39 @@ MS_TEST(object, publicContainerApi) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
   msStateClearError(L);
   msDictDelete(L, NULL, dictKey);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_EQ(-1, msLen(L, NULL));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_TRUE(msListGet(L, NULL, 0) == NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msListSet(L, value, 0, replacement);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msListAppend(L, value, replacement);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_TRUE(msDictGet(L, dict, NULL) == NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msDictSet(L, value, dictKey, replacement);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msDictSet(L, dict, NULL, replacement);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_TRUE(!msDictContains(L, value, dictKey));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msDictDelete(L, value, dictKey);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  msDictDelete(L, dict, NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+  MS_ASSERT_TRUE(msNewList(L, -1) == NULL);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
   msStateClearError(L);
   MS_ASSERT_EQ(-1, msLen(NULL, NULL));
@@ -1201,8 +1312,8 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   MS_ASSERT_TRUE(klass != NULL && first != NULL && second != NULL);
   MS_ASSERT_EQ((long long)msTestObjectHash(L, first), (long long)msTestObjectHash(L, first));
   MS_ASSERT_EQ((long long)msTestObjectHash(L, klass), (long long)msTestObjectHash(L, klass));
-  MS_ASSERT_TRUE(msObjectValueEquals(first, first));
-  MS_ASSERT_TRUE(!msObjectValueEquals(first, second));
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, first, first));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, first, second));
   const char* longName = "attribute-name-that-is-longer-than-the-intern-limit";
   msSetAttr(L, first, longName, msNewInt(L, 77));
   MS_ASSERT_EQ(0, L->main.stackTop);
@@ -1271,9 +1382,11 @@ static const MsTestCase msTestCases[] = {
   {"object.valueEqualsLargeIntPrecision", testobjectvalueEqualsLargeIntPrecision},
   {"object.truthinessTable", testobjecttruthinessTable},
   {"object.listNormalizeIndexAndMutation", testobjectlistNormalizeIndexAndMutation},
+  {"object.listInsertAndRemoveOomPreserveItems", testobjectlistInsertAndRemoveOomPreserveItems},
   {"object.dictHashStorageGrowthTombstonesAndIteration", testobjectdictHashStorageGrowthTombstonesAndIteration},
   {"object.dictProbeVisitsAllSlots", testobjectdictProbeVisitsAllSlots},
   {"object.dictGrowthOomPreservesStorage", testobjectdictGrowthOomPreservesStorage},
+  {"object.dictEqualityPropagatesHashErrors", testobjectdictEqualityPropagatesHashErrors},
   {"object.dictSnapshotOomRestoresRootStack", testobjectdictSnapshotOomRestoresRootStack},
   {"object.dictSnapshotNestedRootGrowthOomRestoresBaseline",
       testobjectdictSnapshotNestedRootGrowthOomRestoresBaseline},

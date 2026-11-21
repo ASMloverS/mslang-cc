@@ -236,7 +236,7 @@ static uint32_t msHashMix64(uint64_t x) {
   return (uint32_t)x;
 }
 
-bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b) {
+bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsObject* b) {
   if (a == b) {
     // Identity fast path (interning residency) -- but NaN is unequal even to
     // itself (02-types section 3.2), so floats take the value compare here.
@@ -299,22 +299,11 @@ bool msObjectValueEquals(const struct MsObject* a, const struct MsObject* b) {
       return ((const struct MsFloat*)a)->value == ((const struct MsFloat*)b)->value;
     case MS_TYPE_STRING:
       return msStringEquals((const struct MsString*)a, (const struct MsString*)b);
-    case MS_TYPE_LIST: {
-      const struct MsList* lhs = (const struct MsList*)a;
-      const struct MsList* rhs = (const struct MsList*)b;
-      if (lhs->len != rhs->len) {
-        return false;
-      }
-      for (int64_t i = 0; i < lhs->len; ++i) {
-        if (!msObjectValueEquals(lhs->items[i], rhs->items[i])) {
-          return false;
-        }
-      }
-      return true;
-    }
+    case MS_TYPE_LIST:
+      return msListEqual(L, (struct MsList*)a, (struct MsList*)b);
+    case MS_TYPE_DICT:
+      return msDictEqual(L, (struct MsDict*)a, (struct MsDict*)b);
     default:
-      // Value semantics for remaining containers/instances land in tasks 16/25
-      // inside this function; callers see no change.
       return false;
   }
 }

@@ -880,12 +880,18 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
     return MS_OK;
   }
   if (op == MS_OP_EQ || op == MS_OP_NE) {
-    bool equal = lhs == rhs || msObjectValueEquals(lhs, rhs);
+    bool equal = lhs == rhs || msObjectValueEquals(L, lhs, rhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return msVmPropagatedErrorAt(L, frame);
+    }
     *out = op == MS_OP_EQ ? equal : !equal;
     return MS_OK;
   }
   if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_LIST) {
     *out = msListContains(L, (struct MsList*)rhs, lhs);
+    if (msStateErrorResult(L) != MS_OK) {
+      return msVmPropagatedErrorAt(L, frame);
+    }
     return MS_OK;
   }
   if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_DICT) {
