@@ -191,8 +191,12 @@ bool msDictContainsKey(MsState* L, struct MsDict* dict, struct MsObject* key) {
   return msDictGetValue(L, dict, key) != NULL;
 }
 
-MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key) {
+static MsResult msDictRemoveEntry(MsState* L, struct MsDict* dict, struct MsObject* key,
+    bool raiseMissing, struct MsObject** valueOut) {
   MS_ASSERT(L != NULL && dict != NULL && key != NULL);
+  if (valueOut != NULL) {
+    *valueOut = NULL;
+  }
   uint32_t hash = 0;
   if (!msObjectHash(L, key, &hash)) {
     return msStateErrorResult(L);
@@ -200,8 +204,14 @@ MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key) 
   int64_t slot = -1;
   int64_t entryIndex = msDictFindEntry(dict, key, hash, &slot);
   if (entryIndex < 0) {
-    msRaiseRuntimeError(L, "KeyError");
-    return msStateErrorResult(L);
+    if (raiseMissing) {
+      msRaiseRuntimeError(L, "KeyError");
+      return msStateErrorResult(L);
+    }
+    return MS_OK;
+  }
+  if (valueOut != NULL) {
+    *valueOut = dict->entries[entryIndex].value;
   }
   dict->indices[slot] = -(int32_t)(entryIndex + 1);
   dict->entries[entryIndex].key = NULL;
@@ -211,25 +221,13 @@ MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key) 
   return MS_OK;
 }
 
+MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key) {
+  return msDictRemoveEntry(L, dict, key, true, NULL);
+}
+
 struct MsObject* msDictPop(MsState* L, struct MsDict* dict, struct MsObject* key) {
-  MS_ASSERT(L != NULL && dict != NULL && key != NULL);
-  uint32_t hash = 0;
-  if (!msObjectHash(L, key, &hash)) {
-    return NULL;
-  }
-  int64_t slot = -1;
-  int64_t entryIndex = msDictFindEntry(dict, key, hash, &slot);
-  if (entryIndex < 0) {
-    msRaiseRuntimeError(L, "KeyError");
-    return NULL;
-  }
-  struct MsObject* value = dict->entries[entryIndex].value;
-  dict->indices[slot] = -(int32_t)(entryIndex + 1);
-  dict->entries[entryIndex].key = NULL;
-  dict->entries[entryIndex].value = NULL;
-  dict->entries[entryIndex].hash = 0;
-  --dict->used;
-  return value;
+  struct MsObject* value = NULL;
+  return msDictRemoveEntry(L, dict, key, true, &value) == MS_OK ? value : NULL;
 }
 
 MsResult msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src) {
@@ -311,14 +309,11 @@ static struct MsObject* msDictPopMethod(MsState* L, int64_t argc, struct MsObjec
   if (dict == NULL) {
     return NULL;
   }
-  struct MsObject* value = msDictGetValue(L, dict, argv[1]);
-  if (value != NULL) {
-    return msDictPop(L, dict, argv[1]);
-  }
-  if (msStateErrorResult(L) != MS_OK) {
+  struct MsObject* value = NULL;
+  if (msDictRemoveEntry(L, dict, argv[1], argc == 2, &value) != MS_OK) {
     return NULL;
   }
-  return argc == 3 ? argv[2] : msDictPop(L, dict, argv[1]);
+  return value == NULL ? argv[2] : value;
 }
 
 enum MsDictSnapshotKind {

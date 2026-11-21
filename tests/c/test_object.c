@@ -13,6 +13,7 @@
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
+#include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
 MS_TEST(object, typeTagCountIs20) {
@@ -872,6 +873,126 @@ MS_TEST(object, dictGrowthOomPreservesStorage) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+static struct MsString* msTestMethodQuery(const char* name) {
+  size_t len = strlen(name);
+  struct MsString* query = msAlloc(sizeof(*query) + len + 1);
+  MS_ASSERT_TRUE(query != NULL);
+  if (query == NULL) {
+    return NULL;
+  }
+  query->byteLen = len;
+  memcpy(query->data, name, len + 1);
+  return query;
+}
+
+MS_TEST(object, dictSnapshotOomRestoresRootStack) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsDict* dict = (struct MsDict*)msNewDict(L);
+  struct MsObject* key = (struct MsObject*)msStringFromCStr(&L->heap, "key");
+  struct MsObject* value = msNewInt(L, 42);
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, key, value));
+  struct MsString* itemsName = msStringFromCStr(&L->heap, "items");
+  struct MsObject* itemsMethod = msDictMethod(L, itemsName, true);
+  MS_ASSERT_TRUE(itemsMethod != NULL);
+  MsCFunction items = msAsCFunction(itemsMethod);
+  struct MsObject* argv[] = {(struct MsObject*)dict};
+  for (int64_t failAfter = 0; failAfter <= 5; ++failAfter) {
+    msMemSetFailAfter(failAfter);
+    struct MsObject* snapshot = items(L, 1, argv);
+    msMemSetFailAfter(-1);
+    MS_ASSERT_EQ(0, L->main.stackTop);
+    if (failAfter < 5) {
+      MS_ASSERT_TRUE(snapshot == NULL);
+      MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+      msStateClearError(L);
+    } else {
+      MS_ASSERT_TRUE(snapshot != NULL);
+      MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+      MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(snapshot));
+      struct MsList* result = (struct MsList*)snapshot;
+      MS_ASSERT_EQ(1, msListLen(result));
+      struct MsList* item = (struct MsList*)result->items[0];
+      MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag((struct MsObject*)item));
+      MS_ASSERT_EQ(2, msListLen(item));
+      MS_ASSERT_TRUE(item->items[0] == key);
+      MS_ASSERT_TRUE(item->items[1] == value);
+    }
+    msCoroutineDestroy(&L->main);
+    msCoroutineInit(&L->main);
+  }
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
+MS_TEST(object, dictMethodCacheOomRetriesAndBoundMethod) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* dict = msNewDict(L);
+  struct MsString* getName = msTestMethodQuery("get");
+  struct MsString* popName = msStringFromCStr(&L->heap, "pop");
+  MS_ASSERT_TRUE(dict != NULL && getName != NULL && popName != NULL);
+
+  msMemSetFailAfter(0);
+  struct MsObject* getMethod = msDictMethod(L, getName, true);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(getMethod == NULL);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(L->dictMethods[0] == NULL);
+  msStateClearError(L);
+  getMethod = msDictMethod(L, getName, true);
+  MS_ASSERT_TRUE(getMethod != NULL);
+  MS_ASSERT_TRUE(L->dictMethods[0] == getMethod);
+
+  msMemSetFailAfter(0);
+  struct MsObject* popMethod = msDictMethod(L, popName, true);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(popMethod == NULL);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(L->dictMethods[1] == NULL);
+  msStateClearError(L);
+  popMethod = msDictMethod(L, popName, true);
+  MS_ASSERT_TRUE(popMethod != NULL);
+  MS_ASSERT_TRUE(L->dictMethods[1] == popMethod);
+
+  msMemSetFailAfter(0);
+  struct MsObject* cached = msDictMethod(L, getName, true);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(cached == getMethod);
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+
+  msMemSetFailAfter(0);
+  struct MsObject* bound = msObjGetAttr(L, dict, getName);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_TRUE(bound == NULL);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_TRUE(L->dictMethods[0] == getMethod);
+  MS_ASSERT_EQ(0, L->main.stackTop);
+  msStateClearError(L);
+  bound = msObjGetAttr(L, dict, getName);
+  MS_ASSERT_TRUE(bound != NULL);
+  MS_ASSERT_EQ(MS_TYPE_BOUND_METHOD, msObjectTag(bound));
+  MS_ASSERT_TRUE(((struct MsBoundMethod*)bound)->receiver == dict);
+  MS_ASSERT_TRUE(((struct MsBoundMethod*)bound)->callable == getMethod);
+  MS_ASSERT_TRUE(L->dictMethods[0] == getMethod);
+
+  msFree(getName);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 MS_TEST(object, unhashableKeysSetErrors) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -1107,6 +1228,8 @@ static const MsTestCase msTestCases[] = {
   {"object.dictHashStorageGrowthTombstonesAndIteration", testobjectdictHashStorageGrowthTombstonesAndIteration},
   {"object.dictProbeVisitsAllSlots", testobjectdictProbeVisitsAllSlots},
   {"object.dictGrowthOomPreservesStorage", testobjectdictGrowthOomPreservesStorage},
+  {"object.dictSnapshotOomRestoresRootStack", testobjectdictSnapshotOomRestoresRootStack},
+  {"object.dictMethodCacheOomRetriesAndBoundMethod", testobjectdictMethodCacheOomRetriesAndBoundMethod},
   {"object.unhashableKeysSetErrors", testobjectunhashableKeysSetErrors},
   {"object.publicContainerApi", testobjectpublicContainerApi},
   {"object.classNameTableGrowthDeleteAndIdentityHash", testobjectclassNameTableGrowthDeleteAndIdentityHash},
