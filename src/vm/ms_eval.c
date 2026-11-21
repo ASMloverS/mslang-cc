@@ -44,6 +44,9 @@ static char* msEvalReadFile(MsState* L, const char* path, size_t* outLen) {
   size_t readLen = fread(source, 1, (size_t)size, file);
   if (readLen != (size_t)size) {
     int sysErrno = errno;
+    if (!ferror(file) || sysErrno == 0) {
+      sysErrno = EIO;
+    }
     msFree(source);
     fclose(file);
     msRaiseOSError(L, sysErrno, "%s", path);

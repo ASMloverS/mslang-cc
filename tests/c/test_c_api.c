@@ -41,6 +41,10 @@ MS_TEST(cApi, syntaxAndRuntimeResults) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
   MS_ASSERT_EQ(MS_ERROR_SYNTAX, msEvalStringAs(L, "func broken(\n", "broken.ms"));
+  MsObject* error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  const char* message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL && strstr(message, "broken.ms") != NULL);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalString(L, "assert(false)\n"));
   MS_ASSERT_EQ(MS_OK, msEvalString(L, "assert(true)\n"));
   msCloseState(L);
