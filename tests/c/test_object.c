@@ -949,6 +949,53 @@ MS_TEST(object, dictEqualityPropagatesHashErrors) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, dictSetAndRemovePropagateKeyComparisonErrors) {
+  for (int operation = 0; operation < 2; ++operation) {
+    msMemResetStats();
+    MsState* L = msNewState();
+    MS_ASSERT_TRUE(L != NULL);
+    if (L == NULL) {
+      return;
+    }
+    struct MsDict* dict = (struct MsDict*)msNewDict(L);
+    struct MsObject* keys[6];
+    for (int64_t i = 0; i < 6; ++i) {
+      char name[16];
+      snprintf(name, sizeof(name), "key_%lld", (long long)i);
+      keys[i] = (struct MsObject*)msStringFromCStr(&L->heap, name);
+      MS_ASSERT_EQ(MS_OK, msDictSetValue(L, dict, keys[i], msNewInt(L, i)));
+    }
+    uint32_t hash = 0;
+    MS_ASSERT_TRUE(msObjectHash(L, keys[0], &hash));
+    struct MsDict* storedKey = (struct MsDict*)msNewDict(L);
+    struct MsDict* queryKey = (struct MsDict*)msNewDict(L);
+    struct MsObject* nestedKey = (struct MsObject*)msStringFromCStr(&L->heap, "nested");
+    MS_ASSERT_EQ(MS_OK, msDictSetValue(L, storedKey, nestedKey, msNewInt(L, 1)));
+    MS_ASSERT_EQ(MS_OK, msDictSetValue(L, queryKey, nestedKey, msNewInt(L, 1)));
+    storedKey->entries[0].key = msNewList(L, 0);
+    dict->entries[0].key = (struct MsObject*)storedKey;
+    struct MsDictEntry* oldEntries = dict->entries;
+    int32_t* oldIndices = dict->indices;
+
+    MsResult result = operation == 0
+        ? msDictSetValueHashed(L, dict, (struct MsObject*)queryKey, msNewInt(L, 9), hash)
+        : msDictRemoveEntryHashed(L, dict, (struct MsObject*)queryKey, hash, true, NULL);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, result);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(L), "unhashable type: 'list'") != NULL);
+    MS_ASSERT_TRUE(dict->entries == oldEntries);
+    MS_ASSERT_TRUE(dict->indices == oldIndices);
+    MS_ASSERT_EQ(6, dict->used);
+    MS_ASSERT_EQ(6, dict->fill);
+    MS_ASSERT_EQ(6, dict->entriesLen);
+    MS_ASSERT_EQ(7, dict->mask);
+    msCloseState(L);
+    struct MsMemStats stats;
+    msMemGetStats(&stats);
+    MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+  }
+}
+
 static struct MsString* msTestMethodQuery(const char* name) {
   size_t len = strlen(name);
   struct MsString* query = msAlloc(sizeof(*query) + len + 1);
@@ -1387,6 +1434,7 @@ static const MsTestCase msTestCases[] = {
   {"object.dictProbeVisitsAllSlots", testobjectdictProbeVisitsAllSlots},
   {"object.dictGrowthOomPreservesStorage", testobjectdictGrowthOomPreservesStorage},
   {"object.dictEqualityPropagatesHashErrors", testobjectdictEqualityPropagatesHashErrors},
+  {"object.dictSetAndRemovePropagateKeyComparisonErrors", testobjectdictSetAndRemovePropagateKeyComparisonErrors},
   {"object.dictSnapshotOomRestoresRootStack", testobjectdictSnapshotOomRestoresRootStack},
   {"object.dictSnapshotNestedRootGrowthOomRestoresBaseline",
       testobjectdictSnapshotNestedRootGrowthOomRestoresBaseline},

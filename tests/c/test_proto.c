@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_dict.h"
+#include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
 #include "vm/ms_opcode.h"
@@ -494,6 +496,38 @@ MS_TEST(proto, addConstValueDedup) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(proto, addConstContainersUseStateFreeComparison) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsProtoBuilder b;
+  msProtoBuilderInit(&b);
+  struct MsObject* firstDict = msNewDict(L);
+  struct MsObject* secondDict = msNewDict(L);
+  MS_ASSERT_EQ(0, msProtoAddConst(&b, firstDict));
+  MS_ASSERT_EQ(1, msProtoAddConst(&b, secondDict));
+  MS_ASSERT_EQ(0, msProtoAddConst(&b, firstDict));
+
+  struct MsObject* firstList = msNewList(L, 1);
+  struct MsObject* secondList = msNewList(L, 1);
+  struct MsObject* repeatedList = msNewList(L, 1);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)firstList, firstDict));
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)secondList, secondDict));
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)repeatedList, firstDict));
+  MS_ASSERT_EQ(2, msProtoAddConst(&b, firstList));
+  MS_ASSERT_EQ(3, msProtoAddConst(&b, secondList));
+  MS_ASSERT_EQ(2, msProtoAddConst(&b, repeatedList));
+  MS_ASSERT_EQ(4, b.proto.constsLen);
+  msProtoBuilderDestroy(&b);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 MS_TEST(proto, addConstKeepsIntAndFloatSeparate) {
   msMemResetStats();
   struct MsProtoBuilder b;
@@ -951,6 +985,7 @@ static const MsTestCase msTestCases[] = {
   {"Proto.PatchStickyShortCircuit", testprotopatchStickyShortCircuit},
   {"Proto.PatchSAxNegativeBoundary", testprotopatchSAxNegativeBoundary},
   {"Proto.AddConstValueDedup", testprotoaddConstValueDedup},
+  {"Proto.AddConstContainersUseStateFreeComparison", testprotoaddConstContainersUseStateFreeComparison},
   {"Proto.AddConstKeepsIntAndFloatSeparate", testprotoaddConstKeepsIntAndFloatSeparate},
   {"Proto.AddConstPreservesSignedZero", testprotoaddConstPreservesSignedZero},
   {"Proto.AddConstStringContentDedup", testprotoaddConstStringContentDedup},

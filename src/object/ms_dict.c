@@ -14,6 +14,18 @@ static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
   return (slot + 1) & mask;
 }
 
+static bool msDictKeysEqual(MsState* L, const struct MsObject* a, const struct MsObject* b, bool* failed) {
+  MsResult previousResult = msStateErrorResult(L);
+  const struct MsString* previousError = L->error;
+  bool equal = msObjectValueEquals(L, a, b);
+  MsResult result = msStateErrorResult(L);
+  // Read-only lookup remains usable with a sticky error; only a new comparison
+  // error aborts probing.
+  *failed = result != MS_OK
+      && (previousResult == MS_OK || previousResult != result || previousError != L->error);
+  return equal;
+}
+
 static int64_t msDictFindEntry(MsState* L, const struct MsDict* dict, const struct MsObject* key,
     uint32_t hash, int64_t* slotOut) {
   if (dict->indices == NULL) {
@@ -26,11 +38,18 @@ static int64_t msDictFindEntry(MsState* L, const struct MsDict* dict, const stru
     if (stored > 0) {
       int64_t entryIndex = (int64_t)stored - 1;
       const struct MsDictEntry* entry = &dict->entries[entryIndex];
-      if (entry->hash == hash && msObjectValueEquals(L, entry->key, key)) {
-        if (slotOut != NULL) {
-          *slotOut = slot;
+      if (entry->hash == hash) {
+        bool failed = false;
+        bool equal = msDictKeysEqual(L, entry->key, key, &failed);
+        if (failed) {
+          return -1;
         }
-        return entryIndex;
+        if (equal) {
+          if (slotOut != NULL) {
+            *slotOut = slot;
+          }
+          return entryIndex;
+        }
       }
     }
     slot = msDictNextSlot(slot, dict->mask);
@@ -118,7 +137,16 @@ MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, s
   if (!msObjectHash(L, key, &hash)) {
     return msStateErrorResult(L);
   }
+  return msDictSetValueHashed(L, dict, key, value, hash);
+}
+
+MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value,
+    uint32_t hash) {
+  MS_ASSERT(L != NULL && dict != NULL && key != NULL && value != NULL);
   int64_t existing = msDictFindEntry(L, dict, key, hash, NULL);
+  if (msStateErrorResult(L) != MS_OK) {
+    return msStateErrorResult(L);
+  }
   if (existing >= 0) {
     dict->entries[existing].value = value;
     return MS_OK;
@@ -149,9 +177,16 @@ MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, s
       } else {
         int64_t entryIndex = (int64_t)stored - 1;
         struct MsDictEntry* entry = &dict->entries[entryIndex];
-        if (entry->hash == hash && msObjectValueEquals(L, entry->key, key)) {
-          entry->value = value;
-          return MS_OK;
+        if (entry->hash == hash) {
+          bool failed = false;
+          bool equal = msDictKeysEqual(L, entry->key, key, &failed);
+          if (failed) {
+            return msStateErrorResult(L);
+          }
+          if (equal) {
+            entry->value = value;
+            return MS_OK;
+          }
         }
       }
       slot = msDictNextSlot(slot, dict->mask);
@@ -197,15 +232,24 @@ bool msDictContainsKey(MsState* L, struct MsDict* dict, struct MsObject* key) {
 static MsResult msDictRemoveEntry(MsState* L, struct MsDict* dict, struct MsObject* key,
     bool raiseMissing, struct MsObject** valueOut) {
   MS_ASSERT(L != NULL && dict != NULL && key != NULL);
-  if (valueOut != NULL) {
-    *valueOut = NULL;
-  }
   uint32_t hash = 0;
   if (!msObjectHash(L, key, &hash)) {
     return msStateErrorResult(L);
   }
+  return msDictRemoveEntryHashed(L, dict, key, hash, raiseMissing, valueOut);
+}
+
+MsResult msDictRemoveEntryHashed(MsState* L, struct MsDict* dict, struct MsObject* key,
+    uint32_t hash, bool raiseMissing, struct MsObject** valueOut) {
+  MS_ASSERT(L != NULL && dict != NULL && key != NULL);
+  if (valueOut != NULL) {
+    *valueOut = NULL;
+  }
   int64_t slot = -1;
   int64_t entryIndex = msDictFindEntry(L, dict, key, hash, &slot);
+  if (msStateErrorResult(L) != MS_OK) {
+    return msStateErrorResult(L);
+  }
   if (entryIndex < 0) {
     if (raiseMissing) {
       msRaiseRuntimeError(L, "KeyError");

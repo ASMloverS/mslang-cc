@@ -26,9 +26,13 @@ struct MsDict {
 
 struct MsObject* msNewDict(MsState* L);
 MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value);
+MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value,
+    uint32_t hash);
 struct MsObject* msDictGetValue(MsState* L, struct MsDict* dict, struct MsObject* key);
 bool msDictContainsKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key);
+MsResult msDictRemoveEntryHashed(MsState* L, struct MsDict* dict, struct MsObject* key,
+    uint32_t hash, bool raiseMissing, struct MsObject** valueOut);
 struct MsObject* msDictPop(MsState* L, struct MsDict* dict, struct MsObject* key);
 bool msDictEqual(MsState* L, struct MsDict* a, struct MsDict* b);
 MsResult msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src);
