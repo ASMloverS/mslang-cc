@@ -540,6 +540,13 @@ MS_TEST(cApi, callMethodsAndAccessAttributes) {
   MS_ASSERT_TRUE(msCallMethod(L, counter, "notCallable", 0, NULL) == NULL);
   MS_ASSERT_TRUE(msErrorOccurred(L));
   msErrorClear(L);
+  MS_ASSERT_TRUE(msCallMethod(L, counter, "increment", 1, NULL) == NULL);
+  MsObject* callError = msErrorGet(L);
+  MS_ASSERT_TRUE(callError != NULL);
+  const char* callMessage = msAsCString(L, callError);
+  MS_ASSERT_TRUE(callMessage != NULL);
+  MS_ASSERT_TRUE(strcmp(
+      callMessage, "TypeError: msCallMethod() argv must not be null when arguments are present") == 0);
   MS_ASSERT_TRUE(msCallObject(L, replacement, 0, NULL) == NULL);
   MS_ASSERT_TRUE(msErrorOccurred(L));
   msErrorClear(L);

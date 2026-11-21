@@ -32,18 +32,18 @@ static MsResult msCallPublicName(MsState* L, const char* name, struct MsString**
   return MS_OK;
 }
 
-static bool msCallValidateArgs(MsState* L, int64_t argc, MsObject** argv) {
+static bool msCallValidateArgs(MsState* L, const char* operation, int64_t argc, MsObject** argv) {
   if (argc < 0 || argc > INT_MAX) {
-    msRaiseTypeError(L, "msCallObject() argument count is out of range");
+    msRaiseTypeError(L, "%s() argument count is out of range", operation);
     return false;
   }
   if (argc > 0 && argv == NULL) {
-    msRaiseTypeError(L, "msCallObject() argv must not be null when arguments are present");
+    msRaiseTypeError(L, "%s() argv must not be null when arguments are present", operation);
     return false;
   }
   for (int64_t i = 0; i < argc; ++i) {
     if (argv[i] == NULL) {
-      msRaiseTypeError(L, "msCallObject() arguments must not be null");
+      msRaiseTypeError(L, "%s() arguments must not be null", operation);
       return false;
     }
   }
@@ -74,7 +74,7 @@ MsObject* msCallObject(MsState* L, MsObject* callable, int64_t argc, MsObject** 
     msRaiseTypeError(L, "msCallObject() callable must not be null");
     return NULL;
   }
-  if (!msCallValidateArgs(L, argc, argv)) {
+  if (!msCallValidateArgs(L, "msCallObject", argc, argv)) {
     return NULL;
   }
   size_t rootDepth = L->gc.rootCount;
@@ -95,7 +95,7 @@ MsObject* msCallMethod(MsState* L, MsObject* obj, const char* method, int64_t ar
     msRaiseTypeError(L, "msCallMethod() object and method must not be null");
     return NULL;
   }
-  if (!msCallValidateArgs(L, argc, argv)) {
+  if (!msCallValidateArgs(L, "msCallMethod", argc, argv)) {
     return NULL;
   }
   size_t rootDepth = L->gc.rootCount;
