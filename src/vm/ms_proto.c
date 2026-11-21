@@ -226,7 +226,7 @@ void msProtoBuilderInit(struct MsProtoBuilder* b) {
   memset(b, 0, sizeof(*b));
   b->proto.header.type = NULL;
   b->proto.header.tag = (uint8_t)MS_TYPE_PROTO;
-  b->proto.header.markColor = MS_MARK_WHITE;
+  b->proto.header.markColor = MS_GC_WHITE;
   b->proto.header.gcNext = NULL;
 }
 

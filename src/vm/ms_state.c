@@ -71,7 +71,9 @@ MsState* msNewState(void) {
     return NULL;
   }
   memset(L, 0, sizeof(*L));
-  if (msHeapInit(&L->heap) != MS_OK) {
+  msGcInit(&L->gc);
+  if (msHeapInit(L, &L->heap) != MS_OK) {
+    msGcDestroy(&L->gc);
     msFree(L);
     return NULL;
   }
@@ -95,6 +97,8 @@ void msCloseState(MsState* L) {
   }
   msCoroutineDestroy(&L->main);
   msFree(L->globals);
+  msGcFreeAllObjects(L);
+  msGcDestroy(&L->gc);
   msHeapDestroy(&L->heap);
   msFree(L);
 }

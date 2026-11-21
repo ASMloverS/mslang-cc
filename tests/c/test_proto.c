@@ -10,6 +10,7 @@
 #include "object/ms_string.h"
 #include "vm/ms_opcode.h"
 #include "vm/ms_proto.h"
+#include "vm/ms_state_internal.h"
 #include "ms_test.h"
 
 // Dumps proto into buf (NUL-terminated) via a tmpfile.
@@ -468,14 +469,16 @@ MS_TEST(proto, patchSAxNegativeBoundary) {
 
 MS_TEST(proto, addConstValueDedup) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
   // Values >= 4096 are outside the int cache: every msIntNew returns a
   // distinct object, so equal values below always come from distinct pointers.
-  struct MsObject* kA = (struct MsObject*)msIntNew(&heap, 5000);
-  struct MsObject* kA2 = (struct MsObject*)msIntNew(&heap, 5000);
-  struct MsObject* kB = (struct MsObject*)msIntNew(&heap, 5001);
-  struct MsObject* kC = (struct MsObject*)msIntNew(&heap, 5002);
+  struct MsObject* kA = (struct MsObject*)msIntNew(heap, 5000);
+  struct MsObject* kA2 = (struct MsObject*)msIntNew(heap, 5000);
+  struct MsObject* kB = (struct MsObject*)msIntNew(heap, 5001);
+  struct MsObject* kC = (struct MsObject*)msIntNew(heap, 5002);
   MS_ASSERT_TRUE(kA != kA2);   // distinct pointers, equal value
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
@@ -490,7 +493,8 @@ MS_TEST(proto, addConstValueDedup) {
   MS_ASSERT_TRUE(b.proto.consts[1] == kB);
   MS_ASSERT_TRUE(b.proto.consts[2] == kC);
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -532,23 +536,26 @@ MS_TEST(proto, addConstKeepsIntAndFloatSeparate) {
   msMemResetStats();
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* iOne = (struct MsObject*)msIntNew(&heap, 5000);
-  struct MsObject* fOne = (struct MsObject*)msFloatNew(&heap, 5000.0);
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
+  struct MsObject* iOne = (struct MsObject*)msIntNew(heap, 5000);
+  struct MsObject* fOne = (struct MsObject*)msFloatNew(heap, 5000.0);
   MS_ASSERT_TRUE(iOne != NULL && fOne != NULL);
   // Same numeric value, different tags: must NOT share a slot (05-bytecode-proto).
   MS_ASSERT_EQ(0, msProtoAddConst(&b, iOne));
   MS_ASSERT_EQ(1, msProtoAddConst(&b, fOne));
   MS_ASSERT_EQ(2, b.proto.constsLen);
   // Same-tag re-adds still dedup, including a fresh equal-value pointer.
-  struct MsObject* iOne2 = (struct MsObject*)msIntNew(&heap, 5000);
-  struct MsObject* fOne2 = (struct MsObject*)msFloatNew(&heap, 5000.0);
+  struct MsObject* iOne2 = (struct MsObject*)msIntNew(heap, 5000);
+  struct MsObject* fOne2 = (struct MsObject*)msFloatNew(heap, 5000.0);
   MS_ASSERT_EQ(0, msProtoAddConst(&b, iOne2));
   MS_ASSERT_EQ(1, msProtoAddConst(&b, fOne2));
   MS_ASSERT_EQ(2, b.proto.constsLen);
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -558,20 +565,23 @@ MS_TEST(proto, addConstStringContentDedup) {
   msMemResetStats();
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
   char buf[41];
   memset(buf, 'z', 40);
   buf[40] = '\0';
-  struct MsString* s1 = msStringNew(&heap, buf, 40);   // long: not interned
-  struct MsString* s2 = msStringNew(&heap, buf, 40);
+  struct MsString* s1 = msStringNew(heap, buf, 40);   // long: not interned
+  struct MsString* s2 = msStringNew(heap, buf, 40);
   MS_ASSERT_TRUE(s1 != NULL && s2 != NULL);
   MS_ASSERT_TRUE(s1 != s2);                            // distinct pointers, equal content
   MS_ASSERT_EQ(0, msProtoAddConst(&b, (struct MsObject*)s1));
   MS_ASSERT_EQ(0, msProtoAddConst(&b, (struct MsObject*)s2));
   MS_ASSERT_EQ(1, b.proto.constsLen);
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -579,9 +589,11 @@ MS_TEST(proto, addConstStringContentDedup) {
 
 MS_TEST(proto, addConstCap65536) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* kA = (struct MsObject*)msIntNew(&heap, 5000);
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
+  struct MsObject* kA = (struct MsObject*)msIntNew(heap, 5000);
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
   // Simulate a full pool by writing the public builder field directly (the
@@ -593,7 +605,8 @@ MS_TEST(proto, addConstCap65536) {
   MS_ASSERT_EQ(MS_ERROR_SYNTAX, b.error);
   b.proto.constsLen = 0;   // restore before destroy
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -619,25 +632,28 @@ MS_TEST(proto, addTryBlockFieldsPreserved) {
 
 MS_TEST(proto, addConstGrowthAndDedupAfterRegrow) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
   for (int i = 0; i < 16; ++i) {
     // Each value is unique and outside the int cache: 16 distinct objects.
-    struct MsObject* k = (struct MsObject*)msIntNew(&heap, 5000 + i);
+    struct MsObject* k = (struct MsObject*)msIntNew(heap, 5000 + i);
     MS_ASSERT_EQ(i, msProtoAddConst(&b, k));
   }
   MS_ASSERT_EQ(16, b.proto.constsLen);
   MS_ASSERT_EQ(16, b.constsCap);   // doubling from 8: 8 -> 16
   // The value-dedup scan must still hit entries written before the
   // reallocation, even when the match arrives as a fresh pointer.
-  struct MsObject* k3 = (struct MsObject*)msIntNew(&heap, 5003);
+  struct MsObject* k3 = (struct MsObject*)msIntNew(heap, 5003);
   MS_ASSERT_TRUE(k3 != b.proto.consts[3]);
   MS_ASSERT_EQ(3, msProtoAddConst(&b, k3));
   MS_ASSERT_EQ(16, b.proto.constsLen);
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -645,10 +661,12 @@ MS_TEST(proto, addConstGrowthAndDedupAfterRegrow) {
 
 MS_TEST(proto, addConstAndTryBlockOomSticky) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* kA = (struct MsObject*)msIntNew(&heap, 5000);
-  struct MsObject* kB = (struct MsObject*)msIntNew(&heap, 5001);
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
+  struct MsObject* kA = (struct MsObject*)msIntNew(heap, 5000);
+  struct MsObject* kB = (struct MsObject*)msIntNew(heap, 5001);
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
   msMemSetFailAfter(0);   // the consts grow fails
@@ -668,7 +686,8 @@ MS_TEST(proto, addConstAndTryBlockOomSticky) {
   MS_ASSERT_EQ(MS_ERROR_OOM,
       msProtoAddTryBlock(&b, 0, 1, MS_PROTO_PC_NONE, MS_PROTO_PC_NONE));
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -676,9 +695,11 @@ MS_TEST(proto, addConstAndTryBlockOomSticky) {
 
 MS_TEST(proto, buildShrinksToExactLen) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* kA = (struct MsObject*)msIntNew(&heap, 5000);
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
+  struct MsObject* kA = (struct MsObject*)msIntNew(heap, 5000);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   // Baseline: the byte-exact check below counts proto allocations only.
@@ -709,7 +730,8 @@ MS_TEST(proto, buildShrinksToExactLen) {
   MS_ASSERT_EQ(MS_OK, b.error);
   msProtoBuilderDestroy(&b);
   msProtoFree(proto);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
@@ -780,9 +802,11 @@ MS_TEST(proto, lineAtBinarySearch) {
 
 MS_TEST(proto, dumpGolden) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* kA = (struct MsObject*)msIntNew(&heap, 5000);
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
+  struct MsObject* kA = (struct MsObject*)msIntNew(heap, 5000);
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
   MS_ASSERT_EQ(0, msProtoAddConst(&b, kA));
@@ -827,7 +851,8 @@ MS_TEST(proto, dumpGolden) {
     MS_ASSERT_TRUE(false);
   }
   msProtoFree(proto);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -835,10 +860,12 @@ MS_TEST(proto, dumpGolden) {
 
 MS_TEST(proto, buildFreeNoLeaks) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* kA = (struct MsObject*)msIntNew(&heap, 5000);
-  struct MsObject* kB = (struct MsObject*)msIntNew(&heap, 5001);
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
+  struct MsObject* kA = (struct MsObject*)msIntNew(heap, 5000);
+  struct MsObject* kB = (struct MsObject*)msIntNew(heap, 5001);
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
   msProtoAddConst(&b, kA);
@@ -851,7 +878,8 @@ MS_TEST(proto, buildFreeNoLeaks) {
   struct MsProto* proto = NULL;
   MS_ASSERT_EQ(MS_OK, msProtoBuild(&b, &proto));
   msProtoFree(proto);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -937,12 +965,14 @@ MS_TEST(proto, dumpFlagsAndNamedProto) {
 
 MS_TEST(proto, addConstPreservesSignedZero) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState L = {0};
+  struct MsHeap* heap = &L.heap;
+  msGcInit(&L.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&L, heap));
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
-  struct MsFloat* positive = msFloatNew(&heap, 0.0);
-  struct MsFloat* negative = msFloatNew(&heap, -0.0);
+  struct MsFloat* positive = msFloatNew(heap, 0.0);
+  struct MsFloat* negative = msFloatNew(heap, -0.0);
   MS_ASSERT_TRUE(positive != NULL && negative != NULL);
   int first = msProtoAddConst(&b, (struct MsObject*)positive);
   int second = msProtoAddConst(&b, (struct MsObject*)negative);
@@ -953,12 +983,13 @@ MS_TEST(proto, addConstPreservesSignedZero) {
     MS_ASSERT_TRUE(!signbit(msFloatValue(b.proto.consts[0])));
     MS_ASSERT_TRUE(signbit(msFloatValue(b.proto.consts[1])));
   }
-  struct MsFloat* negativeAgain = msFloatNew(&heap, -0.0);
+  struct MsFloat* negativeAgain = msFloatNew(heap, -0.0);
   MS_ASSERT_TRUE(negativeAgain != NULL);
   MS_ASSERT_EQ(1, msProtoAddConst(&b, (struct MsObject*)negativeAgain));
   MS_ASSERT_EQ(2, b.proto.constsLen);
   msProtoBuilderDestroy(&b);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L.gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);

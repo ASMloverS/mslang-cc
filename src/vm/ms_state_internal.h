@@ -14,6 +14,7 @@ struct MsGlobalEntry {
 
 struct MsState {
   struct MsHeap heap;
+  struct MsGc gc;
   struct MsCoroutine main;
   struct MsGlobalEntry* globals;
   int globalsLen;

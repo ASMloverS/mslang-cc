@@ -8,6 +8,7 @@
 #include <mslang/error.h>
 
 #include "core/ms_common.h"
+#include "gc/ms_gc.h"
 
 struct MsString;
 
@@ -24,16 +25,11 @@ typedef enum {
   MS_TYPE_PROTO
 } MsTypeTag;
 
-typedef enum {
-  MS_MARK_WHITE = 0,         // unmarked; sweep candidate once GC lands (task 17)
-  MS_MARK_BLACK = 1          // marked / permanent (singletons, cache, type objects)
-} MsMarkColor;
-
 struct MsObjectHeader {
   struct MsType* type;       // heap objects: never NULL; internal protos: NULL
   uint8_t tag;               // MsTypeTag, cached for O(1) dispatch
-  uint8_t markColor;         // MsMarkColor
-  struct MsObject* gcNext;   // next node in the heap's all-objects list
+  uint8_t markColor;         // MsGcColor
+  struct MsObject* gcNext;   // next node in the GC's all-objects list
 };
 
 struct MsObject {
@@ -66,8 +62,7 @@ struct MsType {
 #define MS_INT_CACHE_SIZE (MS_INT_CACHE_MAX - MS_INT_CACHE_MIN + 1)   // 4352
 
 struct MsHeap {
-  struct MsObject* allObjects;            // head of the all-objects list (gcNext chain)
-  size_t objectCount;                     // linked (GC-managed) objects; threshold input for task 17
+  MsState* state;                         // owning state and its GC; never NULL after initialization
   struct MsObject nilObject;              // the nil singleton
   struct MsBool trueObject;               // the true singleton
   struct MsBool falseObject;              // the false singleton
@@ -85,21 +80,23 @@ _Static_assert(sizeof(struct MsObjectHeader) == 24,
 #endif
 
 // Call once on an uninitialized (or destroyed) heap; double-init leaks.
-// MS_ERROR_OOM leaves *heap zeroed.
-MsResult msHeapInit(struct MsHeap* heap);
+// MS_ERROR_OOM leaves *heap zeroed. L owns the heap and its GC.
+MsResult msHeapInit(MsState* L, struct MsHeap* heap);
 
 // Frees every linked object, then the intern buckets. NULL or zeroed heap is a no-op.
 void msHeapDestroy(struct MsHeap* heap);
 
-// Core allocation: msAlloc's size bytes, initializes the header, links into the
-// all-objects list (gcNext), bumps objectCount. Returns NULL on OOM.
-// All concrete constructors funnel through here; direct msAlloc of objects is
-// forbidden outside this module.
+// Core allocation: initializes the header and registers the object with the
+// owning state's GC. Returns NULL on OOM. All concrete constructors funnel
+// through here; direct msAlloc of objects is forbidden outside this module.
 struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size);
 
+// Releases payload storage and the object itself. The caller unlinks obj.
+void msObjFree(MsState* L, struct MsObject* obj);
+
 // Unlinks obj from the all-objects list and frees it (also removing interned
-// strings from the intern table). Used by the GC sweep (task 17); NOT part
-// of normal value lifecycle before then.
+// strings from the intern table). Used by constructors that fail after GC
+// registration; normal unreachable objects are reclaimed by msGcSweep.
 void msObjectFree(struct MsHeap* heap, struct MsObject* obj);
 
 // Singleton accessors (per-heap; no mutable globals).

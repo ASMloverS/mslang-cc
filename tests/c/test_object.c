@@ -54,21 +54,26 @@ MS_TEST(object, internalProtoTagIsOutsideHeapTypes) {
 
 MS_TEST(object, allocLinksIntoAllObjectsList) {
   msMemResetStats();
-  struct MsHeap heap;
-  memset(&heap, 0, sizeof(heap));
-  struct MsObject* a = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
-  struct MsObject* b = msObjectAlloc(&heap, MS_TYPE_FLOAT, sizeof(struct MsFloat));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  memset(heap, 0, sizeof(*heap));
+  heap->state = L;
+  struct MsObject* a = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
+  struct MsObject* b = msObjectAlloc(heap, MS_TYPE_FLOAT, sizeof(struct MsFloat));
   MS_ASSERT_TRUE(a != NULL && b != NULL);
-  MS_ASSERT_TRUE(heap.allObjects == b);          // LIFO head insertion
+  MS_ASSERT_TRUE(L->gc.allObjects == b);          // LIFO head insertion
   MS_ASSERT_TRUE(b->header.gcNext == a);
   MS_ASSERT_TRUE(a->header.gcNext == NULL);
-  MS_ASSERT_EQ(2, (long long)heap.objectCount);
-  MS_ASSERT_TRUE(a->header.type == &heap.types[MS_TYPE_INT]);
+  MS_ASSERT_EQ(2, (long long)L->gc.objectCount);
+  MS_ASSERT_TRUE(a->header.type == &heap->types[MS_TYPE_INT]);
   MS_ASSERT_EQ(MS_TYPE_INT, a->header.tag);
-  MS_ASSERT_EQ(MS_MARK_WHITE, a->header.markColor);
-  MS_ASSERT_TRUE(b->header.type == &heap.types[MS_TYPE_FLOAT]);
+  MS_ASSERT_EQ(MS_GC_WHITE, a->header.markColor);
+  MS_ASSERT_TRUE(b->header.type == &heap->types[MS_TYPE_FLOAT]);
   MS_ASSERT_EQ(MS_TYPE_FLOAT, b->header.tag);
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -76,27 +81,32 @@ MS_TEST(object, allocLinksIntoAllObjectsList) {
 
 MS_TEST(object, freeUnlinksHeadMidTail) {
   msMemResetStats();
-  struct MsHeap heap;
-  memset(&heap, 0, sizeof(heap));
-  struct MsObject* a = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
-  struct MsObject* b = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
-  struct MsObject* c = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
-  struct MsObject* d = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  memset(heap, 0, sizeof(*heap));
+  heap->state = L;
+  struct MsObject* a = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
+  struct MsObject* b = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
+  struct MsObject* c = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
+  struct MsObject* d = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
   MS_ASSERT_TRUE(a != NULL && b != NULL && c != NULL && d != NULL);  // list: d -> c -> b -> a
-  MS_ASSERT_EQ(4, (long long)heap.objectCount);
-  msObjectFree(&heap, d);                        // head
-  MS_ASSERT_TRUE(heap.allObjects == c);
-  MS_ASSERT_EQ(3, (long long)heap.objectCount);
-  msObjectFree(&heap, b);                        // middle
+  MS_ASSERT_EQ(4, (long long)L->gc.objectCount);
+  msObjectFree(heap, d);                        // head
+  MS_ASSERT_TRUE(L->gc.allObjects == c);
+  MS_ASSERT_EQ(3, (long long)L->gc.objectCount);
+  msObjectFree(heap, b);                        // middle
   MS_ASSERT_TRUE(c->header.gcNext == a);
-  MS_ASSERT_EQ(2, (long long)heap.objectCount);
-  msObjectFree(&heap, a);                        // tail
+  MS_ASSERT_EQ(2, (long long)L->gc.objectCount);
+  msObjectFree(heap, a);                        // tail
   MS_ASSERT_TRUE(c->header.gcNext == NULL);
-  MS_ASSERT_EQ(1, (long long)heap.objectCount);
-  msObjectFree(&heap, c);                        // only node
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_EQ(0, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ(1, (long long)L->gc.objectCount);
+  msObjectFree(heap, c);                        // only node
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_EQ(0, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -104,15 +114,20 @@ MS_TEST(object, freeUnlinksHeadMidTail) {
 
 MS_TEST(object, allocOomReturnsNull) {
   msMemResetStats();
-  struct MsHeap heap;
-  memset(&heap, 0, sizeof(heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  memset(heap, 0, sizeof(*heap));
+  heap->state = L;
   msMemSetFailAfter(0);
-  struct MsObject* obj = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
+  struct MsObject* obj = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
   msMemSetFailAfter(-1);
   MS_ASSERT_TRUE(obj == NULL);
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_EQ(0, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_EQ(0, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -121,17 +136,25 @@ MS_TEST(object, allocOomReturnsNull) {
 MS_TEST(object, heapDestroyNullAndZeroedSafe) {
   msMemResetStats();
   msHeapDestroy(NULL);
-  struct MsHeap heap;
-  memset(&heap, 0, sizeof(heap));
-  msHeapDestroy(&heap);
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_EQ(0, (long long)heap.objectCount);
-  struct MsObject* obj = msObjectAlloc(&heap, MS_TYPE_NIL, sizeof(struct MsObject));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  memset(heap, 0, sizeof(*heap));
+  heap->state = L;
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_EQ(0, (long long)L->gc.objectCount);
+  heap->state = L;
+  struct MsObject* obj = msObjectAlloc(heap, MS_TYPE_NIL, sizeof(struct MsObject));
   MS_ASSERT_TRUE(obj != NULL);
-  msHeapDestroy(&heap);
-  msHeapDestroy(&heap);                          // double destroy is a no-op
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_EQ(0, (long long)heap.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);                          // double destroy is a no-op
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_EQ(0, (long long)L->gc.objectCount);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -139,12 +162,17 @@ MS_TEST(object, heapDestroyNullAndZeroedSafe) {
 
 MS_TEST(object, allocMinimumSizeIsBaseObject) {
   msMemResetStats();
-  struct MsHeap heap;
-  memset(&heap, 0, sizeof(heap));
-  struct MsObject* obj = msObjectAlloc(&heap, MS_TYPE_NIL, sizeof(struct MsObject));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  memset(heap, 0, sizeof(*heap));
+  heap->state = L;
+  struct MsObject* obj = msObjectAlloc(heap, MS_TYPE_NIL, sizeof(struct MsObject));
   MS_ASSERT_TRUE(obj != NULL);
-  MS_ASSERT_EQ(1, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ(1, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -152,18 +180,23 @@ MS_TEST(object, allocMinimumSizeIsBaseObject) {
 
 MS_TEST(object, freeUnlinkedObjectIsIgnored) {
   msMemResetStats();
-  struct MsHeap heap;
-  memset(&heap, 0, sizeof(heap));
-  struct MsObject* a = msObjectAlloc(&heap, MS_TYPE_INT, sizeof(struct MsInt));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  memset(heap, 0, sizeof(*heap));
+  heap->state = L;
+  struct MsObject* a = msObjectAlloc(heap, MS_TYPE_INT, sizeof(struct MsInt));
   MS_ASSERT_TRUE(a != NULL);
   struct MsObject stranger;
   memset(&stranger, 0, sizeof(stranger));        // never linked
 #ifdef NDEBUG
-  msObjectFree(&heap, &stranger);                // must not touch list, count, or the stranger
+  msObjectFree(heap, &stranger);                // must not touch list, count, or the stranger
 #endif
-  MS_ASSERT_TRUE(heap.allObjects == a);
-  MS_ASSERT_EQ(1, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_TRUE(L->gc.allObjects == a);
+  MS_ASSERT_EQ(1, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -171,91 +204,102 @@ MS_TEST(object, freeUnlinkedObjectIsIgnored) {
 
 MS_TEST(object, heapInitDestroyNoLeaks) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  msHeapDestroy(&heap);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
-  MS_ASSERT_TRUE(heap.allObjects == NULL);       // destroy re-zeroes
-  MS_ASSERT_TRUE(heap.internSlots == NULL);
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);       // destroy re-zeroes
+  MS_ASSERT_TRUE(heap->internSlots == NULL);
 }
 
 MS_TEST(object, heapInitOomLeavesHeapZeroed) {
   // Failure on the intern bucket allocation.
   msMemResetStats();
   msMemSetFailAfter(0);
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_ERROR_OOM, msHeapInit(&heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msHeapInit(L, heap));
   msMemSetFailAfter(-1);
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_TRUE(heap.internSlots == NULL);
-  MS_ASSERT_EQ(0, (long long)heap.internCap);
-  MS_ASSERT_EQ(0, (long long)heap.objectCount);
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_TRUE(heap->internSlots == NULL);
+  MS_ASSERT_EQ(0, (long long)heap->internCap);
+  MS_ASSERT_EQ(0, (long long)L->gc.objectCount);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
   // Failure on the first type-name string: buckets freed by rollback.
   msMemResetStats();
   msMemSetFailAfter(1);
-  MS_ASSERT_EQ(MS_ERROR_OOM, msHeapInit(&heap));
+  MS_ASSERT_EQ(MS_ERROR_OOM, msHeapInit(L, heap));
   msMemSetFailAfter(-1);
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_TRUE(heap.internSlots == NULL);
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_TRUE(heap->internSlots == NULL);
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
   // Mid-loop rollback: buckets + 9 names succeed, the 10th name fails; the
   // partially populated name set must be freed and *heap re-zeroed.
   msMemResetStats();
   msMemSetFailAfter(10);
-  MS_ASSERT_EQ(MS_ERROR_OOM, msHeapInit(&heap));
+  MS_ASSERT_EQ(MS_ERROR_OOM, msHeapInit(L, heap));
   msMemSetFailAfter(-1);
-  MS_ASSERT_TRUE(heap.allObjects == NULL);
-  MS_ASSERT_TRUE(heap.internSlots == NULL);
-  MS_ASSERT_EQ(0, (long long)heap.internCap);
+  MS_ASSERT_TRUE(L->gc.allObjects == NULL);
+  MS_ASSERT_TRUE(heap->internSlots == NULL);
+  MS_ASSERT_EQ(0, (long long)heap->internCap);
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
 MS_TEST(object, typeObjectsCompleteAndSelfReferential) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
   for (int i = 0; i < (int)MS_TYPE_COUNT; ++i) {
-    struct MsType* t = msHeapType(&heap, (MsTypeTag)i);
-    MS_ASSERT_TRUE(t == &heap.types[i]);
+    struct MsType* t = msHeapType(heap, (MsTypeTag)i);
+    MS_ASSERT_TRUE(t == &heap->types[i]);
     MS_ASSERT_EQ(MS_TYPE_CLASS, t->header.tag);
-    MS_ASSERT_TRUE(t->header.type == &heap.types[MS_TYPE_CLASS]);
-    MS_ASSERT_EQ(MS_MARK_BLACK, t->header.markColor);
+    MS_ASSERT_TRUE(t->header.type == &heap->types[MS_TYPE_CLASS]);
+    MS_ASSERT_EQ(MS_GC_BLACK, t->header.markColor);
     MS_ASSERT_TRUE(t->header.gcNext == NULL);    // not on the all-objects list
     MS_ASSERT_TRUE(t->name != NULL);
     MS_ASSERT_EQ(MS_TYPE_STRING, t->name->header.tag);
     for (int j = i + 1; j < (int)MS_TYPE_COUNT; ++j) {
-      MS_ASSERT_TRUE(t != &heap.types[j]);       // 20 distinct type objects
+      MS_ASSERT_TRUE(t != &heap->types[j]);       // 20 distinct type objects
     }
   }
   // Name spot checks per 02-types section 1.
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_NIL].name), "NilType") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_BOOL].name), "bool") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_INT].name), "int") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_FLOAT].name), "float") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_STRING].name), "str") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_BYTES].name), "bytes") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_LIST].name), "list") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_TUPLE].name), "tuple") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_DICT].name), "dict") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_SET].name), "set") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_FUNCTION].name), "function") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_CLASS].name), "type") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_INSTANCE].name), "instance") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_MODULE].name), "module") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_CHANNEL].name), "chan") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_COROUTINE].name), "coroutine") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_ITERATOR].name), "iterator") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_BOUND_METHOD].name), "bound method") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_C_FUNCTION].name), "cfunction") == 0);
-  MS_ASSERT_TRUE(strcmp(msStringData(heap.types[MS_TYPE_C_TYPE].name), "ctype") == 0);
-  msHeapDestroy(&heap);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_NIL].name), "NilType") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_BOOL].name), "bool") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_INT].name), "int") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_FLOAT].name), "float") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_STRING].name), "str") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_BYTES].name), "bytes") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_LIST].name), "list") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_TUPLE].name), "tuple") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_DICT].name), "dict") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_SET].name), "set") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_FUNCTION].name), "function") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_CLASS].name), "type") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_INSTANCE].name), "instance") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_MODULE].name), "module") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_CHANNEL].name), "chan") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_COROUTINE].name), "coroutine") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_ITERATOR].name), "iterator") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_BOUND_METHOD].name), "bound method") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_C_FUNCTION].name), "cfunction") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_C_TYPE].name), "ctype") == 0);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -263,29 +307,33 @@ MS_TEST(object, typeObjectsCompleteAndSelfReferential) {
 
 MS_TEST(object, permanentObjectsNotLinked) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
   // Exactly the 20 interned type names are linked heap objects after init.
-  MS_ASSERT_EQ(20, (long long)heap.objectCount);
-  MS_ASSERT_EQ(20, (long long)heap.internLen);
+  MS_ASSERT_EQ(20, (long long)L->gc.objectCount);
+  MS_ASSERT_EQ(20, (long long)heap->internLen);
   // Singletons and cache entries: black, unlinked, do not change objectCount.
-  MS_ASSERT_EQ(MS_MARK_BLACK, heap.nilObject.header.markColor);
-  MS_ASSERT_TRUE(heap.nilObject.header.gcNext == NULL);
-  MS_ASSERT_EQ(MS_TYPE_NIL, heap.nilObject.header.tag);
-  MS_ASSERT_TRUE(heap.nilObject.header.type == &heap.types[MS_TYPE_NIL]);
-  MS_ASSERT_EQ(MS_MARK_BLACK, heap.trueObject.header.markColor);
-  MS_ASSERT_EQ(MS_MARK_BLACK, heap.falseObject.header.markColor);
-  MS_ASSERT_TRUE(heap.trueObject.header.gcNext == NULL);
-  MS_ASSERT_TRUE(heap.trueObject.value);
-  MS_ASSERT_TRUE(!heap.falseObject.value);
-  MS_ASSERT_EQ(MS_MARK_BLACK, heap.intCache[0].header.markColor);
-  MS_ASSERT_EQ(MS_MARK_BLACK, heap.intCache[MS_INT_CACHE_SIZE - 1].header.markColor);
-  MS_ASSERT_EQ(-256, (long long)heap.intCache[0].value);
-  MS_ASSERT_EQ(4095, (long long)heap.intCache[MS_INT_CACHE_SIZE - 1].value);
-  MS_ASSERT_TRUE(heap.intCache[0].header.gcNext == NULL);
-  MS_ASSERT_TRUE(heap.intCache[0].header.type == &heap.types[MS_TYPE_INT]);
-  MS_ASSERT_EQ(20, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ(MS_GC_BLACK, heap->nilObject.header.markColor);
+  MS_ASSERT_TRUE(heap->nilObject.header.gcNext == NULL);
+  MS_ASSERT_EQ(MS_TYPE_NIL, heap->nilObject.header.tag);
+  MS_ASSERT_TRUE(heap->nilObject.header.type == &heap->types[MS_TYPE_NIL]);
+  MS_ASSERT_EQ(MS_GC_BLACK, heap->trueObject.header.markColor);
+  MS_ASSERT_EQ(MS_GC_BLACK, heap->falseObject.header.markColor);
+  MS_ASSERT_TRUE(heap->trueObject.header.gcNext == NULL);
+  MS_ASSERT_TRUE(heap->trueObject.value);
+  MS_ASSERT_TRUE(!heap->falseObject.value);
+  MS_ASSERT_EQ(MS_GC_BLACK, heap->intCache[0].header.markColor);
+  MS_ASSERT_EQ(MS_GC_BLACK, heap->intCache[MS_INT_CACHE_SIZE - 1].header.markColor);
+  MS_ASSERT_EQ(-256, (long long)heap->intCache[0].value);
+  MS_ASSERT_EQ(4095, (long long)heap->intCache[MS_INT_CACHE_SIZE - 1].value);
+  MS_ASSERT_TRUE(heap->intCache[0].header.gcNext == NULL);
+  MS_ASSERT_TRUE(heap->intCache[0].header.type == &heap->types[MS_TYPE_INT]);
+  MS_ASSERT_EQ(20, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -299,19 +347,23 @@ static uint64_t msTestDoubleBits(double v) {
 
 MS_TEST(object, singletonAccessorsIdentity) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  MS_ASSERT_TRUE(msHeapNil(&heap) == msHeapNil(&heap));
-  MS_ASSERT_TRUE(msHeapNil(&heap) == &heap.nilObject);
-  MS_ASSERT_TRUE(msHeapBool(&heap, true) == msHeapBool(&heap, true));
-  MS_ASSERT_TRUE(msHeapBool(&heap, false) == msHeapBool(&heap, false));
-  MS_ASSERT_TRUE(msHeapBool(&heap, true) != msHeapBool(&heap, false));
-  MS_ASSERT_TRUE(msHeapBool(&heap, true) != msHeapNil(&heap));
-  size_t countBefore = heap.objectCount;
-  msHeapNil(&heap);
-  msHeapBool(&heap, true);
-  MS_ASSERT_EQ((long long)countBefore, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  MS_ASSERT_TRUE(msHeapNil(heap) == msHeapNil(heap));
+  MS_ASSERT_TRUE(msHeapNil(heap) == &heap->nilObject);
+  MS_ASSERT_TRUE(msHeapBool(heap, true) == msHeapBool(heap, true));
+  MS_ASSERT_TRUE(msHeapBool(heap, false) == msHeapBool(heap, false));
+  MS_ASSERT_TRUE(msHeapBool(heap, true) != msHeapBool(heap, false));
+  MS_ASSERT_TRUE(msHeapBool(heap, true) != msHeapNil(heap));
+  size_t countBefore = L->gc.objectCount;
+  msHeapNil(heap);
+  msHeapBool(heap, true);
+  MS_ASSERT_EQ((long long)countBefore, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -319,20 +371,24 @@ MS_TEST(object, singletonAccessorsIdentity) {
 
 MS_TEST(object, intCacheIdentityAtBoundaries) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  size_t countBefore = heap.objectCount;
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  size_t countBefore = L->gc.objectCount;
   int64_t cached[] = {-256, 0, 4095};
   for (size_t i = 0; i < sizeof(cached) / sizeof(cached[0]); ++i) {
-    struct MsInt* a = msIntNew(&heap, cached[i]);
-    struct MsInt* b = msIntNew(&heap, cached[i]);
+    struct MsInt* a = msIntNew(heap, cached[i]);
+    struct MsInt* b = msIntNew(heap, cached[i]);
     MS_ASSERT_TRUE(a == b);                      // resident: same pointer
     MS_ASSERT_EQ(cached[i], (long long)a->value);
     MS_ASSERT_EQ(MS_TYPE_INT, a->header.tag);
-    MS_ASSERT_EQ(MS_MARK_BLACK, a->header.markColor);
+    MS_ASSERT_EQ(MS_GC_BLACK, a->header.markColor);
   }
-  MS_ASSERT_EQ((long long)countBefore, (long long)heap.objectCount);  // cache hits never allocate
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ((long long)countBefore, (long long)L->gc.objectCount);  // cache hits never allocate
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -340,20 +396,24 @@ MS_TEST(object, intCacheIdentityAtBoundaries) {
 
 MS_TEST(object, intUncachedAllocates) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
   int64_t uncached[] = {-257, 4096, INT64_MIN, INT64_MAX};
-  size_t countBefore = heap.objectCount;
+  size_t countBefore = L->gc.objectCount;
   for (size_t i = 0; i < sizeof(uncached) / sizeof(uncached[0]); ++i) {
-    struct MsInt* a = msIntNew(&heap, uncached[i]);
-    struct MsInt* b = msIntNew(&heap, uncached[i]);
+    struct MsInt* a = msIntNew(heap, uncached[i]);
+    struct MsInt* b = msIntNew(heap, uncached[i]);
     MS_ASSERT_TRUE(a != NULL && b != NULL);
     MS_ASSERT_TRUE(a != b);                      // fresh allocation each time
     MS_ASSERT_EQ(uncached[i], (long long)a->value);
-    MS_ASSERT_EQ(MS_MARK_WHITE, a->header.markColor);
+    MS_ASSERT_EQ(MS_GC_WHITE, a->header.markColor);
   }
-  MS_ASSERT_EQ((long long)(countBefore + 8), (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ((long long)(countBefore + 8), (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -361,17 +421,21 @@ MS_TEST(object, intUncachedAllocates) {
 
 MS_TEST(object, intAccessorsRoundtrip) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsInt* cached = msIntNew(&heap, 42);
-  struct MsInt* fresh = msIntNew(&heap, 5000);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  struct MsInt* cached = msIntNew(heap, 42);
+  struct MsInt* fresh = msIntNew(heap, 5000);
   MS_ASSERT_TRUE(fresh != NULL);
   MS_ASSERT_TRUE(msIntIsWord((struct MsObject*)cached));
   MS_ASSERT_TRUE(msIntIsWord((struct MsObject*)fresh));
   MS_ASSERT_EQ(42, (long long)msIntWordValue((struct MsObject*)cached));
   MS_ASSERT_EQ(5000, (long long)msIntWordValue((struct MsObject*)fresh));
   MS_ASSERT_EQ(MS_TYPE_INT, msObjectTag((struct MsObject*)cached));
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -379,15 +443,19 @@ MS_TEST(object, intAccessorsRoundtrip) {
 
 MS_TEST(object, intNewOomReturnsNull) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  size_t countBefore = heap.objectCount;
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  size_t countBefore = L->gc.objectCount;
   msMemSetFailAfter(0);
-  struct MsInt* obj = msIntNew(&heap, 5000);
+  struct MsInt* obj = msIntNew(heap, 5000);
   msMemSetFailAfter(-1);
   MS_ASSERT_TRUE(obj == NULL);
-  MS_ASSERT_EQ((long long)countBefore, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ((long long)countBefore, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -395,18 +463,22 @@ MS_TEST(object, intNewOomReturnsNull) {
 
 MS_TEST(object, floatRoundtripPreservesBits) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
   double values[] = {0.0, -0.0, 3.14, -2.5e300, INFINITY, -INFINITY, NAN};
   for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
-    struct MsFloat* f = msFloatNew(&heap, values[i]);
+    struct MsFloat* f = msFloatNew(heap, values[i]);
     MS_ASSERT_TRUE(f != NULL);
     MS_ASSERT_EQ(MS_TYPE_FLOAT, f->header.tag);
-    MS_ASSERT_TRUE(f->header.type == &heap.types[MS_TYPE_FLOAT]);
+    MS_ASSERT_TRUE(f->header.type == &heap->types[MS_TYPE_FLOAT]);
     MS_ASSERT_EQ((long long)msTestDoubleBits(values[i]),
                  (long long)msTestDoubleBits(msFloatValue((struct MsObject*)f)));
   }
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -414,11 +486,15 @@ MS_TEST(object, floatRoundtripPreservesBits) {
 
 MS_TEST(object, boolValueAccessor) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  MS_ASSERT_TRUE(msBoolValue(msHeapBool(&heap, true)));
-  MS_ASSERT_TRUE(!msBoolValue(msHeapBool(&heap, false)));
-  msHeapDestroy(&heap);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  MS_ASSERT_TRUE(msBoolValue(msHeapBool(heap, true)));
+  MS_ASSERT_TRUE(!msBoolValue(msHeapBool(heap, false)));
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -426,15 +502,19 @@ MS_TEST(object, boolValueAccessor) {
 
 MS_TEST(object, floatNewOomReturnsNull) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  size_t countBefore = heap.objectCount;
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  size_t countBefore = L->gc.objectCount;
   msMemSetFailAfter(0);
-  struct MsFloat* obj = msFloatNew(&heap, 1.5);
+  struct MsFloat* obj = msFloatNew(heap, 1.5);
   msMemSetFailAfter(-1);
   MS_ASSERT_TRUE(obj == NULL);
-  MS_ASSERT_EQ((long long)countBefore, (long long)heap.objectCount);
-  msHeapDestroy(&heap);
+  MS_ASSERT_EQ((long long)countBefore, (long long)L->gc.objectCount);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -442,29 +522,32 @@ MS_TEST(object, floatNewOomReturnsNull) {
 
 MS_TEST(object, valueEqualsScalars) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsObject* nilA = msHeapNil(&heap);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  struct MsObject* nilA = msHeapNil(heap);
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, nilA, nilA));
-  MS_ASSERT_TRUE(msObjectValueEquals(NULL, msHeapBool(&heap, true), msHeapBool(&heap, true)));
-  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, msHeapBool(&heap, true), msHeapBool(&heap, false)));
-  struct MsInt* i42a = msIntNew(&heap, 5000);    // uncached: distinct objects, equal value
-  struct MsInt* i42b = msIntNew(&heap, 5000);
-  struct MsInt* i43 = msIntNew(&heap, 5001);
-  struct MsFloat* f42 = msFloatNew(&heap, 5000.0);
+  MS_ASSERT_TRUE(msObjectValueEquals(NULL, msHeapBool(heap, true), msHeapBool(heap, true)));
+  MS_ASSERT_TRUE(!msObjectValueEquals(NULL, msHeapBool(heap, true), msHeapBool(heap, false)));
+  struct MsInt* i42a = msIntNew(heap, 5000);    // uncached: distinct objects, equal value
+  struct MsInt* i42b = msIntNew(heap, 5000);
+  struct MsInt* i43 = msIntNew(heap, 5001);
+  struct MsFloat* f42 = msFloatNew(heap, 5000.0);
   MS_ASSERT_TRUE(i42a != i42b);
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)i42b));
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)i43));
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)f42));
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)f42, (struct MsObject*)i42a));
-  struct MsFloat* fHalf = msFloatNew(&heap, 5000.5);
+  struct MsFloat* fHalf = msFloatNew(heap, 5000.5);
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i42a, (struct MsObject*)fHalf));
-  struct MsObject* trueObject = msHeapBool(&heap, true);
-  struct MsObject* falseObject = msHeapBool(&heap, false);
-  struct MsObject* oneObject = (struct MsObject*)msIntNew(&heap, 1);
-  struct MsObject* zeroObject = (struct MsObject*)msIntNew(&heap, 0);
-  struct MsObject* oneFloat = (struct MsObject*)msFloatNew(&heap, 1.0);
-  struct MsObject* zeroFloat = (struct MsObject*)msFloatNew(&heap, 0.0);
+  struct MsObject* trueObject = msHeapBool(heap, true);
+  struct MsObject* falseObject = msHeapBool(heap, false);
+  struct MsObject* oneObject = (struct MsObject*)msIntNew(heap, 1);
+  struct MsObject* zeroObject = (struct MsObject*)msIntNew(heap, 0);
+  struct MsObject* oneFloat = (struct MsObject*)msFloatNew(heap, 1.0);
+  struct MsObject* zeroFloat = (struct MsObject*)msFloatNew(heap, 0.0);
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, trueObject, oneObject));
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, oneObject, trueObject));
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, trueObject, oneFloat));
@@ -475,7 +558,8 @@ MS_TEST(object, valueEqualsScalars) {
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, zeroFloat, falseObject));
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, trueObject, zeroObject));
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, falseObject, oneFloat));
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -483,18 +567,22 @@ MS_TEST(object, valueEqualsScalars) {
 
 MS_TEST(object, valueEqualsNaNAndIdentity) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  struct MsFloat* nanA = msFloatNew(&heap, NAN);
-  struct MsFloat* nanB = msFloatNew(&heap, NAN);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  struct MsFloat* nanA = msFloatNew(heap, NAN);
+  struct MsFloat* nanB = msFloatNew(heap, NAN);
   MS_ASSERT_TRUE(nanA != nanB);
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)nanA, (struct MsObject*)nanB));
   // NaN is unequal even to itself (02-types section 3.2); the identity fast
   // path must not override that, but still works for ordinary floats.
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)nanA, (struct MsObject*)nanA));
-  struct MsFloat* ordinary = msFloatNew(&heap, 1.5);
+  struct MsFloat* ordinary = msFloatNew(heap, 1.5);
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)ordinary, (struct MsObject*)ordinary));
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -502,23 +590,27 @@ MS_TEST(object, valueEqualsNaNAndIdentity) {
 
 MS_TEST(object, valueEqualsStringAndCrossTag) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
   char buf[41];
   memset(buf, 'z', 40);
   buf[40] = '\0';
-  struct MsString* s1 = msStringNew(&heap, buf, 40);   // long: not interned
-  struct MsString* s2 = msStringNew(&heap, buf, 40);
+  struct MsString* s1 = msStringNew(heap, buf, 40);   // long: not interned
+  struct MsString* s2 = msStringNew(heap, buf, 40);
   MS_ASSERT_TRUE(s1 != s2);
   MS_ASSERT_TRUE(msObjectValueEquals(NULL, (struct MsObject*)s1, (struct MsObject*)s2));
-  struct MsString* other = msStringFromCStr(&heap, "short-str");
+  struct MsString* other = msStringFromCStr(heap, "short-str");
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)s1, (struct MsObject*)other));
-  struct MsInt* i1 = msIntNew(&heap, 1);
+  struct MsInt* i1 = msIntNew(heap, 1);
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i1, (struct MsObject*)other));
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)other, (struct MsObject*)i1));
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, NULL, (struct MsObject*)i1));
   MS_ASSERT_TRUE(!msObjectValueEquals(NULL, (struct MsObject*)i1, NULL));
-  msHeapDestroy(&heap);
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
@@ -610,25 +702,29 @@ MS_TEST(object, valueEqualsLargeIntPrecision) {
 
 MS_TEST(object, truthinessTable) {
   msMemResetStats();
-  struct MsHeap heap;
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&heap));
-  MS_ASSERT_TRUE(!msObjectIsTruthy(msHeapNil(&heap)));
-  MS_ASSERT_TRUE(!msObjectIsTruthy(msHeapBool(&heap, false)));
-  MS_ASSERT_TRUE(msObjectIsTruthy(msHeapBool(&heap, true)));
-  MS_ASSERT_TRUE(!msObjectIsTruthy((struct MsObject*)msIntNew(&heap, 0)));
-  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msIntNew(&heap, 1)));
-  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msIntNew(&heap, -1)));
-  struct MsFloat* fZero = msFloatNew(&heap, 0.0);
-  struct MsFloat* fNegZero = msFloatNew(&heap, -0.0);
-  struct MsFloat* fHalf = msFloatNew(&heap, 0.5);
+  MsState stackState = {0};
+  MsState* L = &stackState;
+  struct MsHeap* heap = &L->heap;
+  msGcInit(&L->gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
+  MS_ASSERT_TRUE(!msObjectIsTruthy(msHeapNil(heap)));
+  MS_ASSERT_TRUE(!msObjectIsTruthy(msHeapBool(heap, false)));
+  MS_ASSERT_TRUE(msObjectIsTruthy(msHeapBool(heap, true)));
+  MS_ASSERT_TRUE(!msObjectIsTruthy((struct MsObject*)msIntNew(heap, 0)));
+  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msIntNew(heap, 1)));
+  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msIntNew(heap, -1)));
+  struct MsFloat* fZero = msFloatNew(heap, 0.0);
+  struct MsFloat* fNegZero = msFloatNew(heap, -0.0);
+  struct MsFloat* fHalf = msFloatNew(heap, 0.5);
   MS_ASSERT_TRUE(!msObjectIsTruthy((struct MsObject*)fZero));
   MS_ASSERT_TRUE(!msObjectIsTruthy((struct MsObject*)fNegZero));
   MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)fHalf));
-  MS_ASSERT_TRUE(!msObjectIsTruthy((struct MsObject*)msStringFromCStr(&heap, "")));
-  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msStringFromCStr(&heap, "x")));
+  MS_ASSERT_TRUE(!msObjectIsTruthy((struct MsObject*)msStringFromCStr(heap, "")));
+  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msStringFromCStr(heap, "x")));
   // Heap objects of other tags are truthy (type object as the specimen).
-  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msHeapType(&heap, MS_TYPE_CLASS)));
-  msHeapDestroy(&heap);
+  MS_ASSERT_TRUE(msObjectIsTruthy((struct MsObject*)msHeapType(heap, MS_TYPE_CLASS)));
+  msHeapDestroy(heap);
+  msGcDestroy(&L->gc);
   struct MsMemStats stats;
   msMemGetStats(&stats);
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);

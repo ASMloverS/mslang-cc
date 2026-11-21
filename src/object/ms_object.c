@@ -37,7 +37,7 @@ const char* msTypeTagName(MsTypeTag tag) {
 }
 
 struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size) {
-  MS_ASSERT(heap != NULL);
+  MS_ASSERT(heap != NULL && heap->state != NULL);
   MS_ASSERT(tag >= 0 && tag < MS_TYPE_COUNT);
   MS_ASSERT(size >= sizeof(struct MsObject));
   struct MsObject* obj = (struct MsObject*)msAlloc(size);
@@ -46,10 +46,12 @@ struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size) 
   }
   obj->header.type = &heap->types[tag];
   obj->header.tag = (uint8_t)tag;
-  obj->header.markColor = MS_MARK_WHITE;
-  obj->header.gcNext = heap->allObjects;
-  heap->allObjects = obj;
-  ++heap->objectCount;
+  obj->header.markColor = MS_GC_WHITE;
+  obj->header.gcNext = NULL;
+  if (msGcAlloc(heap->state, obj, size) != MS_OK) {
+    msFree(obj);
+    return NULL;
+  }
   return obj;
 }
 
@@ -75,10 +77,20 @@ static void msObjectReleaseStorage(struct MsObject* obj) {
   }
 }
 
+void msObjFree(MsState* L, struct MsObject* obj) {
+  MS_ASSERT(L != NULL && obj != NULL);
+  if (obj->header.tag == MS_TYPE_STRING) {
+    msStringInternRemove(&L->heap, (const struct MsString*)obj);
+  }
+  msObjectReleaseStorage(obj);
+  msFree(obj);
+}
+
 void msObjectFree(struct MsHeap* heap, struct MsObject* obj) {
-  MS_ASSERT(heap != NULL);
+  MS_ASSERT(heap != NULL && heap->state != NULL);
   MS_ASSERT(obj != NULL);
-  struct MsObject** link = &heap->allObjects;
+  struct MsGc* gc = &heap->state->gc;
+  struct MsObject** link = &gc->allObjects;
   while (*link != NULL && *link != obj) {
     link = &(*link)->header.gcNext;
   }
@@ -87,24 +99,16 @@ void msObjectFree(struct MsHeap* heap, struct MsObject* obj) {
     return;                  // release guard
   }
   *link = obj->header.gcNext;
-  --heap->objectCount;
-  if (obj->header.tag == MS_TYPE_STRING) {
-    msStringInternRemove(heap, (const struct MsString*)obj);
-  }
-  msObjectReleaseStorage(obj);
-  msFree(obj);
+  --gc->objectCount;
+  msObjFree(heap->state, obj);
 }
 
 void msHeapDestroy(struct MsHeap* heap) {
   if (heap == NULL) {
     return;
   }
-  struct MsObject* obj = heap->allObjects;
-  while (obj != NULL) {
-    struct MsObject* next = obj->header.gcNext;
-    msObjectReleaseStorage(obj);
-    msFree(obj);
-    obj = next;
+  if (heap->state != NULL && heap->state->gc.allObjects != NULL) {
+    msGcFreeAllObjects(heap->state);
   }
   msFree(heap->internSlots);
   memset(heap, 0, sizeof(*heap));
@@ -116,9 +120,10 @@ struct MsType* msHeapType(struct MsHeap* heap, MsTypeTag tag) {
   return &heap->types[tag];
 }
 
-MsResult msHeapInit(struct MsHeap* heap) {
-  MS_ASSERT(heap != NULL);
+MsResult msHeapInit(MsState* L, struct MsHeap* heap) {
+  MS_ASSERT(L != NULL && heap != NULL);
   memset(heap, 0, sizeof(*heap));
+  heap->state = L;
   // Keep in sync with msTestHeapBootstrap in tests/c/test_string.c.
   heap->internSlots = (struct MsString**)msAlloc(MS_STRING_INTERN_INITIAL_CAP
                                                  * sizeof(*heap->internSlots));
@@ -131,7 +136,7 @@ MsResult msHeapInit(struct MsHeap* heap) {
   for (int i = 0; i < (int)MS_TYPE_COUNT; ++i) {
     heap->types[i].header.type = &heap->types[MS_TYPE_CLASS];
     heap->types[i].header.tag = MS_TYPE_CLASS;
-    heap->types[i].header.markColor = MS_MARK_BLACK;
+    heap->types[i].header.markColor = MS_GC_BLACK;
     heap->types[i].header.gcNext = NULL;
     heap->types[i].name = NULL;
   }
@@ -146,22 +151,22 @@ MsResult msHeapInit(struct MsHeap* heap) {
   }
   heap->nilObject.header.type = &heap->types[MS_TYPE_NIL];
   heap->nilObject.header.tag = MS_TYPE_NIL;
-  heap->nilObject.header.markColor = MS_MARK_BLACK;
+  heap->nilObject.header.markColor = MS_GC_BLACK;
   heap->nilObject.header.gcNext = NULL;
   heap->trueObject.header.type = &heap->types[MS_TYPE_BOOL];
   heap->trueObject.header.tag = MS_TYPE_BOOL;
-  heap->trueObject.header.markColor = MS_MARK_BLACK;
+  heap->trueObject.header.markColor = MS_GC_BLACK;
   heap->trueObject.header.gcNext = NULL;
   heap->trueObject.value = true;
   heap->falseObject.header.type = &heap->types[MS_TYPE_BOOL];
   heap->falseObject.header.tag = MS_TYPE_BOOL;
-  heap->falseObject.header.markColor = MS_MARK_BLACK;
+  heap->falseObject.header.markColor = MS_GC_BLACK;
   heap->falseObject.header.gcNext = NULL;
   heap->falseObject.value = false;
   for (size_t i = 0; i < MS_INT_CACHE_SIZE; ++i) {
     heap->intCache[i].header.type = &heap->types[MS_TYPE_INT];
     heap->intCache[i].header.tag = MS_TYPE_INT;
-    heap->intCache[i].header.markColor = MS_MARK_BLACK;
+    heap->intCache[i].header.markColor = MS_GC_BLACK;
     heap->intCache[i].header.gcNext = NULL;
     heap->intCache[i].value = (int64_t)MS_INT_CACHE_MIN + (int64_t)i;
   }
