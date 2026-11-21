@@ -497,6 +497,6 @@ git add docs/tasks docs/superpowers/plans/2026-11-21-task-18-c-api-foundation.md
 git commit -m "📝 docs(api): complete task 18"
 ```
 
-- [ ] **Step 5: Controller integration follow-up**
+- [x] **Step 5: Controller integration follow-up**
 
-The task worker verified the deliverable but did not merge or delete the branch/worktree. The controller owns the final whole-implementation review, integration, post-merge verification, and cleanup.
+The final whole-implementation review passed after adding direct-attribute GC regressions and required error-category prefixes. The branch was merged into `main` with `🔧 chore(api): merge task 18`. Post-merge Windows MSVC Debug verification passed 18/18 CTests and 144/144 scripts, followed by artifact and diff checks. The task branch and Worktree were removed.
