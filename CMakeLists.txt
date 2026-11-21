@@ -51,6 +51,7 @@ add_library(mslang ${MSLANG_LIBRARY_TYPE}
     src/core/ms_common.c
     src/core/ms_memory.c
     src/core/ms_diag.c
+    src/gc/ms_gc.c
     src/lexer/ms_lexer.c
     src/parser/ms_ast.c
     src/parser/ms_parser.c
@@ -107,6 +108,7 @@ if(MSLANG_BUILD_TESTS)
     add_test(NAME ${name} COMMAND ${name})
   endfunction()
   mslang_add_c_test(test_ms_test)
+  mslang_add_c_test(test_gc)
   mslang_add_c_test(test_object)
   mslang_add_c_test(test_string)
   mslang_add_c_test(test_common)

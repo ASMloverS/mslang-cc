@@ -97,11 +97,13 @@ MsResult msEvalFile(MsState* L, const char* path) {
     return msStateErrorResult(L);
   }
 
+  msGcDisable(L);
   struct MsDiagList diags;
   MsResult result = msDiagListInit(&diags, path);
   if (result != MS_OK) {
     msStateSetOom(L);
     msFree(source);
+    msGcEnable(L);
     return result;
   }
   struct MsLexer lexer;
@@ -132,10 +134,30 @@ MsResult msEvalFile(MsState* L, const char* path) {
     msStateSetOom(L);
   }
   msDiagListDestroy(&diags);
+  bool rooted = false;
+  if (result == MS_OK) {
+    result = msGcRootPush(L, (struct MsObject*)proto);
+    rooted = result == MS_OK;
+  }
+  if (rooted) {
+    msGcEnable(L);
+    if (msStateErrorResult(L) != MS_OK) {
+      result = msStateErrorResult(L);
+    }
+  }
   if (result == MS_OK) {
     struct MsObject* ignored = NULL;
     result = msCallProto(L, &L->main, proto, 0, NULL, &ignored);
   }
+  if (rooted) {
+    msGcRootPop(L);
+  }
   msProtoFree(proto);
+  if (!rooted) {
+    msGcEnable(L);
+    if (msStateErrorResult(L) != MS_OK) {
+      result = msStateErrorResult(L);
+    }
+  }
   return result;
 }

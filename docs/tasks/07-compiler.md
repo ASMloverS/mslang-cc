@@ -46,7 +46,7 @@
 
 - `src/compiler/ms_compiler.h`（guard `MSLANG_SRC_COMPILER_MS_COMPILER_H_`）：`MsCompileFlags`、`struct MsCompiler` 完整定义（任务 12 需向其内嵌循环上下文字段，故结构体必须在头文件可见）、公开函数声明。自包含：include `<stdint.h>`、任务 02 的 `"mslang/error.h"` 与 `"core/ms_diag.h"`；前向声明 `struct MsAst`、`struct MsHeap`、`struct MsProto`、`struct MsFuncCtx`。
 - `src/compiler/ms_compiler.c`：函数编译上下文、作用域栈、分派与生成、折叠与回填的全部实现；除公开函数外一律文件内 `static`。
-- 内存纪律：编译期堆分配仅函数编译上下文（`msAlloc`/`msFree`，随 `msCompilerPopFunc` 对称释放）；常量对象经任务 06 构造器分配在 `MsHeap` 上，所有权随常量池移交（GC 落地前由任务 09 的「关闭时统一回收」兜底）；产出的 `MsProto` 连同整棵子 Proto 树由调用方以 `msProtoFree` 递归释放。AST 与源码缓冲区的生命周期归调用方，编译器只读。
+- 内存纪律：编译期堆分配仅函数编译上下文（`msAlloc`/`msFree`，随 `msCompilerPopFunc` 对称释放）；常量对象经任务 06 构造器分配在 `MsHeap` 上，所有权随常量池移交（GC 落地前由任务 09 的「关闭时统一回收」兜底）；产出的顶层 `MsProto` 由调用方以 `msProtoFree` 释放一个引用；父常量池释放子 Proto 引用，函数对象仍可保留所需子树。AST 与源码缓冲区的生命周期归调用方，编译器只读。
 
 ### 公开接口
 
@@ -285,7 +285,7 @@ static struct MsFuncCtx* msCompilerPushFunc(struct MsCompiler* c, const struct M
 static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out);
 ```
 
-- `MS_AST_FUNC_DECL`：参数仅普通参数（带默认值/`*`/`**` 报 E307，任务 13 解除）；子上下文中参数按序声明为槽 `0..paramCount-1`（深度 0 局部），编译函数体，`msCompilerPopFunc` 得子 Proto；子 Proto 经 `msProtoAddProto` 入**外层**常量池（子 Proto 不去重，成功即转移所有权、失败由调用方 `msProtoFree`，任务 05 约定），定义点发射 `MS_OP_MAKE_FUNCTION Bx`；随后按声明语义绑定函数名（模块深度 0 → `STORE_GLOBAL`，否则声明局部 + `STORE_LOCAL`）。`isAsync` 标志照传入子 Proto（调用语义属任务 43）。产物 Proto 树整体由调用方一次 `msProtoFree` 递归释放。
+- `MS_AST_FUNC_DECL`：参数仅普通参数（带默认值/`*`/`**` 报 E307，任务 13 解除）；子上下文中参数按序声明为槽 `0..paramCount-1`（深度 0 局部），编译函数体，`msCompilerPopFunc` 得子 Proto；子 Proto 经 `msProtoAddProto` 入**外层**常量池（子 Proto 不去重，成功即转移所有权、失败由调用方 `msProtoFree`，任务 05 约定），定义点发射 `MS_OP_MAKE_FUNCTION Bx`；随后按声明语义绑定函数名（模块深度 0 → `STORE_GLOBAL`，否则声明局部 + `STORE_LOCAL`）。`isAsync` 标志照传入子 Proto（调用语义属任务 43）。产物顶层 Proto 由调用方一次 `msProtoFree` 释放其引用，仍被函数持有的子 Proto 继续存活。
 - `MS_AST_LAMBDA`：同上，`name = "<lambda>"`（任务 13 定名），函数体即单表达式 + `RETURN`，定义点发射 `MS_OP_MAKE_LAMBDA Bx`。
 - 嵌套函数引用外层局部：解析命中 `MS_RESOLVE_UPVALUE` 报 E310（任务 14 解除）。
 - 模块顶层：`msCompilerCompile` 以 `isModule = true` 压入首个上下文，`name = "<main>"`、`paramCount = 0`、各标志位为假（任务 09 §3 约定）。

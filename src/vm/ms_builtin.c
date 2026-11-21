@@ -462,19 +462,25 @@ static struct MsObject* msBuiltinRange(MsState* L, int64_t argc, struct MsObject
   if (list == NULL) {
     return NULL;
   }
+  if (msVmRootPush(L, list) != MS_OK) {
+    return NULL;
+  }
   int64_t value = start;
   for (uint64_t i = 0; i < count; ++i) {
     struct MsObject* item = msNewInt(L, value);
     if (item == NULL) {
+      msVmRootPop(L);
       return NULL;
     }
     if (msListAppendValue(L, (struct MsList*)list, item) != MS_OK) {
+      msVmRootPop(L);
       return NULL;
     }
     if (i + 1 < count) {
       value += step;
     }
   }
+  msVmRootPop(L);
   return list;
 }
 

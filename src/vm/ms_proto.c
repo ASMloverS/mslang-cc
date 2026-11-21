@@ -226,7 +226,7 @@ void msProtoBuilderInit(struct MsProtoBuilder* b) {
   memset(b, 0, sizeof(*b));
   b->proto.header.type = NULL;
   b->proto.header.tag = (uint8_t)MS_TYPE_PROTO;
-  b->proto.header.markColor = MS_MARK_WHITE;
+  b->proto.header.markColor = MS_GC_WHITE;
   b->proto.header.gcNext = NULL;
 }
 
@@ -279,13 +279,24 @@ MsResult msProtoBuild(struct MsProtoBuilder* b, struct MsProto** out) {
     return MS_ERROR_OOM;
   }
   *proto = b->proto;
+  proto->refcount = 1;
   msProtoBuilderInit(b);   // builder left empty with a fresh proto header
   *out = proto;
   return MS_OK;
 }
 
+struct MsProto* msProtoRef(struct MsProto* proto) {
+  MS_ASSERT(proto != NULL && proto->refcount > 0);
+  ++proto->refcount;
+  return proto;
+}
+
 void msProtoFree(struct MsProto* proto) {
   if (proto == NULL) {
+    return;
+  }
+  MS_ASSERT(proto->refcount > 0);
+  if (proto->refcount <= 0 || --proto->refcount > 0) {
     return;
   }
   msProtoReleaseContents(proto);

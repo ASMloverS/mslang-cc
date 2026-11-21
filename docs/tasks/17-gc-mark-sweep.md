@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [06 对象模型基础](06-object-model.md)、[09 最小可运行解释器](09-minimal-interpreter.md) |
+| v0.1 | ✅ | [06 对象模型基础](06-object-model.md)、[09 最小可运行解释器](09-minimal-interpreter.md) |
 
 ## 任务目标
 
@@ -41,10 +41,10 @@
 - 职责边界：GC 模块**不认识任何具体对象类型的内部布局**。子对象遍历、类型相关释放、对象尺寸三个操作由对象模块（任务 06/16）以分类型函数提供，GC 只调用：
 
 ```c
-// Provided by the object module (tasks 06/16); assumed names.
-void   msObjTraverse(struct MsGc* gc, MsObject* obj);   // msGcMarkObject on every child
-void   msObjFree(MsState* L, MsObject* obj);            // frees payload and the object itself
-size_t msObjSize(const MsObject* obj);                  // accounted bytes of the object
+// Provided by the object module (tasks 06/16); aligned with the implementation.
+MsResult msObjTraverse(MsState* L, MsObject* obj);  // marks every child and propagates OOM
+void     msObjFree(MsState* L, MsObject* obj);      // frees payload and the object itself
+size_t   msObjSize(const MsObject* obj);            // accounted bytes of the object
 ```
 
 ### 2. 颜色、常量与统计
@@ -82,6 +82,7 @@ struct MsGc {
   MsObject** roots;              // 显式根栈（C API msRootPush 与 VM 内部共用），动态数组
   size_t     rootCount;
   size_t     rootCapacity;
+  size_t     objectCount;
   size_t     allocBytes;         // 触发计数：上次收集以来登记的字节数
   size_t     thresholdBytes;     // 越过即触发收集
   size_t   lastLiveBytes;        // 上次清除后的存活量，自适应依据
@@ -129,7 +130,7 @@ MsResult msGcCollect(MsState* L);
 // Pushes every root onto the mark stack (see §5).
 MsResult msGcMarkRoots(MsState* L);
 
-// Marks one coroutine's frames (proto, upvalues) and evaluation stack
+// Marks one coroutine's frames (function owner, proto, upvalues) and evaluation stack
 // slots. v0.1 has only the main coroutine; the scheduler-wide
 // enumeration is task 47's msGcMarkCoroutineRoots on top of this one.
 MsResult msGcMarkCoroutine(MsState* L, struct MsCoroutine* co);
@@ -182,7 +183,7 @@ void msGcGetStats(const MsState* L, struct MsGcStats* out);
 
 按 [08-vm-internals.md](../language/08-vm-internals.md) §5 的根集合，v0.1 落为五类，顺序无关：
 
-1. **协程栈**：`msGcMarkCoroutine` 遍历主协程——调用栈每一帧标记 `proto` 与 upvalue 数组中的对象，再标记求值栈 `[栈底, 栈顶)` 区间的每个槽位。v0.1 只有主协程（任务 09），但接口按单协程参数化，任务 47 在其上做全协程枚举。
+1. **协程栈**：`msGcMarkCoroutine` 遍历主协程——调用栈每一帧标记函数所有者、`proto` 与 upvalue 数组中的对象，再标记求值栈 `[栈底, 栈顶)` 区间的每个槽位。v0.1 只有主协程（任务 09），但接口按单协程参数化，任务 47 在其上做全协程枚举。
 2. **全局命名空间 / 模块注册表**：v0.1 模块系统（任务 24）未落地，任务 09 的全局命名空间表兼任模块注册表——表内全部字符串键与值对象逐条标记；任务 24 引入独立模块注册表后并入本入口，不另开扫描函数。
 3. **内建类型表**：任务 06 挂在内建类型表中的类型对象逐条标记（类型对象若是静态存储则天然存活，标记为无操作）。
 4. **C API 显式根栈**：`gc->roots[0, rootCount)` 逐条标记，跳过 `NULL` 占位。
@@ -284,6 +285,7 @@ v0.1 只有单线程（任务 09 的主协程、无调度器），收集在分�
 - `live_set.ms`：在全局 list 中累积 N 个对象的同时制造等量垃圾，循环结束后逐一 `assert` 存活对象内容——验证全局命名空间根与求值栈根的扫描正确性。
 - `cycles.ms`：构造互相引用的 list 环后解除引用，再跑分配压力，断言后续计算结果正确——覆盖循环垃圾回收路径的脚本侧行为。
 - `call_frames.ms`：递归函数每层持有大对象实参（实参自动是根）并叠加分配压力，断言递归返回结果——验证调用栈帧（proto/upvalue/求值栈）根的扫描。
+- `range_pressure.ms`：物化 50000 元素并逐一校验，覆盖 C 局部结果列表跨分配的根保护。
 
 负向验证在 C 层完成（脚本层无可观测失败通道）：Debug + ASAN（MSVC 用 `/RTC`）下运行全部脚本，无悬垂引用、无重复释放、无泄漏。
 
@@ -291,15 +293,25 @@ v0.1 只有单线程（任务 09 的主协程、无调度器），收集在分�
 
 任务 09–16 的全部既有测试（`tests/ms/` 与 `tests/c/`）在本任务落地后必须保持绿色——GC 接入不得改变任何语言级可观测行为。
 
+## 本地验证与实现记录
+
+- Windows x64、MSVC 14.38.33130：Debug（`/RTC1`）与 Release 均完成构建，`python run_tests.py` 均为 **142/142**，`ctest --output-on-failure` 均为 **15/15**；其中 `test_gc` 含 17 个单元测试，构建产物检查通过。
+- `Proto` 由父常量池、函数与活动求值通过 `refcount` 共享，不进入清除链表；标记纪元保证每轮只遍历一次，嵌套 Proto 不使用递归。编译期间嵌套禁用自动 GC，产物入根后恢复，6000 个长字符串常量的压力测试覆盖该路径。
+- 活动帧持有函数对象，避免其 upvalue 数组在执行中被提前释放；开放 upvalue 链表持有独立引用，不可达闭包先回收时节点仍存活到 close。显式根栈不再占用求值栈槽位。
+- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1`、OOM 注入与分配计数断言不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。
+
 ## 验收标准
 
-- [ ] `src/gc/ms_gc.h` / `ms_gc.c` 存在，guard 为 `MSLANG_SRC_GC_MS_GC_H_`，头文件自包含；代码风格通过 [10-c-style.md](../language/10-c-style.md) 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsGc` / `struct MsGcStats` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
-- [ ] 对象头 `markColor`（`MS_GC_WHITE` / `MS_GC_BLACK` 两色）与 `gcNext` 全对象链表按本文 §2/§3 使用；所有对象构造统一经 `msGcAlloc` 登记，无旁路。
-- [ ] 标记为「两色 + 显式标记栈」非递归实现；`msGcMarkStep` 按预算推进、`msGcCollect` 以其循环驱动，步骤边界清晰可供任务 68 插入 mutator。
-- [ ] 根集覆盖本文 §5 全部五类：协程调用栈/求值栈、全局命名空间（兼任模块注册表）、内建类型表、显式根栈、错误槽与驻留缓存；循环引用垃圾可回收。
-- [ ] 触发为分配计数越阈（初始 1MB），收集后按 §7 公式依存活量自适应（下限 1MB）；`msGcDisable` / `msGcEnable` 计数语义正确，`msGcCollect` 不受禁用抑制。
-- [ ] 无终结器：`msObjFree` 确定性释放，脚本无可观测回收顺序；GC 不移动对象。
-- [ ] `msGcRootPush` / `msGcRootPop` 严格 LIFO、允许 NULL 占位、扩容失败走统一 OOM 路径；与任务 18 的公开 `msRootPush` / `msRootPop` 语义对接。
-- [ ] `msCloseState` 经 `msGcFreeAllObjects` + `msGcDestroy` 释放全部对象与 GC 自身数组，任务 02 分配统计归零。
-- [ ] `tests/c/test_gc.c` 覆盖「测试方案」第 1 节全部清单项，`tests/ms/gc/` 四个脚本经 `python run_tests.py` 通过，任务 09–16 既有测试全数回归通过；构建产物只落在 `build/`。
-- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过，Debug（ASAN / `/RTC`）下全部 GC 测试无内存错误与泄漏；无 TBD/TODO 占位；与任务 06/08 的接口假定（`msObjTraverse` / `msObjFree` / `msObjSize`、`struct MsCoroutine` 字段等）在实现时已对齐。
+- [x] `src/gc/ms_gc.h` / `ms_gc.c` 存在，guard 为 `MSLANG_SRC_GC_MS_GC_H_`，头文件自包含；代码风格通过 [10-c-style.md](../language/10-c-style.md) 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsGc` / `struct MsGcStats` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
+- [x] 对象头 `markColor`（`MS_GC_WHITE` / `MS_GC_BLACK` 两色）与 `gcNext` 全对象链表按本文 §2/§3 使用；所有对象构造统一经 `msGcAlloc` 登记，无旁路。
+- [x] 标记为「两色 + 显式标记栈」非递归实现；`msGcMarkStep` 按预算推进、`msGcCollect` 以其循环驱动，步骤边界清晰可供任务 68 插入 mutator。
+- [x] 根集覆盖本文 §5 全部五类：协程调用栈/求值栈、全局命名空间（兼任模块注册表）、内建类型表、显式根栈、错误槽与驻留缓存；循环引用垃圾可回收。
+- [x] 触发为分配计数越阈（初始 1MB），收集后按 §7 公式依存活量自适应（下限 1MB）；`msGcDisable` / `msGcEnable` 计数语义正确，`msGcCollect` 不受禁用抑制。
+- [x] 无终结器：`msObjFree` 确定性释放，脚本无可观测回收顺序；GC 不移动对象。
+- [x] `msGcRootPush` / `msGcRootPop` 严格 LIFO、允许 NULL 占位、扩容失败走统一 OOM 路径；与任务 18 的公开 `msRootPush` / `msRootPop` 语义对接。
+- [x] `msCloseState` 经 `msGcFreeAllObjects` + `msGcDestroy` 释放全部对象与 GC 自身数组，任务 02 分配统计归零。
+- [x] `tests/c/test_gc.c` 覆盖生命周期、登记、标记预算、根集、复合对象图、墓碑与循环垃圾、阈值、禁用、根栈增长和遍历中途 OOM；`tests/ms/gc/` 五个脚本经 `python run_tests.py` 通过，任务 09–16 既有测试全数回归通过；构建产物只落在 `build/`。
+- [ ] 空根栈 Pop 与非空链表 Destroy 的 Debug 死亡测试未以独立子进程实现；Release 空 Pop 防御返回已覆盖。
+- [x] Windows MSVC Debug/Release 构建通过，Debug `/RTC1` 下全部 GC 测试通过且无分配计数泄漏；无 TBD/TODO 占位；与任务 06/08 的接口假定（`msObjTraverse` / `msObjFree` / `msObjSize`、`struct MsCoroutine` 字段等）在实现时已对齐。
+- [ ] Linux/macOS Debug/Release 构建与测试（本机未验证）。
+- [ ] ASAN 构建与运行（本机未验证）。

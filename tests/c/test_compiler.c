@@ -12,10 +12,11 @@
 #include "parser/ms_parser.h"
 #include "vm/ms_opcode.h"
 #include "vm/ms_proto.h"
+#include "vm/ms_state_internal.h"
 #include "ms_test.h"
 
 typedef struct {
-  struct MsHeap heap;
+  MsState state;
   struct MsDiagList diags;
   struct MsAstArena arena;
   struct MsLexer lexer;
@@ -30,12 +31,13 @@ static void msTestCompileWithFailAfter(MsTestFixture* fix, const char* source,
     uint32_t flags, int64_t failAfter) {
   memset(fix, 0, sizeof(*fix));
   msMemResetStats();
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix->heap));
+  msGcInit(&fix->state.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix->state, &fix->state.heap));
   MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix->diags, "test.ms"));
   msAstArenaInit(&fix->arena);
   msLexerInit(&fix->lexer, source, strlen(source), "test.ms", &fix->diags);
   msParserInit(&fix->parser, &fix->lexer, &fix->arena, &fix->diags);
-  msCompilerInit(&fix->compiler, &fix->heap, &fix->diags, "test.ms", flags);
+  msCompilerInit(&fix->compiler, &fix->state.heap, &fix->diags, "test.ms", flags);
   fix->result = msParserParse(&fix->parser, &fix->root);
   msLexerDestroy(&fix->lexer);
   if (fix->result == MS_OK) {
@@ -54,7 +56,8 @@ static void msTestFixtureDestroy(MsTestFixture* fix) {
   msCompilerDestroy(&fix->compiler);
   msProtoFree(fix->proto);
   msAstArenaDestroy(&fix->arena);
-  msHeapDestroy(&fix->heap);
+  msHeapDestroy(&fix->state.heap);
+  msGcDestroy(&fix->state.gc);
   msDiagListDestroy(&fix->diags);
   struct MsMemStats stats;
   msMemGetStats(&stats);
@@ -548,13 +551,14 @@ MS_TEST(compiler, comparisonChainRejectsInvalidOp) {
     MsTestFixture fix;
     memset(&fix, 0, sizeof(fix));
     msMemResetStats();
-    MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.heap));
+    msGcInit(&fix.state.gc);
+    MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.state, &fix.state.heap));
     MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
     msAstArenaInit(&fix.arena);
     const char* source = "a < b < c;";
     msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
     msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
-    msCompilerInit(&fix.compiler, &fix.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
+    msCompilerInit(&fix.compiler, &fix.state.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
     fix.result = msParserParse(&fix.parser, &fix.root);
     msLexerDestroy(&fix.lexer);
     MS_ASSERT_EQ(MS_OK, fix.result);
@@ -854,13 +858,14 @@ MS_TEST(compiler, requiredParamAfterDefaultIsRejected) {
   MsTestFixture fix;
   memset(&fix, 0, sizeof(fix));
   msMemResetStats();
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.heap));
+  msGcInit(&fix.state.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.state, &fix.state.heap));
   MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
   msAstArenaInit(&fix.arena);
   const char* source = "func invalid(first = 1, second = 2) { pass }";
   msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
   msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
-  msCompilerInit(&fix.compiler, &fix.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
+  msCompilerInit(&fix.compiler, &fix.state.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
   fix.result = msParserParse(&fix.parser, &fix.root);
   msLexerDestroy(&fix.lexer);
   MS_ASSERT_EQ(MS_OK, fix.result);
@@ -1029,13 +1034,14 @@ MS_TEST(compiler, unsupportedAugAssignTargetDiagnostic) {
   MsTestFixture fix;
   memset(&fix, 0, sizeof(fix));
   msMemResetStats();
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.heap));
+  msGcInit(&fix.state.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.state, &fix.state.heap));
   MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
   msAstArenaInit(&fix.arena);
   const char* source = "xs[0] += 1;";
   msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
   msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
-  msCompilerInit(&fix.compiler, &fix.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
+  msCompilerInit(&fix.compiler, &fix.state.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
   fix.result = msParserParse(&fix.parser, &fix.root);
   msLexerDestroy(&fix.lexer);
   MS_ASSERT_EQ(MS_OK, fix.result);

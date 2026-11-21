@@ -2268,7 +2268,7 @@ MS_TEST(vm, cCallsKeepArgvStableAcrossSameCoroutineReentry) {
 }
 
 MS_TEST(vm, keywordCallDictStorageOomRestores) {
-  const int64_t failurePoints[] = {5, 6};
+  const int64_t failurePoints[] = {6, 7};
   for (int i = 0; i < 2; ++i) {
     struct MsVmFixture fixture;
     msVmFixtureInit(&fixture);
@@ -2808,7 +2808,7 @@ MS_TEST(vm, tailCallAllocationFailuresRestore) {
       MS_ASSERT_TRUE(fixture.result == NULL);
       MS_ASSERT_EQ(0, fixture.co.stackTop);
     }
-    if (failAfter == 8) {
+    if (failAfter == 9) {
       sawPostBindingStackOom = true;
       MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
       MS_ASSERT_EQ(64, fixture.co.stackCap);

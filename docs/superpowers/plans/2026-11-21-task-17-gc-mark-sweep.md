@@ -28,6 +28,15 @@
 
 Run commands from the Worktree root. Debug output stays in `build/`; Release output stays in `build/release/`. Do not claim ASAN, Linux, or macOS verification on this host.
 
+## Actual implementation and verification notes
+
+- `MsHeap` stores its owning `MsState`, while `MsState.gc` owns the all-objects list, object/byte counters, mark stack, and explicit root stack. Existing concrete allocation call sites remain unchanged.
+- `Proto` objects remain outside the sweep list and use reference counting across parent pools, functions, and evaluations. Per-generation mark-stack deduplication traverses nested constant trees without recursion or repeated work.
+- Compilation disables automatic GC in a nested critical section. A successful Proto is rooted before GC is re-enabled; failure paths free unrooted Proto storage before re-enabling.
+- Active call frames retain their function owner so frame upvalue arrays cannot dangle. Open upvalue lists own one reference until close, allowing unreachable closures to be collected safely.
+- Review regressions cover rooted `range(50000)`, functions and Proto graphs shared across evaluations, external varargs binding under forced GC, composite class/container/callable graphs, and mid-traversal OOM.
+- Final local result: **17 GC unit tests, 15/15 CTests, and 142/142 scripts in both Windows MSVC Debug and Release**. Debug uses `/RTC1`; ASAN, Linux, and macOS remain unverified.
+
 ### Task 1: GC lifecycle and allocation ownership
 
 **Files:**

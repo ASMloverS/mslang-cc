@@ -8,7 +8,7 @@
 
 交付 mslang 栈式字节码 VM 的执行核心（`src/vm/ms_vm.h` / `src/vm/ms_vm.c`）：
 
-- **协程执行上下文**：每个协程独立的调用栈（`struct MsCallFrame` 帧数组）与求值栈（`struct MsObject*` 数组），均堆上分配、按需倍增伸缩，帧含 `proto`、返回地址、求值栈基址、upvalue 数组四要素。
+- **协程执行上下文**：每个协程独立的调用栈（`struct MsCallFrame` 帧数组）与求值栈（`struct MsObject*` 数组），均堆上分配、按需倍增伸缩，帧含函数所有者、`proto`、返回地址、求值栈基址与 upvalue 数组。
 - **switch 分派主循环**：取指-译码-执行的 `msVmRun`；computed goto 分派不在本任务范围（列入 [66 computed goto 分派](66-computed-goto.md)），但分派外壳整体隔离在单一函数内，便于届时按 [08-vm-internals.md](../language/08-vm-internals.md) §2.2 以 CMake 选择分派实现源文件的方式替换。
 - **v0.1 核心指令子集语义**：常量/移动、局部变量、全局变量、算术（含机器字快路径内联）、比较、跳转、位置参数调用与返回，共 39 条；v0.1 子集中其余 24 条的归属见「指令实现范围」。
 - **链式比较约定**：任务 05 明确留给任务 07/08 约定的 `MS_OP_CMP_CHAIN` 操作数语义，在本文定稿。
@@ -19,7 +19,7 @@
 
 - [08-vm-internals.md](../language/08-vm-internals.md)
   - §2.1/§2.2：定长 4 字节指令与两种操作数格式；首版 switch 分派，computed goto 作为编译期可选优化经 CMake 选择分派实现源文件，不在 VM 代码中散布 `#ifdef`。
-  - §4（本任务的核心依据）：每个协程拥有独立的调用栈（帧数组）与求值栈，堆上分配、可伸缩；帧为 `proto`、返回地址、求值栈基址、upvalue 数组；算术指令内联快路径——双操作数均为机器字 int / float 时直接计算，否则走类型分派（魔术方法查找）。
+  - §4（本任务的核心依据）：每个协程拥有独立的调用栈（帧数组）与求值栈，堆上分配、可伸缩；帧为函数所有者、`proto`、返回地址、求值栈基址、upvalue 数组；算术指令内联快路径——双操作数均为机器字 int / float 时直接计算，否则走类型分派（魔术方法查找）。
   - §5：所有协程的调用栈/求值栈是 GC 根集合的一部分——结构设计上把两栈集中于协程对象，为 [17 GC 标记-清除](17-gc-mark-sweep.md) 的扫描留口。
   - §6.1：`struct MsCoroutine` 的最终形态（含状态、结果、等待队列等调度字段）；本任务只落地其中执行必需的子集，调度字段随 [43 协程与 async/await](43-coroutines.md) 扩展。
 - [02-types.md](../language/02-types.md) §2（真值规则）、§3.3（混合运算：`int op float` → `float`、`int / int` → `float`、`int div int` → `int` 向下取整、无 float→int 隐式转换）、§6（`==` 按值、`is` 按身份）。
@@ -67,6 +67,7 @@
 #define MS_VM_FRAMES_MAX 1000               // recursion depth guard
 
 struct MsCallFrame {
+  struct MsFunction* function;    // owner of upvalues; NULL for raw Proto calls
   struct MsProto* proto;          // function being executed (borrowed)
   int pc;                         // next instruction index in proto->code;
                                   // saved by CALL as this frame's return address
@@ -232,7 +233,7 @@ Lend:                        // 链尾：Bx 指向这里
 
 ### 与 GC / 调度的前向兼容
 
-- 调用栈与求值栈集中在 `struct MsCoroutine`，任务 17 的根扫描只需遍历 `frames`（proto、upvalues）与 `stack[0..stackTop)`；本任务不引入扫描接口，但保证无旁路副本（值只存在于栈上、常量池中或由对象模型持有）。
+- 调用栈与求值栈集中在 `struct MsCoroutine`，任务 17 的根扫描只需遍历 `frames`（function、proto、upvalues）与 `stack[0..stackTop)`；本任务不引入扫描接口，但保证无旁路副本（值只存在于栈上、常量池中或由对象模型持有）。
 - C 局部 `MsObject*` 跨分配点的根纪律（[09-c-api.md](../language/09-c-api.md) §3）自任务 17 起强制；本任务代码在可能分配的调用之间不缓存裸 `MsObject*`（慢路径返回值立即压栈）。
 - 协程的调度字段（状态、结果、等待队列）与多协程管理属任务 43/46；本任务的 `MsCoroutine` 为其预留结构演进空间，公开 API 不暴露内部布局以外的承诺。
 
@@ -269,7 +270,7 @@ Lend:                        // 链尾：Bx 指向这里
 ## 验收标准
 
 - [x] `src/vm/ms_vm.h` / `ms_vm.c` 存在，guard 为 `MSLANG_SRC_VM_MS_VM_H_`，头文件自包含，风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsCallFrame`/`struct MsCoroutine` 不 typedef）。
-- [x] 每个协程独立的调用栈（帧数组）与求值栈，均堆上分配、倍增伸缩；`MsCallFrame` 含 proto/返回地址（`pc`）/求值栈基址（`baseIndex` 偏移）/upvalue 数组四要素；求值栈基址以偏移表示，扩容重定位后结果正确。
+- [x] 每个协程独立的调用栈（帧数组）与求值栈，均堆上分配、倍增伸缩；`MsCallFrame` 含函数所有者/proto/返回地址（`pc`）/求值栈基址（`baseIndex` 偏移）/upvalue 数组；求值栈基址以偏移表示，扩容重定位后结果正确。
 - [x] 分派为单一 `msVmRun` 函数内的 switch；无 computed goto、无 `#ifdef` 分派分支；`default` 覆盖全部未实现指令；回边与 `CALL` 处留有 safepoint 注释标记。
 - [x] 本任务实现的 39 条指令语义与本文一致；算术快路径满足：双机器字 int 直接计算、溢出检出转慢路径、无符号运算规避 UB、`FLOORDIV`/`MOD` 为 Python 取整语义、`int / int` 得 float。
 - [x] `CMP_CHAIN` 操作数约定（A = 比较操作码、Bx = 失败前向偏移、真压回右操作数、假压 false 跳链尾）按本文定稿并与任务 07 对齐。

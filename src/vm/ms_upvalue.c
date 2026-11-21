@@ -24,7 +24,8 @@ struct MsUpvalue* msUpvalueCapture(MsState* L, struct MsCoroutine* co, struct Ms
   uv->location = slot;
   uv->closed = NULL;
   uv->next = *link;
-  uv->refcount = 1;
+  // The open list keeps one reference until msUpvalueClose removes the node.
+  uv->refcount = 2;
   *link = uv;
   return uv;
 }
@@ -38,6 +39,7 @@ void msUpvalueClose(struct MsCoroutine* co, struct MsObject** level) {
     uv->closed = *uv->location;
     uv->location = &uv->closed;
     uv->next = NULL;
+    msUpvalueUnref(uv);
   }
 }
 
