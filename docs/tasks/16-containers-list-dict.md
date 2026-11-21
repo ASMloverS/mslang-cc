@@ -6,7 +6,7 @@
 
 ## 任务目标
 
-在任务 10 已提供的最小 `list` 动态数组、`dict` 插入序线性表和字面量构建之上，扩展 mslang 的两个可变容器类型——`list` 与保持插入序的哈希 `dict`——不重新创建对象模块：
+在任务 10 已提供的最小 `list` 动态数组、`dict` 插入序线性表和字面量构建之上，扩展 mslang 的两个可变容器类型——`list` 与常规插入保序、但允许墓碑复用例外的哈希 `dict`——不重新创建对象模块：
 
 - 扩展对象模块 `src/object/ms_list.{c,h}` 与 `src/object/ms_dict.{c,h}`：完善 `struct MsList` / `struct MsDict` 的存储结构、扩容策略、查找/插入/删除算法；
 - 补齐公开 C API 的容器部分（[09-c-api.md](../language/09-c-api.md) §5 的 `msNewList`/`msNewDict` 与 §6 的 `msLen`/`msListGet`/`msListSet`/`msListAppend`/`msDictGet`/`msDictSet`/`msDictContains`/`msDictDelete`）；
@@ -18,7 +18,7 @@
 ## 设计依据
 
 - [02-types.md](../language/02-types.md)
-  - §1 类型总表：`list` 可变动态数组、`dict` 可变哈希表且保持插入序（迭代顺序即插入顺序）。
+  - §1 类型总表：`list` 可变动态数组、`dict` 可变哈希表且常规插入与覆盖保序；本任务的删除后重插/墓碑复用例外见详细设计 §3。
   - §2 真值规则：空容器 `[]`、`{}` 为假，其余为真。
   - §5.1 list 语义与示例：`append(4)`、`insert(0, "x")`、`pop()`、`remove("two")`、`len(xs)`。
   - §5.3 dict 语义与示例：字面量 `{k: v}`、下标写入、`del m["a"]`、`"a" in m`、方法 `keys() values() items() get(k, default) pop(k) update(other)`；键必须可哈希（不可变类型 + 定义 `__hash__` 的实例）。
@@ -90,9 +90,9 @@ bool msListNormalizeIndex(int64_t len, int64_t i, int64_t* out);
 - `msListEqual`：长度不等即 `false`；逐元素经 `msObjectValueEquals(L, ...)` 递归按值比较；`a == b`（同指针）快速路径直接 `true`，同时作为自引用结构的递归终止保护（v0.1 简化：不检测更一般的引用环，极端嵌套自引用导致栈溢出属已知限制，列入路线图评估）。
 - `msListContains`：与 `msListRemove` 同一扫描，只判存在性，供 `MS_OP_IN` 使用。
 
-### 3. MsDict：保持插入序的哈希表
+### 3. MsDict：常规插入保序的哈希表
 
-采用 Python 3.7 式组合表（combined table 的稠密化变体）：**稠密条目数组 + 稀疏索引数组**。插入序由稠密数组的下标天然保证，无需额外链表。
+采用 Python 3.7 式组合表（combined table 的稠密化变体）：**稠密条目数组 + 稀疏索引数组**。常规插入与覆盖的顺序由稠密数组下标保证，无需额外链表；删除后的墓碑复用是明确例外，遍历以当前稠密槽位顺序为准。
 
 ```c
 struct MsDictEntry {
@@ -103,7 +103,7 @@ struct MsDictEntry {
 
 struct MsDict {
   MsObjectHeader      header;
-  struct MsDictEntry* entries;    // dense, insertion-ordered
+  struct MsDictEntry* entries;    // dense storage and traversal order
   int64_t             entriesLen; // dense slot count, including tombstones
   int64_t             used;       // live (non-deleted) entries
   int64_t             fill;       // used + deleted entries
@@ -114,9 +114,9 @@ struct MsDict {
 
 - 索引数组长度为 2 的幂。`indices` 槽中的正数存稠密下标 + 1，`0` 表示空槽，负数 `-(稠密下标 + 1)` 表示墓碑。空字典 `entries == NULL`、`indices == NULL`，首次插入时初始化：索引数组 8 槽、稠密数组 8 条。
 - 探测序列：`slot = hash & mask`，冲突时 `slot = (slot + 1) & mask`，即线性探测。表大小为 2 的幂且步长恒为 1，与表大小互质，因此最多 `mask + 1` 次探测即可保证遍历全部槽位；查找与重建均以此为上界，避免死循环。
-- 负载因子：`fill * 3 >= (mask + 1) * 2`（约 2/3）时扩容：索引数组与稠密数组均倍增；扩容同时**压实**稠密数组——丢弃墓碑条目、按插入序重排存活条目、以缓存的 `hash` 重建索引数组（不重新求哈希）。压实保证墓碑不无限累积。
+- 负载因子：`fill * 3 >= (mask + 1) * 2`（约 2/3）时扩容：索引数组与稠密数组均倍增；扩容同时**压实**稠密数组——丢弃墓碑条目、按当前稠密槽位顺序重排存活条目、以缓存的 `hash` 重建索引数组（不重新求哈希）。压实保证墓碑不无限累积，且不额外改变存活条目的相对顺序。
 - 删除：置 `entries[ix].key = NULL`、`value = NULL`，并把对应稀疏槽改为 `-(稠密下标 + 1)`（墓碑），`used--`，`fill` 不变；查找遇墓碑跳过，插入遇首个墓碑复用（`fill` 不变、`used++`）。`msDictDelete` 删除不存在的键时报运行时错误（供 `del m[k]` 与方法 `pop(k)` 区分调用）。
-- 替换语义：已存在键的 `msDictSet` 只覆盖 `value`，**不改变插入位置**（保持插入序承诺）。
+- 顺序语义：无可用墓碑时，新键追加到稠密数组尾部；覆盖已存在键只替换 `value`，不改变位置。删除后的插入可复用首个墓碑原有的稠密槽位，同键重插时可能因此回到原位置而非移到末尾。这是本任务明确规定的插入序例外与已知限制，不宣称与 Python 的删除后重插顺序完全一致。
 - 键的哈希与相等：经 `msObjectHash(MsState* L, const MsObject* key, uint32_t* out)` / `msObjectValueEquals(MsState* L, const MsObject* a, const MsObject* b)` 分派。本任务对其提出两条硬性要求（此处显式声明为契约）：
   1. 数值统一：`1`、`1.0`、`true` 互相 `==` 且哈希相同（Python 规则），故 `m[1]` 与 `m[1.0]` 是同一个键；
   2. 不可哈希键（`list`/`dict`/`set` 及其他未支持标签）调用 `msObjectHash` 时报 TypeError 式运行时错误（"unhashable type: 'list'"）——错误在键入口处产生，dict 自身不做类型特判；当前 `class`/`instance` 使用身份哈希，与其身份相等语义一致。
@@ -136,11 +136,11 @@ MsObject* msDictGetValue(MsState* L, struct MsDict* dict, MsObject* key);
 bool      msDictContainsKey(MsState* L, struct MsDict* dict, MsObject* key);
 MsResult  msDictDeleteKey(MsState* L, struct MsDict* dict, MsObject* key);
 bool      msDictEqual(MsState* L, struct MsDict* a, struct MsDict* b);
-// Copies all live entries of src into dst, preserving src's insertion order.
+// Copies all live entries of src into dst, preserving src's current dense order.
 MsResult  msDictUpdate(MsState* L, struct MsDict* dst, struct MsDict* src);
 // Removes key and returns its value; returns NULL with error slot set when missing.
 MsObject* msDictPop(MsState* L, struct MsDict* dict, MsObject* key);
-// Iteration over live entries in insertion order: pass *cursor = 0 to start;
+// Iteration over live entries in current dense order: pass *cursor = 0 to start;
 // returns false when exhausted. Callback-free design for VM/builtin use.
 bool      msDictNext(const struct MsDict* dict, int64_t* cursor, MsObject** key, MsObject** value);
 ```
@@ -156,7 +156,7 @@ bool      msDictNext(const struct MsDict* dict, int64_t* cursor, MsObject** key,
 | 指令 | list 分支 | dict 分支 |
 |---|---|---|
 | `MS_OP_INDEX` | `msListGet`：负索引归一化，越界报 "list index out of range" | `msDictGet`；**键缺失报运行时错误**（"KeyError: <repr>"），与返回 nil 的 C API 语义区分：VM 分支先 `msDictContains` 判定，缺失才报错 |
-| `MS_OP_SET_INDEX` | `msListSet`：同样越界检查 | `msDictSet`：存在则原位替换，不存在则按插入序追加 |
+| `MS_OP_SET_INDEX` | `msListSet`：同样越界检查 | `msDictSet`：存在则原位替换；不存在则常规追加，有可复用墓碑时按上述例外复用其稠密槽位 |
 | `MS_OP_DEL_INDEX`（`del a[i]`） | 归一化 + 越界检查后左移删除 | `msDictDelete`，键缺失报错 |
 | `MS_OP_IN`（`v in c` / `not in`） | `msListContains` 线性按值扫描 | `msDictContains` 键查找（含不可哈希键错误传播） |
 | `MS_OP_BUILD_LIST n` | 弹 n 个元素，按栈序（即字面量序）填入 `msNewList(L, n)` | — |
@@ -186,10 +186,10 @@ dict 方法缓存 `L->dictMethods[6]`：
 |---|---|---|
 | `get(k)` / `get(k, default)` | 命中返回值，未命中返回 default（缺省 nil）；**不报错** | 键不可哈希照常报错 |
 | `pop(k)` / `pop(k, default)` | 命中则删除并返回其值；未命中时有 default 返回 default，否则报 "KeyError" 式错误 | 同上 |
-| `keys()` | 按插入序把所有键装入新 list 返回 | OOM |
+| `keys()` | 按当前稠密槽位顺序（常规插入保序，墓碑复用例外）把所有键装入新 list 返回 | OOM |
 | `values()` | 同上，装值 | OOM |
 | `items()` | 同上，每个条目装为 2 元素 list `[k, v]`（tuple 在任务 32 才存在；届时是否切换为 2 元素 tuple 由任务 32 决定，本任务固定为 list） | OOM |
-| `update(other)` | `other` 须为 dict；按 `other` 的插入序逐条 `msDictSet`，返回 nil | `other` 非 dict 报 TypeError |
+| `update(other)` | `other` 须为 dict；按 `other` 的当前稠密槽位顺序逐条 `msDictSet`，返回 nil | `other` 非 dict 报 TypeError |
 
 - `keys()`/`values()`/`items()` 返回的是**新 list 快照**（非视图），对结果 list 的修改不影响原 dict；迭代期间修改原 dict 的行为见 3.3 节 `msDictNext` 的约定。
 - 方法实现复用第 2、3 节的模块内函数，自身只做参数校验与装箱/拆箱。
@@ -213,7 +213,7 @@ dict 方法缓存 `L->dictMethods[6]`：
 1. 扩展任务 10 的 `src/object/ms_list.h` / `ms_list.c`：保留 `struct MsList`、`msNewList` 与容量管理，补齐 `msListGet`/`msListSet`、负索引归一化及其余操作。验证：既有字面量构建保持通过，并新增 `xs[0]`/`xs[-1]` 读取与越界负例。
 2. 在既有 `MS_OP_BUILD_LIST` 和真值/`len` 分派上，接通 `MS_OP_INDEX`、`MS_OP_SET_INDEX`、`MS_OP_DEL_INDEX` 的 list 分支。验证：字面量、下标读写、`del xs[i]`、`len(xs)`、空表真值为假的脚本断言。
 3. 实现 `msListInsert`/`msListPop`/`msListRemove`/`msListContains` 与 list 方法表注册（`append`/`insert`/`pop`/`remove`）。验证：方法行为与参数错误的脚本断言（含负例退出码 1）。
-4. 扩展任务 10 的 `src/object/ms_dict.h` / `ms_dict.c`：把线性条目存储升级为组合表，完成查找/插入/删除/扩容压实算法并补齐公开 C API 与 `msDictNext`。验证：既有字面量构建保持通过，并覆盖下标读写、键缺失和插入序输出。
+4. 扩展任务 10 的 `src/object/ms_dict.h` / `ms_dict.c`：把线性条目存储升级为组合表，完成查找/插入/删除/扩容压实算法并补齐公开 C API 与 `msDictNext`。验证：既有字面量构建保持通过，并覆盖下标读写、键缺失、常规插入/覆盖保序及墓碑复用后的当前稠密槽位顺序输出。
 5. 在既有 `MS_OP_BUILD_DICT` 上，接通 `MS_OP_INDEX`/`MS_OP_SET_INDEX`/`MS_OP_DEL_INDEX`、`MS_OP_IN` 的 dict 分支与 `MS_OP_IN` 的 list 分支。验证：`"a" in m`、`1 in xs`、`not in`、`del m["k"]` 的脚本断言。
 6. 实现 dict 方法表（`get`/`pop`/`keys`/`values`/`items`/`update`）与 `msDictUpdate`/`msDictPop`。验证：每个方法的正常路径、缺省参数形式与错误路径脚本断言。
 7. 注册 `msListEqual`/`msDictEqual` 到 `msObjectValueEquals` 分派，实现同指针快速路径。验证：嵌套容器按值相等/不等、`m1 == m2` 与插入序无关、数值键统一（`m[1]` 与 `m[1.0]` 同键）的脚本断言。
@@ -229,7 +229,7 @@ dict 方法缓存 `L->dictMethods[6]`：
 - `list_basic.ms`：字面量（空表、异构元素 `[1, "two", 3.0]`）、`len`、正/负索引读、`xs[i] = v` 写、越界读写的负例在独立脚本；真值（`assert(not [])`、空表为假）；末尾 `print("list basic ok")`。
 - `list_methods.ms`：`append` 扩容跨多次倍增（如追加 100 个元素后逐值断言）、`insert(0, v)`/`insert(-1, v)`/越界钳制、`pop()` 返回尾元素、`remove(v)` 删首个匹配、删除不存在值的负例（独立脚本）、`del xs[i]`（含负索引）；嵌套 list 的元素操作。
 - `dict_basic.ms`：字面量（空 `{}`、多键）、下标读写、原位替换不改插入序、`del m["k"]`、`len(m)`、空 dict 真值为假；键类型混用（int/float/bool/str/nil 若可哈希则以任务 06 定名为准）；`m[1]` 与 `m[1.0]`、`m[true]` 同键契约。
-- `dict_order.ms`：交错插入/替换/删除后重建，`keys()`/`values()`/`items()` 的返回顺序严格等于存活键的插入序（压实后仍保持）；与固定期望 list 用 `==` 比对。
+- `dict_order.ms`：交错插入/替换/删除后重建，验证常规插入与覆盖保序；删除后重插按墓碑复用规则验证当前稠密槽位顺序，压实仍保持该顺序。`keys()`/`values()`/`items()` 的快照均与固定期望 list 用 `==` 比对，不以 Python 删除后重插顺序作为期望。
 - `dict_methods.ms`：`get(k)`/`get(k, d)` 命中与未命中两路径、`pop(k)`/`pop(k, d)`、`update(other)` 的追加与覆盖语义、`items()` 返回 2 元素 list 的 list 且元素可再下标。
 - `membership.ms`：`v in xs`（按值线性扫描，含嵌套 list 元素）、`k in m`、`not in`；对非容器使用 `in` 的负例（独立脚本）。
 - `equality.ms`：`[1, [2, "x"]] == [1, [2, "x"]]`、长度不等、元素不等、dict 相等与插入序无关、dict 值不等、list 与 dict 互不相等、`==` 不修改操作数。
@@ -242,14 +242,14 @@ dict 方法缓存 `L->dictMethods[6]`：
 - Windows x64、MSVC 14.38.33130：Debug（`/RTC1`）与 Release 均完成构建，`python run_tests.py` 均为 **137/137**，`ctest --output-on-failure` 均为 **14/14**；两种配置的构建产物检查均通过，Debug 的 `git diff --check` 通过。
 - 公开头文件构造函数声明由 `tests/c/test_object.c` 的公开签名检查覆盖：补声明前编译失败，补声明后 `test_object` 通过；既有 `publicContainerApi` 行为测试覆盖构造、读写、删除、缺键和参数错误。
 - 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与分配计数断言不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。
-- 既有范围限制不变：不检测一般引用环的递归相等；`msDictNext` 遍历期间结构性修改未做版本检测；完整 GC 子对象标记属任务 17。
+- 既有范围限制不变：删除后重插可复用墓碑原稠密槽位，不与 Python 的重插顺序完全一致；不检测一般引用环的递归相等；`msDictNext` 遍历期间结构性修改未做版本检测；完整 GC 子对象标记属任务 17。
 
 ## 验收标准
 
 - [x] `src/object/ms_list.{c,h}` 与 `src/object/ms_dict.{c,h}` 存在，guard 分别为 `MSLANG_SRC_OBJECT_MS_LIST_H_` / `MSLANG_SRC_OBJECT_MS_DICT_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsList`/`struct MsDict` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
 - [x] [09-c-api.md](../language/09-c-api.md) §5/§6 的 list/dict 公开 API（`msNewList`/`msNewDict`/`msLen`/`msListGet`/`msListSet`/`msListAppend`/`msDictGet`/`msDictSet`/`msDictContains`/`msDictDelete`）全部在 `include/mslang/container.h` 声明并落地，语义与文档一致（`msDictGet` 缺键返回 nil）。
 - [x] `MS_OP_BUILD_LIST`/`MS_OP_BUILD_DICT`/`MS_OP_APPEND`/`MS_OP_INDEX`/`MS_OP_SET_INDEX`/`MS_OP_DEL_INDEX`/`MS_OP_IN` 的 list 与 dict 分支接通，负索引归一化正确，越界/缺键/不可哈希键经错误槽以退出码 1 失败。
-- [x] dict 组合表保持插入序：替换不改序、删除后经压实重建仍保序，`keys()`/`values()`/`items()` 顺序与插入序一致（脚本断言覆盖）。
+- [x] dict 组合表的常规插入与覆盖保序；删除后重插允许复用墓碑原稠密槽位，这是明确例外，不要求与 Python 重插顺序完全一致。`keys()`/`values()`/`items()` 反映当前稠密槽位顺序，压实保持存活条目的相对顺序（脚本断言覆盖）。
 - [x] 方法集完整且语义与 [02-types.md](../language/02-types.md) §5.1/§5.3 一致：`append`/`insert`/`pop`/`remove` 与 `get`（含 default）/`pop`（含 default）/`keys`/`values`/`items`（2 元素 list）/`update`；`len` 对两种容器正确；空容器真值为假。
 - [x] `==` 对 list/dict 递归按值比较，dict 相等与插入序无关；list/dict 作键报 "unhashable type"；数值键统一契约（`1`/`1.0`/`true` 同键）成立。
 - [x] 跨分配存活的局部 `MsObject*` 全部遵守根纪律；`msCloseState` 后无残余分配计数；Windows MSVC Debug `/RTC1` 全量测试通过，构建产物只落在 `build/`。

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Deliver complete list and insertion-ordered hash dict behavior, including C APIs, indexing, mutation, membership, methods, recursive equality, and numeric key unification.
+**Goal:** Deliver complete list and hash dict behavior with ordinary insertion/overwrite ordering and a documented tombstone-reuse exception, including C APIs, indexing, mutation, membership, methods, recursive equality, and numeric key unification.
 
 **Architecture:** Extend the existing list dynamic array and replace the dict linear array with dense entries plus sparse indices. Compile existing index AST nodes to container opcodes, dispatch those opcodes in the VM, and expose cached C method objects through the existing attribute protocol.
 
@@ -33,6 +33,7 @@ Run commands from the Worktree root. Keep Debug output in `build/` and Release o
 ## Actual implementation and verification notes
 
 - Dict probing is linear: `slot = (slot + 1) & mask`. Power-of-two table sizes and unit stride guarantee a full probe cycle; lookup and rebuild bound probing by the table size.
+- Ordinary new keys append to the dense array and overwrites retain their positions. Insertion after deletion may reuse the first tombstone's dense slot, so reinserting a key can restore its former position instead of moving it to the end. This is an intentional ordering exception and known limitation, not a claim of Python-compatible reinsertion order. Snapshots, iteration, and compaction use current dense-slot order.
 - Concrete-struct list/dict operations use the internal `...Value` names, including `msListGetValue`, `msListSetValue`, `msListAppendValue`, `msDictSetValue`, `msDictGetValue`, and `msDictContainsKey`; public opaque-object wrappers retain the C API names.
 - Container C methods are created lazily and cached in `MsState.listMethods[4]` and `MsState.dictMethods[6]`, rather than registered in type-object method tables.
 - Recursive equality and error-aware hashing use `msObjectValueEquals(MsState* L, ...)` and `msObjectHash(MsState* L, ..., uint32_t* out)`; the state parameter on value equality is intentional.
@@ -140,7 +141,7 @@ Run container scripts and the full CTest suite. Commit with `✨ feat(list): add
 
 - [x] **Step 1: Write dict fixtures and storage assertions**
 
-Cover empty and mixed-key literals, reads/writes, replacement, delete, length, truthiness, missing-key errors, list keys, and `1/1.0/true` unification. Add C tests that insert enough string keys to grow beyond eight slots, delete to create tombstones, reinsert, iterate live entries, and assert allocation balance after close.
+Cover empty and mixed-key literals, reads/writes, replacement, delete, length, truthiness, missing-key errors, list keys, and `1/1.0/true` unification. Add C tests that insert enough string keys to grow beyond eight slots, delete to create tombstones, reinsert and assert reuse of the original dense slot, iterate live entries in current dense order, and assert allocation balance after close.
 
 - [x] **Step 2: Verify red**
 
@@ -179,7 +180,7 @@ bool msDictContainsKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 ```
 
-Use 8 initial slots, cached-hash probing, two-thirds growth, tombstone reuse, compacting rehash, and allocation-failure rollback. Remove the old special allocation in keyword binding and call the same insertion path. Keep `msDictNext` cursor based and skip tombstones.
+Use 8 initial slots, cached-hash probing, two-thirds growth, tombstone reuse, compacting rehash, and allocation-failure rollback. Ordinary insertion appends and overwrite preserves position; deletion followed by reinsertion may reuse the original dense slot as an intentional exception to append ordering, without claiming Python-compatible reinsertion order. Remove the old special allocation in keyword binding and call the same insertion path. Keep `msDictNext` cursor based, skip tombstones, and traverse current dense order.
 
 - [x] **Step 4: Execute dict opcodes and expose wrappers**
 
@@ -204,7 +205,7 @@ Run dict/membership scripts, object/VM C tests, and all CTests. Commit with `✨
 
 - [x] **Step 1: Write fixtures and verify red**
 
-Cover `get` with and without defaults, `pop` hit/miss/default, `keys/values/items` snapshots, update append/overwrite, two-element item indexing, replacement order, deletion and compaction order, extracted methods, and bad arity/update types. Run the three filters and confirm missing-method failures.
+Cover `get` with and without defaults, `pop` hit/miss/default, `keys/values/items` snapshots, update append/overwrite, two-element item indexing, ordinary replacement order, deletion/reinsertion tombstone-slot reuse, and compaction preserving current dense order. Snapshots use current dense order rather than claiming Python-compatible reinsertion order. Also cover extracted methods and bad arity/update types. Run the three filters and confirm missing-method failures.
 
 - [x] **Step 2: Implement dict operations and methods**
 
