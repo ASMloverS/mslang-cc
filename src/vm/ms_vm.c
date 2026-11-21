@@ -499,6 +499,8 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
   }
   result = msVmRun(L, co, entryFrames);
   if (result != MS_OK) {
+    co->frameCount = entryFrames;
+    co->stackTop = entryTop;
     return result;
   }
   *out = co->stack[entryTop];

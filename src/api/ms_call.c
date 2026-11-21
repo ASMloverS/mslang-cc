@@ -32,6 +32,40 @@ static MsResult msCallPublicName(MsState* L, const char* name, struct MsString**
   return MS_OK;
 }
 
+static bool msCallValidateArgs(MsState* L, int64_t argc, MsObject** argv) {
+  if (argc < 0 || argc > INT_MAX) {
+    msRaiseTypeError(L, "msCallObject() argument count is out of range");
+    return false;
+  }
+  if (argc > 0 && argv == NULL) {
+    msRaiseTypeError(L, "msCallObject() argv must not be null when arguments are present");
+    return false;
+  }
+  for (int64_t i = 0; i < argc; ++i) {
+    if (argv[i] == NULL) {
+      msRaiseTypeError(L, "msCallObject() arguments must not be null");
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool msCallRootArgs(MsState* L, int64_t argc, MsObject** argv) {
+  for (int64_t i = 0; i < argc; ++i) {
+    if (msVmRootPush(L, argv[i]) != MS_OK) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static MsObject* msCallInvoke(MsState* L, MsObject* callable, int64_t argc, MsObject** argv) {
+  struct MsCallArgs args = {.pos = argv, .posLen = (int)argc};
+  struct MsObject* result = NULL;
+  MsResult status = msVmCallObject(L, &L->main, callable, &args, &result);
+  return status == MS_OK ? result : NULL;
+}
+
 MsObject* msCallObject(MsState* L, MsObject* callable, int64_t argc, MsObject** argv) {
   if (L == NULL) {
     return NULL;
@@ -40,37 +74,17 @@ MsObject* msCallObject(MsState* L, MsObject* callable, int64_t argc, MsObject** 
     msRaiseTypeError(L, "msCallObject() callable must not be null");
     return NULL;
   }
-  if (argc < 0 || argc > INT_MAX) {
-    msRaiseTypeError(L, "msCallObject() argument count is out of range");
+  if (!msCallValidateArgs(L, argc, argv)) {
     return NULL;
   }
-  if (argc > 0 && argv == NULL) {
-    msRaiseTypeError(L, "msCallObject() argv must not be null when arguments are present");
-    return NULL;
-  }
-  for (int64_t i = 0; i < argc; ++i) {
-    if (argv[i] == NULL) {
-      msRaiseTypeError(L, "msCallObject() arguments must not be null");
-      return NULL;
-    }
-  }
-
   size_t rootDepth = L->gc.rootCount;
-  if (msVmRootPush(L, callable) != MS_OK) {
+  if (msVmRootPush(L, callable) != MS_OK || !msCallRootArgs(L, argc, argv)) {
     msCallRestoreRoots(L, rootDepth);
     return NULL;
   }
-  for (int64_t i = 0; i < argc; ++i) {
-    if (msVmRootPush(L, argv[i]) != MS_OK) {
-      msCallRestoreRoots(L, rootDepth);
-      return NULL;
-    }
-  }
-  struct MsCallArgs args = {.pos = argv, .posLen = (int)argc};
-  struct MsObject* result = NULL;
-  MsResult status = msVmCallObject(L, &L->main, callable, &args, &result);
+  MsObject* result = msCallInvoke(L, callable, argc, argv);
   msCallRestoreRoots(L, rootDepth);
-  return status == MS_OK ? result : NULL;
+  return result;
 }
 
 MsObject* msCallMethod(MsState* L, MsObject* obj, const char* method, int64_t argc, MsObject** argv) {
@@ -81,8 +95,11 @@ MsObject* msCallMethod(MsState* L, MsObject* obj, const char* method, int64_t ar
     msRaiseTypeError(L, "msCallMethod() object and method must not be null");
     return NULL;
   }
+  if (!msCallValidateArgs(L, argc, argv)) {
+    return NULL;
+  }
   size_t rootDepth = L->gc.rootCount;
-  if (msVmRootPush(L, obj) != MS_OK) {
+  if (msVmRootPush(L, obj) != MS_OK || !msCallRootArgs(L, argc, argv)) {
     msCallRestoreRoots(L, rootDepth);
     return NULL;
   }
@@ -91,7 +108,7 @@ MsObject* msCallMethod(MsState* L, MsObject* obj, const char* method, int64_t ar
     msCallRestoreRoots(L, rootDepth);
     return NULL;
   }
-  MsObject* result = msCallObject(L, callable, argc, argv);
+  MsObject* result = msCallInvoke(L, callable, argc, argv);
   msCallRestoreRoots(L, rootDepth);
   return result;
 }
