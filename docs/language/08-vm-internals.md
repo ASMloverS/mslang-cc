@@ -97,7 +97,7 @@ struct MsObjectHeader {
 ## 4. VM 执行核心
 
 - 每个协程拥有独立的**调用栈**（帧数组）与**求值栈**，堆上分配，可伸缩。
-- 帧（`MsCallFrame`）：`proto`、返回地址、求值栈基址、upvalue 数组。
+- 帧（`MsCallFrame`）：函数所有者（原始 Proto 调用为 NULL）、`proto`、返回地址、求值栈基址、upvalue 数组。函数所有者同时供 GC 保持 upvalue 数组的生命周期。
 - 算术指令内联快路径：双操作数均为机器字 int / float 时直接计算，否则走类型分派（魔术方法查找）。
 - 属性访问 v0.1 使用字符串键 `MsNameTable`：实例依次查动态属性、实例方法、静态方法，类对象依次查静态方法、实例方法；无继承时不进行 MRO 扫描。`LOAD_METHOD`/`CALL_METHOD` 对位置参数直调使用栈内接收者，避免分配绑定方法；关键字与尾调用回退到 `GET_ATTR` 加通用调用。继承后的 MRO 线性查找属任务 25，**内联缓存（inline cache）列入性能路线图**。
 

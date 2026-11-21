@@ -28,7 +28,7 @@
 - 已定稿的上游任务文档，本文直接引用其定名：
   - [05 字节码格式与 MsProto](05-bytecode-proto.md)：`CLOSE_UPVALS` 操作数约定（`A` = 槽位，关闭槽 ≥ `A` 的 upvalue）；`MAKE_FUNCTION`/`MAKE_LAMBDA` 的 `Bx` = 子 Proto 常量池下标。
   - [06 对象模型基础](06-object-model.md)：对象统一分配入口 `msObjectAlloc`、`MsTypeTag` 20 标签冻结（`_Static_assert` 守序）、`msHeapDestroy` 的全对象链表回收。
-  - [08 VM 执行核心](08-vm-core.md)：`struct MsCallFrame`（`proto`/`pc`/`baseIndex`/`upvalues`/`upvalueCount`，upvalue 数组为借用）、`struct MsCoroutine`（`frames`/`stack`/`stackTop` 等）、`msVmPushFrame`、求值栈 `msRealloc` 倍增扩容与重定位纪律、`msVmRun` 错误后丢弃帧并恢复 `frameCount`/`stackTop` 的约定。
+  - [08 VM 执行核心](08-vm-core.md)：`struct MsCallFrame`（`function`/`proto`/`pc`/`baseIndex`/`upvalues`/`upvalueCount`，upvalue 数组为借用，`function` 在 GC 时保持其所有者存活）、`struct MsCoroutine`（`frames`/`stack`/`stackTop` 等）、`msVmPushFrame`、求值栈 `msRealloc` 倍增扩容与重定位纪律、`msVmRun` 错误后丢弃帧并恢复 `frameCount`/`stackTop` 的约定。
   - [13 函数与调用](13-functions-calls.md)：`struct MsFunction`（含 `upvalues`/`upvalueCount` 字段，本任务填充）、`msNewFunction`、`msFunctionAttachDefaults` 的装配模式、`MAKE_FUNCTION` 的默认值弹栈布局、`TAIL_CALL` 的「回收前补 `CLOSE_UPVALS`」预留挂接点、`MsProto` 将增 `upvalueCount` 的字段名预留。
 
 对规范与上游文档的显式处理（实现与评审时以此为据）：
