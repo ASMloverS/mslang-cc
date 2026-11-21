@@ -1,17 +1,20 @@
-#include "object/ms_object.h"
-
 #include <math.h>
-#include <mslang/container.h>
-#include <mslang/object.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <mslang/container.h>
+#include <mslang/object.h>
+
+static MsObject* (*const msTestNewList)(MsState*, int64_t) = msNewList;
+static MsObject* (*const msTestNewDict)(MsState*) = msNewDict;
 
 #include "core/ms_memory.h"
 #include "ms_test.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
+#include "object/ms_object.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
@@ -1196,15 +1199,15 @@ MS_TEST(object, unhashableKeysSetErrors) {
 }
 
 MS_TEST(object, publicContainerApi) {
-  MS_ASSERT_TRUE(msNewList(NULL, 0) == NULL);
-  MS_ASSERT_TRUE(msNewDict(NULL) == NULL);
+  MS_ASSERT_TRUE(msTestNewList(NULL, 0) == NULL);
+  MS_ASSERT_TRUE(msTestNewDict(NULL) == NULL);
   msMemResetStats();
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
   if (L == NULL) {
     return;
   }
-  MsObject* list = msNewList(L, 0);
+  MsObject* list = msTestNewList(L, 0);
   MsObject* value = msNewInt(L, 11);
   msListAppend(L, list, value);
   MS_ASSERT_EQ(1, msLen(L, list));
@@ -1213,7 +1216,7 @@ MS_TEST(object, publicContainerApi) {
   msListSet(L, list, 0, replacement);
   MS_ASSERT_TRUE(msListGet(L, list, 0) == replacement);
   MsObject* string = (MsObject*)msStringFromCStr(&L->heap, "abc");
-  MsObject* dict = msNewDict(L);
+  MsObject* dict = msTestNewDict(L);
   MS_ASSERT_EQ(3, msLen(L, string));
   MS_ASSERT_EQ(0, msLen(L, dict));
   MsObject* dictKey = (MsObject*)msStringFromCStr(&L->heap, "key");

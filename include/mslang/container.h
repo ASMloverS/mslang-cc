@@ -8,6 +8,15 @@
 
 typedef struct MsObject MsObject;
 
+// Creates an empty list with storage reserved for capacity elements. capacity must be non-negative. The returned
+// object is owned by L and must be rooted before a subsequent allocation. Invalid capacity and allocation failure
+// return NULL and set an error when L is non-NULL.
+MsObject* msNewList(MsState* L, int64_t capacity);
+
+// Creates an empty dict. The returned object is owned by L and must be rooted before a subsequent allocation.
+// Allocation failure returns NULL and sets an error when L is non-NULL.
+MsObject* msNewDict(MsState* L);
+
 // Returns the number of elements or bytes in a list, dict, or string. Returns -1 for a null or unsupported
 // container and sets an error when L is non-NULL. L and container must belong to the same runtime state.
 int64_t msLen(MsState* L, MsObject* container);

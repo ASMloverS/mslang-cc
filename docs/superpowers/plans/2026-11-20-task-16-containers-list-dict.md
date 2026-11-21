@@ -30,6 +30,15 @@
 
 Run commands from the Worktree root. Keep Debug output in `build/` and Release output in `build/release/`. Do not claim ASAN, Linux, or macOS verification on this host.
 
+## Actual implementation and verification notes
+
+- Dict probing is linear: `slot = (slot + 1) & mask`. Power-of-two table sizes and unit stride guarantee a full probe cycle; lookup and rebuild bound probing by the table size.
+- Concrete-struct list/dict operations use the internal `...Value` names, including `msListGetValue`, `msListSetValue`, `msListAppendValue`, `msDictSetValue`, `msDictGetValue`, and `msDictContainsKey`; public opaque-object wrappers retain the C API names.
+- Container C methods are created lazily and cached in `MsState.listMethods[4]` and `MsState.dictMethods[6]`, rather than registered in type-object method tables.
+- Recursive equality and error-aware hashing use `msObjectValueEquals(MsState* L, ...)` and `msObjectHash(MsState* L, ..., uint32_t* out)`; the state parameter on value equality is intentional.
+- `include/mslang/container.h` declares both constructors and all container operations. A public-signature compile check in `tests/c/test_object.c` failed before the constructor declarations were added and passed afterward.
+- Final Windows x64 MSVC 14.38.33130 result: **137/137 scripts and 14/14 CTests in Debug**, and **137/137 scripts and 14/14 CTests in Release**. Debug uses `/RTC1`; ASAN, Linux, and macOS remain unverified.
+
 ### Task 1: List indexing, assignment, deletion, and public API
 
 **Files:**
@@ -37,7 +46,7 @@ Run commands from the Worktree root. Keep Debug output in `build/` and Release o
 - Modify: `src/object/ms_list.{h,c}`, `src/object/ms_dict.{h,c}`, `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`, `src/vm/ms_function.c`, `src/vm/ms_builtin.c`
 - Test: `tests/c/test_object.c`, `tests/c/test_compiler.c`
 
-- [ ] **Step 1: Write list fixtures and internal API assertions**
+- [x] **Step 1: Write list fixtures and internal API assertions**
 
 Create `list_basic.ms` covering `[]`, `[1, "two", 3.0]`, positive/negative reads and writes, deletion, `len`, truthiness, and augmented indexed assignment; print `list basic ok`. Add a separate out-of-range read/write/delete fixture with exit 1. Add C assertions for:
 
@@ -52,7 +61,7 @@ MS_ASSERT_TRUE(msListGetValue(L, list, -1) == value);
 
 Add a compiler test expecting target, index, `MS_OP_INDEX` for `xs[-1]` and target, index, value, `MS_OP_SET_INDEX` for assignment.
 
-- [ ] **Step 2: Verify red**
+- [x] **Step 2: Verify red**
 
 Run:
 
@@ -65,7 +74,7 @@ python run_tests.py --filter 'containers/list_*.ms'
 
 Expected: list indexing is rejected or the new internal symbols/tests fail before implementation; existing literal tests remain green.
 
-- [ ] **Step 3: Implement list storage and index compilation**
+- [x] **Step 3: Implement list storage and index compilation**
 
 Keep the existing layout and growth policy. Add these concrete internal interfaces:
 
@@ -79,7 +88,7 @@ MsResult msListDelete(MsState* L, struct MsList* list, int64_t index);
 
 Rename existing internal dict insertion to `msDictSetValue` and update all current callers without changing its linear storage yet. In the compiler, compile `MS_AST_INDEX` with delta -1, single indexed assignment with delta -3, indexed augmented assignment through hidden target/index/value locals, and `del xs[i]` with delta -2. Remove the obsolete `variables/err_index_target` negative fixture.
 
-- [ ] **Step 4: Execute list opcodes and expose wrappers**
+- [x] **Step 4: Execute list opcodes and expose wrappers**
 
 Add VM handlers for `INDEX`, `SET_INDEX`, `DEL_INDEX`, and `APPEND`. Validate stack shapes and integer list indices before mutation; leave operands on the stack on errors. Add `container.h` declarations and public wrappers that validate opaque object tags:
 
@@ -90,7 +99,7 @@ void msListSet(MsState* L, MsObject* list, int64_t index, MsObject* value);
 void msListAppend(MsState* L, MsObject* list, MsObject* value);
 ```
 
-- [ ] **Step 5: Verify green and commit**
+- [x] **Step 5: Verify green and commit**
 
 Run the four commands from Step 2 plus `ctest --test-dir build --output-on-failure`. Commit with `✨ feat(list): add indexing and mutation`.
 
@@ -100,11 +109,11 @@ Run the four commands from Step 2 plus `ctest --test-dir build --output-on-failu
 - Create: `tests/ms/containers/list_methods.ms`, `.out`, `membership.ms`, `.out`, `list_pop_empty.ms`, `.exit`, `list_remove_missing.ms`, `.exit`, `list_method_type_error.ms`, `.exit`
 - Modify: `src/object/ms_list.{h,c}`, `src/object/ms_class.c`, `src/vm/ms_state_internal.h`, `src/vm/ms_vm.c`
 
-- [ ] **Step 1: Write fixtures and verify red**
+- [x] **Step 1: Write fixtures and verify red**
 
 Cover 100 appends, insert at front/negative/clamped positions, pop, first-occurrence remove, negative deletion, nested values, `in`/`not in`, extracted bound methods, `hasattr`, and independent empty-pop, missing-remove, arity/type negatives. Run `python run_tests.py --filter 'containers/*.ms'`; expect missing attributes or unsupported `IN` before implementation.
 
-- [ ] **Step 2: Implement operations and cached methods**
+- [x] **Step 2: Implement operations and cached methods**
 
 Add:
 
@@ -118,7 +127,7 @@ struct MsObject* msListMethod(MsState* L, struct MsString* name, bool create);
 
 Use static append/insert/pop/remove descriptors and `L->listMethods[4]` for lazy C-function caching. Each method receives `argv[0]` as self, validates exact arity, and returns nil or the requested value. Extend class attribute lookup and `msObjLoadMethod` so list methods bind their receiver. Add list `MS_OP_IN` using `msListContains`.
 
-- [ ] **Step 3: Verify green and commit**
+- [x] **Step 3: Verify green and commit**
 
 Run container scripts and the full CTest suite. Commit with `✨ feat(list): add methods and membership`.
 
@@ -129,15 +138,15 @@ Run container scripts and the full CTest suite. Commit with `✨ feat(list): add
 - Modify: `src/object/ms_dict.{h,c}`, `src/object/ms_object.{h,c}`, `src/object/ms_class.c`, `src/vm/ms_vm.c`, `src/vm/ms_function.c`
 - Test: `tests/c/test_object.c`, `tests/c/test_vm.c`
 
-- [ ] **Step 1: Write dict fixtures and storage assertions**
+- [x] **Step 1: Write dict fixtures and storage assertions**
 
 Cover empty and mixed-key literals, reads/writes, replacement, delete, length, truthiness, missing-key errors, list keys, and `1/1.0/true` unification. Add C tests that insert enough string keys to grow beyond eight slots, delete to create tombstones, reinsert, iterate live entries, and assert allocation balance after close.
 
-- [ ] **Step 2: Verify red**
+- [x] **Step 2: Verify red**
 
 Run dict filters and `./build/test_object.exe`; expect missing dict indexing, debug hash assertions, or failed new storage assertions. Do not implement against a passing test.
 
-- [ ] **Step 3: Implement error-aware hashing and ordered storage**
+- [x] **Step 3: Implement error-aware hashing and ordered storage**
 
 Change the internal hash entry point to:
 
@@ -172,7 +181,7 @@ MsResult msDictDeleteKey(MsState* L, struct MsDict* dict, struct MsObject* key);
 
 Use 8 initial slots, cached-hash probing, two-thirds growth, tombstone reuse, compacting rehash, and allocation-failure rollback. Remove the old special allocation in keyword binding and call the same insertion path. Keep `msDictNext` cursor based and skip tombstones.
 
-- [ ] **Step 4: Execute dict opcodes and expose wrappers**
+- [x] **Step 4: Execute dict opcodes and expose wrappers**
 
 Add dict branches to index/set/delete/in. VM missing-key reads report `KeyError`; C `msDictGet` returns nil for a missing key. Add public wrappers:
 
@@ -183,7 +192,7 @@ bool msDictContains(MsState* L, MsObject* dict, MsObject* key);
 void msDictDelete(MsState* L, MsObject* dict, MsObject* key);
 ```
 
-- [ ] **Step 5: Verify green and commit**
+- [x] **Step 5: Verify green and commit**
 
 Run dict/membership scripts, object/VM C tests, and all CTests. Commit with `✨ feat(dict): add ordered hash storage`.
 
@@ -193,11 +202,11 @@ Run dict/membership scripts, object/VM C tests, and all CTests. Commit with `✨
 - Create: `tests/ms/containers/dict_methods.ms`, `.out`, `dict_order.ms`, `.out`, `dict_method_type_error.ms`, `.exit`
 - Modify: `src/object/ms_dict.{h,c}`, `src/object/ms_class.c`, `src/vm/ms_state_internal.h`
 
-- [ ] **Step 1: Write fixtures and verify red**
+- [x] **Step 1: Write fixtures and verify red**
 
 Cover `get` with and without defaults, `pop` hit/miss/default, `keys/values/items` snapshots, update append/overwrite, two-element item indexing, replacement order, deletion and compaction order, extracted methods, and bad arity/update types. Run the three filters and confirm missing-method failures.
 
-- [ ] **Step 2: Implement dict operations and methods**
+- [x] **Step 2: Implement dict operations and methods**
 
 Add:
 
@@ -209,7 +218,7 @@ struct MsObject* msDictMethod(MsState* L, struct MsString* name, bool create);
 
 Implement six C functions using `L->dictMethods[6]`. Build snapshots in `msDictNext` order; root each result list and each item pair across allocations. `pop` without a default propagates missing-key errors, while the default form returns the supplied object. `update` requires a dict receiver argument.
 
-- [ ] **Step 3: Verify green and commit**
+- [x] **Step 3: Verify green and commit**
 
 Run all container scripts and full CTests. Commit with `✨ feat(dict): add methods and snapshots`.
 
@@ -220,11 +229,11 @@ Run all container scripts and full CTests. Commit with `✨ feat(dict): add meth
 - Modify: `src/object/ms_list.{h,c}`, `src/object/ms_dict.{h,c}`, `src/object/ms_object.c`
 - Test: `tests/c/test_object.c`, `tests/c/test_vm.c`
 
-- [ ] **Step 1: Write equality and OOM regressions**
+- [x] **Step 1: Write equality and OOM regressions**
 
 Cover nested list/dict equality, length/value differences, order-independent dict equality, cross-type inequality, unchanged operands, and self-identity. Add C tests for list insert/remove and dict growth/allocation failures, malformed container opcode stack underflow, invalid indices, unhashable keys, and zero live blocks after close. Run them and record expected failures before changing production code.
 
-- [ ] **Step 2: Implement value dispatch and fix demonstrated defects**
+- [x] **Step 2: Implement value dispatch and fix demonstrated defects**
 
 Add:
 
@@ -235,7 +244,7 @@ bool msDictEqual(MsState* L, struct MsDict* a, struct MsDict* b);
 
 Dispatch list/dict from `msObjectValueEquals`, retaining identity and NaN behavior. Dict equality compares live key sets and corresponding values without considering insertion order. Make only cleanup/stack corrections exposed by the new tests.
 
-- [ ] **Step 3: Verify green and commit**
+- [x] **Step 3: Verify green and commit**
 
 Run all scripts and CTests. Commit with `🐛 fix(containers): complete equality and cleanup`.
 
@@ -244,11 +253,11 @@ Run all scripts and CTests. Commit with `🐛 fix(containers): complete equality
 **Files:**
 - Modify: `docs/tasks/16-containers-list-dict.md`, `docs/tasks/README.md`, this plan
 
-- [ ] **Step 1: Align documentation**
+- [x] **Step 1: Align documentation**
 
 Mark only locally demonstrated acceptance items complete, record Windows MSVC Debug/Release results without ASAN/Linux/macOS claims, update the task index to ✅, and check the plan steps with actual test counts and implementation deviations.
 
-- [ ] **Step 2: Run complete Debug verification**
+- [x] **Step 2: Run complete Debug verification**
 
 ```bash
 cmake --build build
@@ -260,7 +269,7 @@ git diff --check
 
 Expected: all discovered scripts and all 14 CTests pass; artifact and whitespace checks are clean.
 
-- [ ] **Step 3: Run complete Release verification**
+- [x] **Step 3: Run complete Release verification**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -272,7 +281,7 @@ python tools/check_build_artifacts.py .
 
 Expected: the same script and CTest counts pass in Release.
 
-- [ ] **Step 4: Review and commit the verified change set**
+- [x] **Step 4: Review and commit the verified change set**
 
 Inspect status, full diff, `git diff --check main...HEAD`, C API declarations, direct allocation calls, root cleanup, and scope exclusions. Commit documentation with `📝 docs(containers): complete task 16`.
 
