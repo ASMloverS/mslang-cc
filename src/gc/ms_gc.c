@@ -252,6 +252,22 @@ void msGcRootPop(MsState* L) {
   L->gc.roots[--L->gc.rootCount] = NULL;
 }
 
+void msGcDisable(MsState* L) {
+  MS_ASSERT(L != NULL);
+  ++L->gc.disableCount;
+}
+
+void msGcEnable(MsState* L) {
+  MS_ASSERT(L != NULL && L->gc.disableCount > 0);
+  if (L->gc.disableCount <= 0) {
+    return;
+  }
+  --L->gc.disableCount;
+  if (L->gc.disableCount == 0 && L->gc.allocBytes >= L->gc.thresholdBytes) {
+    (void)msGcCollect(L);
+  }
+}
+
 void msGcGetStats(const MsState* L, struct MsGcStats* out) {
   MS_ASSERT(L != NULL && out != NULL);
   *out = (struct MsGcStats){

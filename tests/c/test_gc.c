@@ -1,8 +1,10 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
 #include "ms_test.h"
+#include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
@@ -215,6 +217,140 @@ MS_TEST(gc, vmRootWrappersUseExplicitRootStack) {
   msCloseState(L);
 }
 
+MS_TEST(gc, automaticTriggerAndNestedDisable) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsGcStats before;
+  msGcGetStats(L, &before);
+  L->gc.thresholdBytes = L->gc.allocBytes;
+  msGcDisable(L);
+  msGcDisable(L);
+  MS_ASSERT_TRUE(msNewInt(L, 9000) != NULL);
+  MS_ASSERT_EQ(before.collectCount, L->gc.collectCount);
+  msGcEnable(L);
+  MS_ASSERT_EQ(before.collectCount, L->gc.collectCount);
+  msGcEnable(L);
+  MS_ASSERT_EQ(before.collectCount + 1, L->gc.collectCount);
+  msGcDisable(L);
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_EQ(before.collectCount + 2, L->gc.collectCount);
+  msGcEnable(L);
+  MS_ASSERT_EQ(before.collectCount + 2, L->gc.collectCount);
+  msCloseState(L);
+}
+
+MS_TEST(gc, rootGrowthOomRestoresState) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* value = msNewInt(L, 9100);
+  msMemSetFailAfter(0);
+  MsResult result = msGcRootPush(L, value);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, result);
+  MS_ASSERT_EQ(MS_ERROR_OOM, msStateErrorResult(L));
+  MS_ASSERT_EQ(0, L->gc.rootCount);
+  MS_ASSERT_EQ(0, L->gc.rootCapacity);
+  MS_ASSERT_TRUE(L->gc.roots == NULL);
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, value));
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_EQ(9100, msIntWordValue(value));
+  msGcRootPop(L);
+  msCloseState(L);
+}
+
+MS_TEST(gc, markingOomDoesNotSweepAndCanRetry) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* list = msNewList(L, 0);
+  struct MsObject* child = msNewInt(L, 9200);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, child));
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, list));
+  struct MsGcStats before;
+  msGcGetStats(L, &before);
+  msMemSetFailAfter(0);
+  MsResult result = msGcCollect(L);
+  msMemSetFailAfter(-1);
+  MS_ASSERT_EQ(MS_ERROR_OOM, result);
+  MS_ASSERT_EQ(before.objectCount, L->gc.objectCount);
+  MS_ASSERT_EQ(before.collectCount, L->gc.collectCount);
+  msStateClearError(L);
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_EQ(before.collectCount + 1, L->gc.collectCount);
+  MS_ASSERT_EQ(9200, msIntWordValue(child));
+  msGcRootPop(L);
+  msCloseState(L);
+}
+
+MS_TEST(gc, containerGrowthAccountsAuxiliaryBytes) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* list = msNewList(L, 0);
+  size_t beforeList = L->gc.allocBytes;
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, msNewInt(L, 1)));
+  MS_ASSERT_EQ(beforeList + 4 * sizeof(struct MsObject*), L->gc.allocBytes);
+  struct MsObject* dict = msNewDict(L);
+  size_t beforeDict = L->gc.allocBytes;
+  struct MsObject* key = (struct MsObject*)msStringFromCStr(&L->heap, "accounted");
+  size_t beforeInsert = L->gc.allocBytes;
+  MS_ASSERT_EQ(MS_OK, msDictSetValue(L, (struct MsDict*)dict, key, msNewInt(L, 2)));
+  MS_ASSERT_EQ(beforeInsert + 8 * (sizeof(struct MsDictEntry) + sizeof(int32_t)), L->gc.allocBytes);
+  MS_ASSERT_EQ(0, L->gc.collectCount);
+  MS_ASSERT_TRUE(beforeDict >= beforeList);
+  msCloseState(L);
+}
+
+MS_TEST(gc, compilationProtectsConstantsUnderPressure) {
+  const char* path = "gc_compile_test.ms";
+  FILE* file = fopen(path, "wb");
+  MS_ASSERT_TRUE(file != NULL);
+  if (file == NULL) {
+    return;
+  }
+  char first[241];
+  char last[241];
+  for (int i = 0; i < 6000; ++i) {
+    char text[241];
+    memset(text, 'a' + i % 26, 240);
+    text[240] = '\0';
+    snprintf(text + 220, 21, "%d", i);
+    fprintf(file, "v%d := \"%s\"\n", i, text);
+    if (i == 0) {
+      memcpy(first, text, sizeof(first));
+    }
+    if (i == 5999) {
+      memcpy(last, text, sizeof(last));
+    }
+  }
+  fprintf(file, "assert(v0 == \"%s\")\n", first);
+  fprintf(file, "assert(v5999 == \"%s\")\n", last);
+  fclose(file);
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    remove(path);
+    return;
+  }
+  L->gc.thresholdBytes = 0;
+  MsResult result = msEvalFile(L, path);
+  remove(path);
+  MS_ASSERT_EQ(MS_OK, result);
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
   {"gc.marksNestedGraphWithBudget", testgcmarksNestedGraphWithBudget},
@@ -222,6 +358,11 @@ static const MsTestCase msTestCases[] = {
   {"gc.collectsOnlyUnreachableObjects", testgccollectsOnlyUnreachableObjects},
   {"gc.preservesCallFrameProtoUpvalueAndScratchRoots", testgcpreservesCallFrameProtoUpvalueAndScratchRoots},
   {"gc.vmRootWrappersUseExplicitRootStack", testgcvmRootWrappersUseExplicitRootStack},
+  {"gc.automaticTriggerAndNestedDisable", testgcautomaticTriggerAndNestedDisable},
+  {"gc.rootGrowthOomRestoresState", testgcrootGrowthOomRestoresState},
+  {"gc.markingOomDoesNotSweepAndCanRetry", testgcmarkingOomDoesNotSweepAndCanRetry},
+  {"gc.containerGrowthAccountsAuxiliaryBytes", testgccontainerGrowthAccountsAuxiliaryBytes},
+  {"gc.compilationProtectsConstantsUnderPressure", testgccompilationProtectsConstantsUnderPressure},
 };
 
 MS_TEST_MAIN(msTestCases)

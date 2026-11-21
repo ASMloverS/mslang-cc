@@ -110,6 +110,7 @@ static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
   dict->entriesLen = newCount;
   dict->fill = newCount;
   dict->mask = newMask;
+  msGcAccountAlloc(&L->gc, (size_t)newSize * (sizeof(*entries) + sizeof(*indices)));
   return MS_OK;
 }
 

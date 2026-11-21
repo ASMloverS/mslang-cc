@@ -38,6 +38,7 @@ struct MsObject* msNewList(MsState* L, int64_t capacity) {
       return NULL;
     }
     list->capacity = capacity;
+    msGcAccountAlloc(&L->gc, (size_t)capacity * sizeof(*list->items));
   }
   return (struct MsObject*)list;
 }
@@ -62,6 +63,7 @@ MsResult msListAppendValue(MsState* L, struct MsList* list, struct MsObject* val
       return MS_ERROR_OOM;
     }
     list->items = items;
+    msGcAccountAlloc(&L->gc, (size_t)(newCapacity - list->capacity) * sizeof(*items));
     list->capacity = newCapacity;
   }
   list->items[list->len++] = value;
