@@ -2077,6 +2077,155 @@ MS_TEST(vm, publicCallErrorsRestoreDepthAndRecover) {
   msVmTestCloseState(L);
 }
 
+static const char msVmTestDirectAttrName[] = "attributeNameThatIsDefinitelyLongerThanInternLimit";
+static const char msVmTestDirectSetAttrName[] = "replacementAttributeNameThatIsDefinitelyLongerThanInternLimit";
+static const char msVmTestDirectMethodName[] = "methodNameThatIsDefinitelyLongerThanInternLimit";
+
+static struct MsObject* msVmTestDirectAttrInstance(MsState* L) {
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "class Counter {\n"
+      "    func __init__(self) {\n"
+      "        self.value = 41\n"
+      "        self.attributeNameThatIsDefinitelyLongerThanInternLimit = 77\n"
+      "    }\n"
+      "    func methodNameThatIsDefinitelyLongerThanInternLimit(self) {\n"
+      "        return self.value + 1\n"
+      "    }\n"
+      "}\n"
+      "counter := Counter()\n"));
+  struct MsObject* instance = msGetGlobal(L, "counter");
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, instance));
+  msSetGlobal(L, "counter", msNewNil(L));
+  msSetGlobal(L, "Counter", msNewNil(L));
+  return instance;
+}
+
+MS_TEST(vm, publicGetAttrRootsGraphDuringBoundMethodCreation) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes + 1;
+
+  struct MsObject* bound = msGetAttr(L, counter, msVmTestDirectMethodName);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(bound != NULL);
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (bound != NULL) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, bound));
+    struct MsObject* result = msCallObject(L, bound, 0, NULL);
+    MS_ASSERT_TRUE(result != NULL);
+    if (result != NULL) {
+      MS_ASSERT_EQ(42, msIntWordValue(result));
+    }
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, result));
+    msVmRootPop(L);
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicSetAttrRootsReceiverAndValue) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  struct MsObject* value = msNewInt(L, 5000);
+  MS_ASSERT_EQ(MS_OK, msVmRootPush(L, value));
+  msVmRootPop(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  msSetAttr(L, counter, msVmTestDirectSetAttrName, value);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (!msErrorOccurred(L)) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+    msGCCollect(L);
+    struct MsObject* stored = msGetAttr(L, counter, msVmTestDirectSetAttrName);
+    MS_ASSERT_TRUE(stored == value);
+    if (stored != NULL) {
+      MS_ASSERT_EQ(5000, msIntWordValue(stored));
+    }
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, stored));
+    msVmRootPop(L);
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicHasAttrRootsReceiverDuringNameAllocation) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  bool found = msHasAttr(L, counter, msVmTestDirectAttrName);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(found);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (found) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+    msGCCollect(L);
+    struct MsObject* stored = msGetAttr(L, counter, msVmTestDirectAttrName);
+    MS_ASSERT_TRUE(stored != NULL);
+    if (stored != NULL) {
+      MS_ASSERT_EQ(77, msIntWordValue(stored));
+    }
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, stored));
+    msVmRootPop(L);
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
+MS_TEST(vm, publicDelAttrRootsReceiverDuringNameAllocation) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* counter = msVmTestDirectAttrInstance(L);
+  msVmRootPop(L);
+  size_t rootDepth = L->gc.rootCount;
+  uint64_t collections = L->gc.collectCount;
+  L->gc.thresholdBytes = L->gc.allocBytes;
+
+  msDelAttr(L, counter, msVmTestDirectAttrName);
+  MS_ASSERT_TRUE(L->gc.collectCount > collections);
+  MS_ASSERT_TRUE(!msErrorOccurred(L));
+  MS_ASSERT_EQ(rootDepth, L->gc.rootCount);
+  if (!msErrorOccurred(L)) {
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(L, counter));
+    msGCCollect(L);
+    MS_ASSERT_TRUE(!msHasAttr(L, counter, msVmTestDirectAttrName));
+    MS_ASSERT_TRUE(!msErrorOccurred(L));
+    msVmRootPop(L);
+  }
+  msVmTestCloseState(L);
+}
+
 MS_TEST(vm, keywordCallBindsScriptFunction) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -3658,6 +3807,10 @@ static const MsTestCase msTestCases[] = {
   {"Vm.PublicMethodRestoresRootDepth", testvmpublicMethodRestoresRootDepth},
   {"Vm.PublicMethodRootsArgumentsDuringLookup", testvmpublicMethodRootsArgumentsDuringLookup},
   {"Vm.PublicCallErrorsRestoreDepthAndRecover", testvmpublicCallErrorsRestoreDepthAndRecover},
+  {"Vm.PublicHasAttrRootsReceiverDuringNameAllocation", testvmpublicHasAttrRootsReceiverDuringNameAllocation},
+  {"Vm.PublicSetAttrRootsReceiverAndValue", testvmpublicSetAttrRootsReceiverAndValue},
+  {"Vm.PublicDelAttrRootsReceiverDuringNameAllocation", testvmpublicDelAttrRootsReceiverDuringNameAllocation},
+  {"Vm.PublicGetAttrRootsGraphDuringBoundMethodCreation", testvmpublicGetAttrRootsGraphDuringBoundMethodCreation},
   {"Vm.KeywordCallBindsScriptFunction", testvmkeywordCallBindsScriptFunction},
   {"Vm.CKeywordCallArgvAndCountRestore", testvmcKeywordCallArgvAndCountRestore},
   {"Vm.CTailCallReturnsAndRestoresKeywordCount", testvmcTailCallReturnsAndRestoresKeywordCount},

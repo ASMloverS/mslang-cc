@@ -255,7 +255,8 @@ static const char* msClassObjectName(struct MsObject* obj) {
 }
 
 static struct MsObject* msClassMissingAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
-  msRaiseRuntimeError(L, "'%s' object has no attribute '%s'", msClassObjectName(obj), msStringData(name));
+  msRaiseRuntimeError(L, "AttributeError: '%s' object has no attribute '%s'",
+      msClassObjectName(obj), msStringData(name));
   return NULL;
 }
 

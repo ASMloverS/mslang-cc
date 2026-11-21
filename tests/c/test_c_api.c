@@ -301,6 +301,16 @@ MS_TEST(cApi, stringsAndConcatenation) {
   msCloseState(L);
 }
 
+static void msCApiAssertErrorPrefix(MsState* L, const char* prefix) {
+  MsObject* error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  const char* message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL);
+  if (message != NULL) {
+    MS_ASSERT_TRUE(strncmp(message, prefix, strlen(prefix)) == 0);
+  }
+}
+
 MS_TEST(cApi, listOperations) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -338,14 +348,15 @@ MS_TEST(cApi, listOperations) {
   MS_ASSERT_TRUE(msErrorGet(L) == NULL);
 
   MS_ASSERT_TRUE(msListGet(L, list, 3) == NULL);
-  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  msCApiAssertErrorPrefix(L, "IndexError: ");
+  msListSet(L, list, 3, one);
+  msCApiAssertErrorPrefix(L, "IndexError: ");
   MS_ASSERT_TRUE(msListGet(L, one, 0) == NULL);
-  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
-  MS_ASSERT_TRUE(msErrorGet(L) == NULL);
+  msCApiAssertErrorPrefix(L, "TypeError: ");
   msListSet(L, one, 0, two);
-  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  msCApiAssertErrorPrefix(L, "TypeError: ");
   msListAppend(L, one, two);
-  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  msCApiAssertErrorPrefix(L, "TypeError: ");
 
   msRootPop(L);
   msRootPop(L);
@@ -530,12 +541,12 @@ MS_TEST(cApi, callMethodsAndAccessAttributes) {
   MS_ASSERT_TRUE(!msHasAttr(L, counter, "value"));
   MS_ASSERT_TRUE(!msErrorOccurred(L));
   MS_ASSERT_TRUE(msGetAttr(L, counter, "value") == NULL);
-  MS_ASSERT_TRUE(msErrorOccurred(L));
-  msErrorClear(L);
+  msCApiAssertErrorPrefix(L, "AttributeError: ");
+  msDelAttr(L, counter, "value");
+  msCApiAssertErrorPrefix(L, "AttributeError: ");
 
   MS_ASSERT_TRUE(msCallMethod(L, counter, "missing", 0, NULL) == NULL);
-  MS_ASSERT_TRUE(msErrorOccurred(L));
-  msErrorClear(L);
+  msCApiAssertErrorPrefix(L, "AttributeError: ");
   msSetAttr(L, counter, "notCallable", replacement);
   MS_ASSERT_TRUE(msCallMethod(L, counter, "notCallable", 0, NULL) == NULL);
   MS_ASSERT_TRUE(msErrorOccurred(L));

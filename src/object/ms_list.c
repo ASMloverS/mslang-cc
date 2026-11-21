@@ -228,7 +228,7 @@ struct MsObject* msListGetValue(MsState* L, struct MsList* list, int64_t index) 
   MS_ASSERT(list != NULL);
   int64_t normalized = 0;
   if (!msListNormalizeIndex(list->len, index, &normalized)) {
-    msRaiseRuntimeError(L, "list index out of range");
+    msRaiseRuntimeError(L, "IndexError: list index out of range");
     return NULL;
   }
   return list->items[normalized];
@@ -239,7 +239,7 @@ MsResult msListSetValue(MsState* L, struct MsList* list, int64_t index, struct M
   MS_ASSERT(value != NULL);
   int64_t normalized = 0;
   if (!msListNormalizeIndex(list->len, index, &normalized)) {
-    msRaiseRuntimeError(L, "list index out of range");
+    msRaiseRuntimeError(L, "IndexError: list index out of range");
     return MS_ERROR_RUNTIME;
   }
   list->items[normalized] = value;
@@ -250,7 +250,7 @@ MsResult msListDelete(MsState* L, struct MsList* list, int64_t index) {
   MS_ASSERT(list != NULL);
   int64_t normalized = 0;
   if (!msListNormalizeIndex(list->len, index, &normalized)) {
-    msRaiseRuntimeError(L, "list index out of range");
+    msRaiseRuntimeError(L, "IndexError: list index out of range");
     return MS_ERROR_RUNTIME;
   }
   int64_t remaining = list->len - normalized - 1;

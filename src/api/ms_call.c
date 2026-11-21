@@ -121,8 +121,12 @@ MsObject* msGetAttr(MsState* L, MsObject* obj, const char* name) {
     msRaiseRuntimeError(L, "attribute object must not be null");
     return NULL;
   }
-  struct MsString* string = NULL;
   size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, obj) != MS_OK) {
+    msCallRestoreRoots(L, rootDepth);
+    return NULL;
+  }
+  struct MsString* string = NULL;
   if (msCallPublicName(L, name, &string) != MS_OK) {
     msCallRestoreRoots(L, rootDepth);
     return NULL;
@@ -140,8 +144,12 @@ void msSetAttr(MsState* L, MsObject* obj, const char* name, MsObject* value) {
     msRaiseRuntimeError(L, "attribute object and value must not be null");
     return;
   }
-  struct MsString* string = NULL;
   size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, obj) != MS_OK || msVmRootPush(L, value) != MS_OK) {
+    msCallRestoreRoots(L, rootDepth);
+    return;
+  }
+  struct MsString* string = NULL;
   if (msCallPublicName(L, name, &string) == MS_OK) {
     msObjSetAttr(L, obj, string, value);
   }
@@ -156,8 +164,12 @@ bool msHasAttr(MsState* L, MsObject* obj, const char* name) {
     msRaiseRuntimeError(L, "attribute object must not be null");
     return false;
   }
-  struct MsString* string = NULL;
   size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, obj) != MS_OK) {
+    msCallRestoreRoots(L, rootDepth);
+    return false;
+  }
+  struct MsString* string = NULL;
   if (msCallPublicName(L, name, &string) != MS_OK) {
     msCallRestoreRoots(L, rootDepth);
     return false;
@@ -175,8 +187,12 @@ void msDelAttr(MsState* L, MsObject* obj, const char* name) {
     msRaiseRuntimeError(L, "attribute object must not be null");
     return;
   }
-  struct MsString* string = NULL;
   size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, obj) != MS_OK) {
+    msCallRestoreRoots(L, rootDepth);
+    return;
+  }
+  struct MsString* string = NULL;
   if (msCallPublicName(L, name, &string) == MS_OK) {
     msObjDelAttr(L, obj, string);
   }
