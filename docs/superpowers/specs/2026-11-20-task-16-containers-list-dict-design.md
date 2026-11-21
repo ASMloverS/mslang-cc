@@ -34,6 +34,6 @@ list 提供 `append/insert/pop/remove`；dict 提供 `get/pop/keys/values/items/
 
 ## 根纪律、错误与测试
 
-求值栈上的容器、键和值在 VM 分配期间保持为根；方法创建快照时把结果及中间条目放入主根栈。所有错误经状态错误槽返回，负例脚本验证退出码 1。对象关闭路径释放 indices、entries/items，既有分配计数测试扩展覆盖扩容、墓碑和 OOM。
+求值栈上的容器、键和值在 VM 分配期间保持为根；方法创建快照时把结果及中间条目放入主根栈。所有错误经状态错误槽返回，负例脚本验证退出码 1。对象关闭路径释放 indices、entries/items，既有分配计数测试扩展覆盖扩容、墓碑和 OOM。本任务不交付 list/dict 的 GC 子对象遍历；标记 list 元素与 dict 存活键值留待任务 17。
 
 采用脚本与现有 C 测试先行的 TDD：每组先新增 fixture 或断言并确认因能力缺失而失败，再实现最小通路。最终在独立 Worktree 运行 Windows MSVC Debug/Release、完整脚本与 CTest、构建产物和差异检查；本机不声称 Linux、macOS 或 ASAN 验证。全部通过后合并 main、在 main 复测，再删除任务分支和 Worktree。

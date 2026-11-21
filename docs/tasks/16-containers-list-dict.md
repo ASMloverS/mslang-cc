@@ -25,7 +25,7 @@
   - §6 相等与哈希：`==` 按值比较；`int/float/bool/str/bytes/tuple` 递归按值且可哈希；`list/dict/set` 不可哈希。
 - [03-syntax.md](../language/03-syntax.md) §6.1：下标 `a[i]`，负索引从尾部计数；切片 `a[i:j:k]` 本任务不实现（任务 30「切片与下标完善」）。
 - [08-vm-internals.md](../language/08-vm-internals.md) §2.2：容器类指令清单；§3：对象模型（`MsObjectHeader`、`MsTypeTag` 中已有 `MS_TYPE_LIST`/`MS_TYPE_DICT`，所有值都是装箱 `MsObject*`）。
-- [09-c-api.md](../language/09-c-api.md) §3：GC 根纪律（`msRootPush`/`msRootPop`，跨分配的局部 `MsObject*` 必须入根）；§5：值构造；§6：容器操作公开 API 签名；§8：错误处理约定（返回 `NULL` + 错误槽，`msRaiseTypeError` 等）；§9：`MsCFunction` 与 `MsMethodDef` 方法表定义。
+- [09-c-api.md](../language/09-c-api.md) §3：GC 根纪律（`msRootPush`/`msRootPop`，跨分配的局部 `MsObject*` 必须入根）；§5：值构造；§6：容器操作公开 API 签名；§8：错误处理约定（返回 `NULL` + 错误槽，`msRaiseTypeError` 等）；§9：`MsCFunction` 签名。
 - [10-c-style.md](../language/10-c-style.md)：全部 C 接口遵循其规范（2 空格缩进、120 列行宽、K&R、指针星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`、include guard）。
 - [11-project-layout.md](../language/11-project-layout.md) §1：`src/object/` 与 `tests/ms/` 的目录位置；§5 路线图 v0.1：核心类型含 list/dict，v0.1 的 int 仅 int64（大整数属任务 31）。
 - 任务 02（核心基础设施）提供 `msAlloc`/`msRealloc`/`msFree` 与 `MsResult`；任务 06（对象模型基础）提供 `MsObjectHeader`、`MsType` 类型对象与属性分派、按值比较 `msObjectValueEquals(MsState*, ...)`、哈希 `msObjectHash(MsState*, ..., uint32_t*)`、真值判定分派；任务 08（VM 执行核心）提供容器指令的分派点；任务 10（内建函数）已提供最小 list 动态数组、dict 插入序线性表、字面量构建及对应的 `len`/真值/表示支持。本任务扩展这些既有模块，不重新创建对象；完整哈希、方法、下标、删除、成员与相等能力，以及内部 `msDictNext`/msList 只读遍历原语的维护和扩展仍由本任务交付，脚本 `for-in` 迭代协议不在本任务范围。容器方法由 `msListMethod`/`msDictMethod` 按需创建，并缓存于 `MsState.listMethods`/`MsState.dictMethods`。
@@ -212,10 +212,10 @@ dict 方法缓存 `L->dictMethods[6]`：
 
 1. 扩展任务 10 的 `src/object/ms_list.h` / `ms_list.c`：保留 `struct MsList`、`msNewList` 与容量管理，补齐 `msListGet`/`msListSet`、负索引归一化及其余操作。验证：既有字面量构建保持通过，并新增 `xs[0]`/`xs[-1]` 读取与越界负例。
 2. 在既有 `MS_OP_BUILD_LIST` 和真值/`len` 分派上，接通 `MS_OP_INDEX`、`MS_OP_SET_INDEX`、`MS_OP_DEL_INDEX` 的 list 分支。验证：字面量、下标读写、`del xs[i]`、`len(xs)`、空表真值为假的脚本断言。
-3. 实现 `msListInsert`/`msListPop`/`msListRemove`/`msListContains` 与 list 方法表注册（`append`/`insert`/`pop`/`remove`）。验证：方法行为与参数错误的脚本断言（含负例退出码 1）。
+3. 实现 `msListInsert`/`msListPop`/`msListRemove`/`msListContains`，通过 `msListMethod` 懒创建 `append`/`insert`/`pop`/`remove` 方法并缓存到 `MsState.listMethods[4]`，接入既有属性协议与方法绑定。验证：方法行为与参数错误的脚本断言（含负例退出码 1）。
 4. 扩展任务 10 的 `src/object/ms_dict.h` / `ms_dict.c`：把线性条目存储升级为组合表，完成查找/插入/删除/扩容压实算法并补齐公开 C API 与 `msDictNext`。验证：既有字面量构建保持通过，并覆盖下标读写、键缺失、常规插入/覆盖保序及墓碑复用后的当前稠密槽位顺序输出。
 5. 在既有 `MS_OP_BUILD_DICT` 上，接通 `MS_OP_INDEX`/`MS_OP_SET_INDEX`/`MS_OP_DEL_INDEX`、`MS_OP_IN` 的 dict 分支与 `MS_OP_IN` 的 list 分支。验证：`"a" in m`、`1 in xs`、`not in`、`del m["k"]` 的脚本断言。
-6. 实现 dict 方法表（`get`/`pop`/`keys`/`values`/`items`/`update`）与 `msDictUpdate`/`msDictPop`。验证：每个方法的正常路径、缺省参数形式与错误路径脚本断言。
+6. 实现 dict 方法（`get`/`pop`/`keys`/`values`/`items`/`update`）与 `msDictUpdate`/`msDictPop`，由 `msDictMethod` 懒创建并缓存到 `MsState.dictMethods[6]`，复用既有属性协议与方法绑定。验证：每个方法的正常路径、缺省参数形式与错误路径脚本断言。
 7. 注册 `msListEqual`/`msDictEqual` 到 `msObjectValueEquals` 分派，实现同指针快速路径。验证：嵌套容器按值相等/不等、`m1 == m2` 与插入序无关、数值键统一（`m[1]` 与 `m[1.0]` 同键）的脚本断言。
 8. 根纪律复查与内存收尾：构建与方法实现中跨分配的局部对象入根核对；`msCloseState` 后分配计数归零（任务 09 的统计口径）。验证：Windows MSVC Debug `/RTC1` 跑全部脚本与 C 测试，无运行时检查报告或分配计数泄漏。
 9. Windows MSVC Debug/Release 构建验证，`run_tests.py` 与 CTest 全绿；Linux/macOS 与 ASAN 验证不在本机结果内。

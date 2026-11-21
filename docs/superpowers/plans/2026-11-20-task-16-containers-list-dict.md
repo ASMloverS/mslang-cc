@@ -16,8 +16,8 @@
 
 ## File map
 
-- Modify `src/object/ms_list.{h,c}`: list storage operations, methods, equality, child traversal, and public wrappers.
-- Modify `src/object/ms_dict.{h,c}`: ordered hash storage, methods, equality, child traversal, and public wrappers.
+- Modify `src/object/ms_list.{h,c}`: list storage operations, methods, equality, and public wrappers.
+- Modify `src/object/ms_dict.{h,c}`: ordered hash storage, methods, equality, and public wrappers.
 - Modify `src/object/ms_object.{h,c}`: numeric equality/hash contracts and error-aware hashing.
 - Modify `src/object/ms_class.c`: dispatch builtin container attributes and methods.
 - Modify `src/vm/ms_state_internal.h`: cache list/dict C method objects.
@@ -36,6 +36,7 @@ Run commands from the Worktree root. Keep Debug output in `build/` and Release o
 - Ordinary new keys append to the dense array and overwrites retain their positions. Insertion after deletion may reuse the first tombstone's dense slot, so reinserting a key can restore its former position instead of moving it to the end. This is an intentional ordering exception and known limitation, not a claim of Python-compatible reinsertion order. Snapshots, iteration, and compaction use current dense-slot order.
 - Concrete-struct list/dict operations use the internal `...Value` names, including `msListGetValue`, `msListSetValue`, `msListAppendValue`, `msDictSetValue`, `msDictGetValue`, and `msDictContainsKey`; public opaque-object wrappers retain the C API names.
 - Container C methods are created lazily and cached in `MsState.listMethods[4]` and `MsState.dictMethods[6]`, rather than registered in type-object method tables.
+- Task 16 does not deliver list/dict GC child traversal. It releases container-owned storage only; marking list elements and live dict keys/values remains Task 17.
 - Recursive equality and error-aware hashing use `msObjectValueEquals(MsState* L, ...)` and `msObjectHash(MsState* L, ..., uint32_t* out)`; the state parameter on value equality is intentional.
 - `include/mslang/container.h` declares both constructors and all container operations. A public-signature compile check in `tests/c/test_object.c` failed before the constructor declarations were added and passed afterward.
 - Final Windows x64 MSVC 14.38.33130 result: **137/137 scripts and 14/14 CTests in Debug**, and **137/137 scripts and 14/14 CTests in Release**. Debug uses `/RTC1`; ASAN, Linux, and macOS remain unverified.
