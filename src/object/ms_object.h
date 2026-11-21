@@ -10,6 +10,7 @@
 #include "core/ms_common.h"
 #include "gc/ms_gc.h"
 
+struct MsProto;
 struct MsString;
 
 // Type tags: order and names match 08-vm-internals section 3. MS_TYPE_COUNT
@@ -90,6 +91,13 @@ void msHeapDestroy(struct MsHeap* heap);
 // owning state's GC. Returns NULL on OOM. All concrete constructors funnel
 // through here; direct msAlloc of objects is forbidden outside this module.
 struct MsObject* msObjectAlloc(struct MsHeap* heap, MsTypeTag tag, size_t size);
+
+// Marks every child of obj without recursive object-graph traversal.
+MsResult msObjTraverse(MsState* L, struct MsObject* obj);
+MsResult msObjTraverseProto(struct MsGc* gc, struct MsProto* proto);
+
+// Returns the accounted object allocation size, excluding auxiliary buffers.
+size_t msObjSize(const struct MsObject* obj);
 
 // Releases payload storage and the object itself. The caller unlinks obj.
 void msObjFree(MsState* L, struct MsObject* obj);

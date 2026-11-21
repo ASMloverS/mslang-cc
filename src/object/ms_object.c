@@ -77,6 +77,124 @@ static void msObjectReleaseStorage(struct MsObject* obj) {
   }
 }
 
+struct MsMarkChildrenContext {
+  struct MsGc* gc;
+  MsResult result;
+};
+
+static void msObjectMarkChild(struct MsObject* child, void* context) {
+  struct MsMarkChildrenContext* marking = context;
+  if (marking->result == MS_OK) {
+    marking->result = msGcMarkObject(marking->gc, child);
+  }
+}
+
+MsResult msObjTraverseProto(struct MsGc* gc, struct MsProto* proto) {
+  if (proto == NULL) {
+    return MS_OK;
+  }
+  MsResult result = msGcMarkObject(gc, (struct MsObject*)proto->name);
+  if (result == MS_OK) {
+    result = msGcMarkObject(gc, (struct MsObject*)proto->sourceFile);
+  }
+  for (int i = 0; result == MS_OK && i < proto->paramCount && proto->paramNames != NULL; ++i) {
+    result = msGcMarkObject(gc, (struct MsObject*)proto->paramNames[i]);
+  }
+  for (int i = 0; result == MS_OK && i < proto->constsLen; ++i) {
+    result = msGcMarkObject(gc, proto->consts[i]);
+  }
+  return result;
+}
+
+MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
+  MS_ASSERT(L != NULL && obj != NULL);
+  struct MsGc* gc = &L->gc;
+  MsResult result = MS_OK;
+  switch (msObjectTag(obj)) {
+    case MS_TYPE_LIST: {
+      struct MsList* list = (struct MsList*)obj;
+      for (int64_t i = 0; result == MS_OK && i < list->len; ++i) {
+        result = msGcMarkValue(gc, list->items[i]);
+      }
+      break;
+    }
+    case MS_TYPE_DICT: {
+      struct MsDict* dict = (struct MsDict*)obj;
+      for (int64_t i = 0; result == MS_OK && i < dict->entriesLen; ++i) {
+        if (dict->entries[i].key != NULL) {
+          result = msGcMarkValue(gc, dict->entries[i].key);
+          if (result == MS_OK) {
+            result = msGcMarkValue(gc, dict->entries[i].value);
+          }
+        }
+      }
+      break;
+    }
+    case MS_TYPE_CLASS:
+    case MS_TYPE_INSTANCE:
+    case MS_TYPE_BOUND_METHOD: {
+      struct MsMarkChildrenContext marking = {.gc = gc, .result = MS_OK};
+      msClassVisitChildren(L, obj, msObjectMarkChild, &marking);
+      result = marking.result;
+      break;
+    }
+    case MS_TYPE_FUNCTION: {
+      struct MsFunction* function = (struct MsFunction*)obj;
+      result = msObjTraverseProto(gc, function->proto);
+      for (int i = 0; result == MS_OK && i < function->defaultsLen; ++i) {
+        result = msGcMarkValue(gc, function->defaults[i]);
+      }
+      for (int i = 0; result == MS_OK && i < function->upvalueCount; ++i) {
+        struct MsUpvalue* upvalue = function->upvalues[i];
+        struct MsObject* value = upvalue->location != NULL ? *upvalue->location : upvalue->closed;
+        result = msGcMarkValue(gc, value);
+      }
+      break;
+    }
+    case MS_TYPE_C_FUNCTION:
+      result = msGcMarkObject(gc, (struct MsObject*)((struct MsCFunctionObject*)obj)->name);
+      break;
+    case MS_TYPE_PROTO:
+      result = msObjTraverseProto(gc, (struct MsProto*)obj);
+      break;
+    default:
+      break;
+  }
+  return result;
+}
+
+size_t msObjSize(const struct MsObject* obj) {
+  MS_ASSERT(obj != NULL);
+  switch (msObjectTag(obj)) {
+    case MS_TYPE_BOOL:
+      return sizeof(struct MsBool);
+    case MS_TYPE_INT:
+      return sizeof(struct MsInt);
+    case MS_TYPE_FLOAT:
+      return sizeof(struct MsFloat);
+    case MS_TYPE_STRING:
+      return sizeof(struct MsString) + ((const struct MsString*)obj)->byteLen + 1;
+    case MS_TYPE_LIST:
+      return sizeof(struct MsList);
+    case MS_TYPE_DICT:
+      return sizeof(struct MsDict);
+    case MS_TYPE_FUNCTION:
+      return sizeof(struct MsFunction);
+    case MS_TYPE_CLASS:
+      return sizeof(struct MsClass);
+    case MS_TYPE_INSTANCE:
+      return sizeof(struct MsInstance);
+    case MS_TYPE_BOUND_METHOD:
+      return sizeof(struct MsBoundMethod);
+    case MS_TYPE_C_FUNCTION:
+      return sizeof(struct MsCFunctionObject);
+    case MS_TYPE_PROTO:
+      return 0;
+    default:
+      return sizeof(struct MsObject);
+  }
+}
+
 void msObjFree(MsState* L, struct MsObject* obj) {
   MS_ASSERT(L != NULL && obj != NULL);
   if (obj->header.tag == MS_TYPE_STRING) {

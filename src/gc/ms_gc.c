@@ -54,6 +54,59 @@ void msGcAccountAlloc(struct MsGc* gc, size_t bytes) {
   gc->allocBytes = bytes > SIZE_MAX - gc->allocBytes ? SIZE_MAX : gc->allocBytes + bytes;
 }
 
+static MsResult msGcGrowMarkStack(struct MsGc* gc) {
+  if (gc->markStackCapacity > SIZE_MAX / 2) {
+    return MS_ERROR_OOM;
+  }
+  size_t newCapacity = gc->markStackCapacity == 0 ? 8 : gc->markStackCapacity * 2;
+  if (newCapacity > SIZE_MAX / sizeof(*gc->markStack)) {
+    return MS_ERROR_OOM;
+  }
+  struct MsObject** stack = msRealloc(gc->markStack, newCapacity * sizeof(*stack));
+  if (stack == NULL) {
+    return MS_ERROR_OOM;
+  }
+  gc->markStack = stack;
+  gc->markStackCapacity = newCapacity;
+  return MS_OK;
+}
+
+MsResult msGcMarkObject(struct MsGc* gc, struct MsObject* obj) {
+  MS_ASSERT(gc != NULL);
+  if (obj == NULL || obj->header.markColor != MS_GC_WHITE) {
+    return MS_OK;
+  }
+  if (obj->header.tag == MS_TYPE_PROTO) {
+    return msObjTraverseProto(gc, (struct MsProto*)obj);
+  }
+  if (gc->markStackCount == gc->markStackCapacity) {
+    MsResult result = msGcGrowMarkStack(gc);
+    if (result != MS_OK) {
+      return result;
+    }
+  }
+  obj->header.markColor = MS_GC_BLACK;
+  gc->markStack[gc->markStackCount++] = obj;
+  return MS_OK;
+}
+
+MsResult msGcMarkStep(MsState* L, size_t budget, bool* done) {
+  MS_ASSERT(L != NULL && done != NULL);
+  *done = false;
+  size_t processed = 0;
+  while (processed < budget && L->gc.markStackCount > 0) {
+    struct MsObject* obj = L->gc.markStack[--L->gc.markStackCount];
+    MsResult result = msObjTraverse(L, obj);
+    if (result != MS_OK) {
+      msStateSetOom(L);
+      return result;
+    }
+    ++processed;
+  }
+  *done = L->gc.markStackCount == 0;
+  return MS_OK;
+}
+
 MsResult msGcCollect(MsState* L) {
   MS_ASSERT(L != NULL);
   return MS_OK;
