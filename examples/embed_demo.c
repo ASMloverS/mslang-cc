@@ -99,6 +99,9 @@ int main(int argc, char** argv) {
   if (!msCallFib(L, 30, &fibResult)) {
     return msEmbedFail(L, "call fib(30)");
   }
+  if (fibResult != 832040) {
+    return msEmbedFail(L, "verify fib(30)");
+  }
   if (printf("fib(30) = %" PRId64 "\n", fibResult) < 0) {
     return msEmbedFail(L, "print fib(30)");
   }
@@ -191,6 +194,12 @@ int main(int argc, char** argv) {
     msRootPop(L);
     return msEmbedFail(L, "print greeting error");
   }
+  msErrorClear(L);
+  if (msErrorOccurred(L)) {
+    msRootPop(L);
+    msRootPop(L);
+    return msEmbedFail(L, "clear greeting error");
+  }
   msRootPop(L);
   msRootPop(L);
 
@@ -200,6 +209,9 @@ int main(int argc, char** argv) {
   }
   if (!msCallFib(L, 10, &fibResult)) {
     return msEmbedFail(L, "call fib(10)");
+  }
+  if (fibResult != 55) {
+    return msEmbedFail(L, "verify fib(10)");
   }
   if (printf("fib(10) = %" PRId64 "\n", fibResult) < 0) {
     return msEmbedFail(L, "print fib(10)");
