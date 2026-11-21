@@ -15,6 +15,7 @@ build/
 *.exe
 *.out
 !tests/ms/**/*.out
+!tests/fixtures/embed_demo.out
 *.pdb
 *.ilk
 

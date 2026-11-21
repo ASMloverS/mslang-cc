@@ -115,9 +115,15 @@ mslang_apply_asan(embed-example)
 if(MSLANG_BUILD_TESTS)
   enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME embed-demo COMMAND embed-example)
-  add_test(NAME embed-demo-file COMMAND embed-example "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_fib.ms")
-  set_tests_properties(embed-demo embed-demo-file PROPERTIES PASS_REGULAR_EXPRESSION "embed demo ok")
+  add_test(NAME embed-demo
+      COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/run_embed_test.py"
+          --executable "$<TARGET_FILE:embed-example>"
+          --expected "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_demo.out")
+  add_test(NAME embed-demo-file
+      COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/run_embed_test.py"
+          --executable "$<TARGET_FILE:embed-example>"
+          --expected "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_demo.out"
+          --script "${PROJECT_SOURCE_DIR}/tests/fixtures/embed_fib.ms")
   add_test(NAME test_no_root_artifacts
       COMMAND "${Python3_EXECUTABLE}"
           "${PROJECT_SOURCE_DIR}/tools/check_build_artifacts.py"

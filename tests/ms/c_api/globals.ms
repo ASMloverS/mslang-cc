@@ -1,4 +1,4 @@
-// Mutable module state verifies global access from a called function.
+// Test-only mutable global; single-threaded access is concurrency-safe.
 COUNTER := 40
 
 // incrementCounter adds two to the module-level counter.

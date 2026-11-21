@@ -31,7 +31,11 @@ def find_build_artifacts(root: Path) -> list[Path]:
                 continue
             is_expected_output = (
                 candidate.suffix.lower() == ".out"
-                and candidate.is_relative_to(root / "tests" / "ms")
+                and (
+                    candidate.is_relative_to(root / "tests" / "ms")
+                    or candidate
+                    == (root / "tests" / "fixtures" / "embed_demo.out")
+                )
             )
             if not is_expected_output:
                 artifacts.append(candidate)
