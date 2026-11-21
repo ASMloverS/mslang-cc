@@ -73,11 +73,11 @@ static MsResult msGcGrowMarkStack(struct MsGc* gc) {
 
 MsResult msGcMarkObject(struct MsGc* gc, struct MsObject* obj) {
   MS_ASSERT(gc != NULL);
-  if (obj == NULL || obj->header.markColor != MS_GC_WHITE) {
+  if (obj == NULL) {
     return MS_OK;
   }
-  if (obj->header.tag == MS_TYPE_PROTO) {
-    return msObjTraverseProto(gc, (struct MsProto*)obj);
+  if (obj->header.tag != MS_TYPE_PROTO && obj->header.markColor != MS_GC_WHITE) {
+    return MS_OK;
   }
   if (gc->markStackCount == gc->markStackCapacity) {
     MsResult result = msGcGrowMarkStack(gc);
