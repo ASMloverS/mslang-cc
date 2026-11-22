@@ -50,10 +50,12 @@ set(MSLANG_SOURCES
     src/compiler/ms_scope.c
     src/object/ms_class.c
     src/object/ms_dict.c
+    src/object/ms_format.c
     src/object/ms_list.c
     src/object/ms_module.c
     src/object/ms_object.c
     src/object/ms_operator.c
+    src/object/ms_str_op.c
     src/object/ms_string.c
     src/core/ms_common.c
     src/core/ms_memory.c
