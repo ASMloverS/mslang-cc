@@ -36,7 +36,7 @@ Run all commands from the Worktree root. Configure Debug in `build/`, Release in
 - Modify: `include/mslang/mslang.h`, `include/mslang/object.h`, `src/api/ms_state.c`, `src/api/ms_object.c`, `src/vm/ms_state_internal.h`, `src/vm/ms_function.h`, `src/object/ms_class.c`, `src/object/ms_object.c`, `src/gc/ms_gc.c`, `CMakeLists.txt`
 - Test: `tests/ms/stdlib/fmt/module.ms`, `module_read_only.ms`, `module_read_only.exit`
 
-- [ ] **Step 1: Write failing module and literal-format scripts**
+- [x] **Step 1: Write failing module and literal-format scripts**
 
 Create `module.ms` with real public behavior, including metadata and literal percent handling:
 
@@ -51,7 +51,7 @@ print("module ok")
 
 Create `module_read_only.ms` containing `fmt.extra := 1` and `module_read_only.exit` containing `1`. Add no `.out` files; the driver checks successful exit by default.
 
-- [ ] **Step 2: Verify the scripts fail before implementation**
+- [x] **Step 2: Verify the scripts fail before implementation**
 
 Run:
 
@@ -63,7 +63,7 @@ python run_tests.py --filter "stdlib/fmt/module*.ms"
 
 Expected: both scripts exit 1 because global `fmt` is undefined. Record the first runtime diagnostic; do not add a global placeholder merely to change the failure.
 
-- [ ] **Step 3: Add public module types and module object infrastructure**
+- [x] **Step 3: Add public module types and module object infrastructure**
 
 Define the public API in `module.h`, including `MS_API` and complete contracts:
 
@@ -100,7 +100,7 @@ Add `struct MsObject* builtinModules` to `MsState`, initialize it to an empty di
 
 During module construction, save root depth, root the module and every newly created key/value across allocations, populate `__name__`, nullable `__doc__` as nil or str, and each method, then restore the exact depth on every exit. Reject null definitions, missing names/method tables, malformed sentinel entries, and duplicate module names without leaking roots.
 
-- [ ] **Step 4: Register fmt and implement only literal/`%%` formatting**
+- [x] **Step 4: Register fmt and implement only literal/`%%` formatting**
 
 Add the registration chain after `msBuiltinRegisterAll(L)` in `msNewState`:
 
@@ -114,7 +114,7 @@ MsResult msFmtRegister(MsState* L);
 
 Add all new sources to `MSLANG_SOURCES` and add the source-root private include path needed by `#include "stdlib/ms_stdlib.h"`. Apply the same include path to `mslang_test_internal` when shared tests are enabled.
 
-- [ ] **Step 5: Run focused and regression tests**
+- [x] **Step 5: Run focused and regression tests**
 
 Run:
 
@@ -126,7 +126,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: `module.ms` passes, `module_read_only.ms` exits 1 with AttributeError, and all 18 existing CTests plus new script cases pass.
 
-- [ ] **Step 6: Commit module infrastructure**
+- [x] **Step 6: Commit module infrastructure**
 
 ```bash
 git add CMakeLists.txt include/mslang src/api src/object src/vm src/gc stdlib tests/ms/stdlib/fmt
@@ -140,7 +140,7 @@ git commit -m "✨ feat(stdlib): add builtin module registry"
 - Modify: `src/vm/ms_builtin.{c,h}`, `stdlib/fmt/ms_mod_fmt.c`, `CMakeLists.txt`
 - Test: the three new scripts and existing class/container fixtures
 
-- [ ] **Step 1: Add failing string and representation cases**
+- [x] **Step 1: Add failing string and representation cases**
 
 In `sprintf_verbs.ms`, cover literal values and the str invariant:
 
@@ -165,13 +165,13 @@ assert(fmt.sprintf("[%5s]", "中文") == "[   中文]")
 
 Use the repository's existing numeric `for` syntax; do not introduce `for-in` or another language feature in fmt fixtures.
 
-- [ ] **Step 2: Verify the new cases are red**
+- [x] **Step 2: Verify the new cases are red**
 
 Run `python run_tests.py --filter "stdlib/fmt/*.ms"`.
 
 Expected: `%v`, `%s`, width, precision, and instance cases fail with unknown-verb ValueError; the literal module tests remain green. Record one representative failure.
 
-- [ ] **Step 3: Implement buffer and UTF-8 primitives**
+- [x] **Step 3: Implement buffer and UTF-8 primitives**
 
 Create the exact shared declarations:
 
@@ -190,7 +190,7 @@ size_t msUtf8ByteToRuneIndex(const char* s, size_t len, size_t byteOff);
 
 Check `len + required`, capacity multiplication, and rune bounds before writing. Reject overlong encodings, surrogates, truncated sequences, and values above `U+10FFFF`; valid input remains the caller contract, but decoders must fail safely. Buffer functions return `MS_ERROR_OOM` on allocation failure and leave ownership with the caller.
 
-- [ ] **Step 4: Extract str/repr and implement `%v`/`%s` through the engine**
+- [x] **Step 4: Extract str/repr and implement `%v`/`%s` through the engine**
 
 Expose internal entry points from `ms_builtin.h`:
 
@@ -203,7 +203,7 @@ Move the existing writer/buffer implementation behind them. For user instances, 
 
 Define all fields of `struct MsFormatSpec` exactly as the design specifies. Implement `msFormatSpecInit` and `msFormatValue`; this task wires default/`s` string rendering, code-point precision, `<`, `>`, `^`, fill runes, and width. Reject integer-only precision, invalid sign/alternate modifiers on strings, and `=` alignment on non-numerics with ValueError. Extend `msFormatGo` to parse flags, bounded decimal width/precision, `v`, and `s`, while preserving literal/`%%` behavior and exact argument counts.
 
-- [ ] **Step 5: Run string, representation, and regression tests**
+- [x] **Step 5: Run string, representation, and regression tests**
 
 Run:
 
@@ -216,7 +216,7 @@ python run_tests.py --filter "containers/*.ms"
 
 Expected: all selected scripts pass; default outputs in existing fixtures are unchanged.
 
-- [ ] **Step 6: Commit shared string formatting**
+- [x] **Step 6: Commit shared string formatting**
 
 ```bash
 git add CMakeLists.txt src/object/ms_str_op.* src/object/ms_format.* src/vm/ms_builtin.* stdlib/fmt tests/ms/stdlib/fmt
@@ -229,7 +229,7 @@ git commit -m "✨ fmt(format): render strings and representations"
 - Modify: `src/object/ms_format.{c,h}`, `tests/ms/stdlib/fmt/sprintf_verbs.ms`, `sprintf_flags.ms`, `matrix.ms`
 - Test: the three scripts
 
-- [ ] **Step 1: Add failing numeric and modifier assertions**
+- [x] **Step 1: Add failing numeric and modifier assertions**
 
 Extend `sprintf_verbs.ms` with positive and negative values:
 
@@ -254,13 +254,13 @@ assert(fmt.sprintf("%-08d", 42) == "42      ")
 
 Add `%v` parity for floats, int-to-float conversion, and bool-to-integer conversion in `matrix.ms`.
 
-- [ ] **Step 2: Verify numeric tests fail**
+- [x] **Step 2: Verify numeric tests fail**
 
 Run `python run_tests.py --filter "stdlib/fmt/*.ms"`.
 
 Expected: directives containing `d`, `f`, `x`, `o`, or `b` fail as unknown verbs before implementation.
 
-- [ ] **Step 3: Implement integer and floating rendering**
+- [x] **Step 3: Implement integer and floating rendering**
 
 Implement one unsigned-magnitude conversion helper for bases 2, 8, 10, and 16. Compute magnitude without overflowing on `INT64_MIN`:
 
@@ -272,7 +272,7 @@ Add sign and `0x`/`0o`/`0b` handling, uppercase `X`, and precision rejection for
 
 Apply the five-stage pipeline to every value: base text, sign/prefix, precision, then width/alignment. Implement `=` after sign/prefix, numeric zero padding, centered padding with any extra rune on the right, and string zero padding only when `-` is absent. Convert int/bool to double for float verbs and reject all matrix-forbidden combinations with ValueError.
 
-- [ ] **Step 4: Run numeric and complete script tests**
+- [x] **Step 4: Run numeric and complete script tests**
 
 Run:
 
@@ -284,7 +284,7 @@ python run_tests.py
 
 Expected: fmt tests pass and every pre-existing script remains green.
 
-- [ ] **Step 5: Commit numeric rendering**
+- [x] **Step 5: Commit numeric rendering**
 
 ```bash
 git add src/object/ms_format.* tests/ms/stdlib/fmt
@@ -298,7 +298,7 @@ git commit -m "✨ fmt(format): add numeric verbs and flags"
 - Create: `tests/ms/stdlib/fmt/errors_format_*.ms` and matching `.exit` files; `errors_type_*.ms` and matching `.exit` files for value/verb mismatches
 - Test: all fmt scripts
 
-- [ ] **Step 1: Add failing verb and negative fixtures**
+- [x] **Step 1: Add failing verb and negative fixtures**
 
 Add positive assertions:
 
@@ -315,19 +315,19 @@ Include explicit `\x01` and `\x7f` quote cases and non-ASCII preservation.
 
 Create one script per first failure: unknown `%z`, closed-set `%g` and `%X`, modified `%%`, width and precision above `INT32_MAX`, too few arguments, too many arguments, non-str format, `%d` on str, `%f` on str, `%t` on int, `%q` on int, and precision on an integer verb. Every companion `.exit` contains `1`; add `.err` with the required `ValueError:` or `TypeError:` category where the driver should lock diagnostics.
 
-- [ ] **Step 2: Verify positive verbs are red and current errors are categorized**
+- [x] **Step 2: Verify positive verbs are red and current errors are categorized**
 
 Run `python run_tests.py --filter "stdlib/fmt/*.ms"`.
 
 Expected: `%t`, `%q`, and `%p` positive cases fail. Any negative case failing for the wrong reason or error category must be fixed before continuing; missing error fixtures are not considered passing coverage.
 
-- [ ] **Step 3: Implement desugaring and close parser gaps**
+- [x] **Step 3: Implement desugaring and close parser gaps**
 
 For `%t`, require bool and render `true`/`false` through a string spec. For `%q`, require str and append a quoted temporary buffer: use named escapes for backslash, quote, newline, tab, and carriage return; lowercase `\xHH` for bytes below `0x20` and `0x7f`; preserve other UTF-8 bytes. Box the temporary text, root it, apply the engine, restore roots, and free the buffer.
 
 For `%p`, format `(uintptr_t)value` as lowercase hexadecimal with `0x`, then use string modifiers. Keep `%v`, `%s`, `%d`, `%f`, `%x`, `%o`, `%b`, `%q`, `%t`, `%p`, and `%%` as the only Go verbs. Reject dangling `%`, empty or overflowing modifiers, any modifier on `%%`, unknown verbs, and argument-count mismatches with ValueError.
 
-- [ ] **Step 4: Run all positive and negative fmt tests**
+- [x] **Step 4: Run all positive and negative fmt tests**
 
 Run:
 
@@ -338,7 +338,7 @@ python run_tests.py --filter "stdlib/fmt/*.ms"
 
 Expected: all fmt scripts pass with their expected exit codes and error categories.
 
-- [ ] **Step 5: Commit remaining verbs and validation**
+- [x] **Step 5: Commit remaining verbs and validation**
 
 ```bash
 git add src/object/ms_format.c tests/ms/stdlib/fmt
@@ -352,7 +352,7 @@ git commit -m "✨ fmt(format): add quote bool and pointer verbs"
 - Create: `tests/ms/stdlib/fmt/printf.ms`, `printf.out`, `fprintf.ms`, `gc_pressure.ms`, Writer error fixtures and companions
 - Test: fmt scripts, embed CTests, full CTest suite
 
-- [ ] **Step 1: Add failing output and GC fixtures**
+- [x] **Step 1: Add failing output and GC fixtures**
 
 Create `printf.ms`:
 
@@ -369,7 +369,7 @@ Add Writer negative scripts for a missing `write` attribute and non-int return, 
 
 Extend `examples/embed_demo.c` with an empty embedded module definition, register it under a unique name, and assert duplicate registration returns `MS_ERROR_RUNTIME`. Clear that expected error, evaluate `assert(fmt.sprintf("%d", 7) == "7")` to prove the existing registry still works, and keep existing output unchanged except for one final `module api ok` line recorded in `embed_demo.out`.
 
-- [ ] **Step 2: Verify output tests fail before wrappers exist**
+- [x] **Step 2: Verify output tests fail before wrappers exist**
 
 Run:
 
@@ -381,13 +381,13 @@ ctest --test-dir build -R "embed-demo" --output-on-failure
 
 Expected: fmt reports missing printf/fprintf attributes, and the embed test fails its new output comparison until the example flow is added. The public registration API itself is already present from Task 1.
 
-- [ ] **Step 3: Implement the two output sinks**
+- [x] **Step 3: Implement the two output sinks**
 
 Share one format-buffer helper among all three wrappers. `printf` checks the complete `fwrite` result, raises RuntimeError on a short write, and returns `msNewInt(L, (int64_t)buf.len)`. `fprintf` validates `argc >= 2`, uses `argv[1]` as format, roots the boxed result, calls `msCallMethod(L, writer, "write", 1, &text)`, restores roots, requires an int result, and returns that exact object/value without converting the reported count.
 
 Register `printf` and `fprintf` in `fmtMethods`. Free the buffer and restore root depth on every success/error path. Do not add a newline, implicit flush, extra Writer calls, or `fmt.print`/`fmt.println`.
 
-- [ ] **Step 4: Run output, GC, embedding, and full Debug tests**
+- [x] **Step 4: Run output, GC, embedding, and full Debug tests**
 
 Run:
 
@@ -400,7 +400,7 @@ python run_tests.py
 
 Expected: all fmt and existing scripts pass, both embed tests match exact stdout, and all CTests pass with no root-depth leaks or invalid frees.
 
-- [ ] **Step 5: Commit output sinks and integration coverage**
+- [x] **Step 5: Commit output sinks and integration coverage**
 
 ```bash
 git add stdlib/fmt examples tests/fixtures tests/ms/stdlib/fmt
