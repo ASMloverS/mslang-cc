@@ -5,4 +5,16 @@ for i := 0; i < len(values); i++ {
 }
 assert(fmt.sprintf("%s", "text") == "text")
 assert(fmt.sprintf("%s %% %v", "text", 7) == "text % 7")
+assert(fmt.sprintf("%d %d %d", -42, 0, 42) == "-42 0 42")
+assert(fmt.sprintf("%x %o %b", 255, 8, 5) == "ff 10 101")
+assert(fmt.sprintf("%x", -255) == "-ff")
+assert(fmt.sprintf("%f", 1.5) == "1.500000")
+assert(fmt.sprintf("%.2f", 3.14159) == "3.14")
+assert(fmt.sprintf("%f %d %f", 2, true, false) == "2.000000 1 0.000000")
+minInt := -9223372036854775807 - 1
+assert(fmt.sprintf("%d", minInt) == "-9223372036854775808")
+assert(fmt.sprintf("%x", minInt) == "-8000000000000000")
+assert(fmt.sprintf("%b", minInt) == "-1000000000000000000000000000000000000000000000000000000000000000")
+longFloat := fmt.sprintf("%.100f", 1.5)
+assert(len(longFloat) == 102)
 print("sprintf verbs ok")
