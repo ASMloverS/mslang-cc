@@ -1,5 +1,6 @@
 #include "object/ms_format.h"
 
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -436,6 +437,94 @@ static bool msFormatParseDecimal(MsState* L, const char* fmt, size_t fmtLen, siz
   return true;
 }
 
+static MsResult msFormatGoText(MsState* L, const char* data, size_t len,
+    const struct MsFormatSpec* spec, struct MsStrBuf* out) {
+  struct MsObject* text = msNewStringN(L, data, len);
+  if (text == NULL) {
+    return msStateErrorResult(L);
+  }
+  size_t rootDepth = L->gc.rootCount;
+  MsResult result = msVmRootPush(L, text);
+  if (result == MS_OK) {
+    result = msFormatValue(L, text, spec, out);
+  }
+  msFormatRestoreRoots(L, rootDepth);
+  return result;
+}
+
+static MsResult msFormatGoQuote(MsState* L, MsObject* value, const struct MsFormatSpec* spec,
+    struct MsStrBuf* out) {
+  if (msObjectTag(value) != MS_TYPE_STRING) {
+    msRaiseValueError(L, "quoted string format requires a str");
+    return MS_ERROR_RUNTIME;
+  }
+  static const char hex[] = "0123456789abcdef";
+  const struct MsString* text = (const struct MsString*)value;
+  const char* data = msStringData(text);
+  size_t len = msStringByteLen(text);
+  struct MsStrBuf quoted;
+  msStrBufInit(&quoted);
+  MsResult result = msFormatPut(L, &quoted, "\"", 1);
+  for (size_t i = 0; result == MS_OK && i < len; ++i) {
+    unsigned char byte = (unsigned char)data[i];
+    const char* escaped = data + i;
+    size_t escapedLen = 1;
+    char control[4];
+    switch (byte) {
+      case '\\':
+        escaped = "\\\\";
+        escapedLen = 2;
+        break;
+      case '"':
+        escaped = "\\\"";
+        escapedLen = 2;
+        break;
+      case '\n':
+        escaped = "\\n";
+        escapedLen = 2;
+        break;
+      case '\t':
+        escaped = "\\t";
+        escapedLen = 2;
+        break;
+      case '\r':
+        escaped = "\\r";
+        escapedLen = 2;
+        break;
+      default:
+        if (byte < 0x20 || byte == 0x7f) {
+          control[0] = '\\';
+          control[1] = 'x';
+          control[2] = hex[byte >> 4];
+          control[3] = hex[byte & 0x0f];
+          escaped = control;
+          escapedLen = 4;
+        }
+        break;
+    }
+    result = msFormatPut(L, &quoted, escaped, escapedLen);
+  }
+  if (result == MS_OK) {
+    result = msFormatPut(L, &quoted, "\"", 1);
+  }
+  if (result == MS_OK) {
+    result = msFormatGoText(L, quoted.data, quoted.len, spec, out);
+  }
+  msStrBufFree(&quoted);
+  return result;
+}
+
+static MsResult msFormatGoPointer(MsState* L, MsObject* value, const struct MsFormatSpec* spec,
+    struct MsStrBuf* out) {
+  char text[2 + sizeof(uintptr_t) * 2 + 1];
+  int len = snprintf(text, sizeof(text), "0x%" PRIxPTR, (uintptr_t)value);
+  if (len < 0 || (size_t)len >= sizeof(text)) {
+    msRaiseRuntimeError(L, "failed to format pointer");
+    return MS_ERROR_RUNTIME;
+  }
+  return msFormatGoText(L, text, (size_t)len, spec, out);
+}
+
 static MsResult msFormatGoPercent(MsState* L, const char* fmt, size_t fmtLen, size_t* offset,
     int64_t argc, MsObject** args, int64_t* argIndex, struct MsStrBuf* out) {
   ++*offset;
@@ -507,7 +596,8 @@ static MsResult msFormatGoPercent(MsState* L, const char* fmt, size_t fmtLen, si
     return msFormatPut(L, out, "%", 1);
   }
   if (verb != 'v' && verb != 's' && verb != 'd' && verb != 'f'
-      && verb != 'x' && verb != 'o' && verb != 'b') {
+      && verb != 'x' && verb != 'o' && verb != 'b' && verb != 'q'
+      && verb != 't' && verb != 'p') {
     msRaiseValueError(L, "unknown format verb '%%%c'", verb);
     return MS_ERROR_RUNTIME;
   }
@@ -515,11 +605,26 @@ static MsResult msFormatGoPercent(MsState* L, const char* fmt, size_t fmtLen, si
     msRaiseValueError(L, "not enough arguments for format string");
     return MS_ERROR_RUNTIME;
   }
+  MsObject* value = args[*argIndex];
+  if (verb == 't' && msObjectTag(value) != MS_TYPE_BOOL) {
+    msRaiseValueError(L, "bool format requires a bool");
+    return MS_ERROR_RUNTIME;
+  }
   spec.type = verb == 'v' ? 0 : verb;
+  if (verb == 'q' || verb == 't' || verb == 'p') {
+    spec.type = 's';
+  }
   if (spec.width >= 0 && spec.align == 0) {
     spec.align = '>';
   }
-  MsResult result = msFormatValue(L, args[*argIndex], &spec, out);
+  MsResult result = MS_OK;
+  if (verb == 'q') {
+    result = msFormatGoQuote(L, value, &spec, out);
+  } else if (verb == 'p') {
+    result = msFormatGoPointer(L, value, &spec, out);
+  } else {
+    result = msFormatValue(L, value, &spec, out);
+  }
   ++*argIndex;
   return result;
 }
