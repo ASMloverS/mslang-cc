@@ -451,7 +451,7 @@ git add docs/tasks docs/superpowers/plans/2026-11-23-task-19-stdlib-fmt.md
 git commit -m "📝 docs(fmt): complete task 19"
 ```
 
-- [ ] **Step 5: Merge and clean up after controller review**
+- [x] **Step 5: Merge and clean up after controller review**
 
 From the main Worktree, confirm it is clean, merge `task-19-stdlib-fmt` with a non-fast-forward merge commit named `🔧 chore(fmt): merge task 19`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
 
@@ -462,4 +462,4 @@ From the main Worktree, confirm it is clean, merge `task-19-stdlib-fmt` with a n
 - The first shared Debug CTest run exposed a pre-existing allocator-layout assumption in `Vm.PushFrameGrowsScratchWithAliasedArguments`: CRT `realloc` may grow a block in place. `93d160a` removes only the pointer-change assertion while retaining capacity and aliased-argument checks; the test then passed 84/84 and 20 additional consecutive runs.
 - Final Windows x64 MSVC 14.38.33130 results: static Debug (`/RTC1`), static Release, and shared Debug each configured and built successfully, with **18/18 CTests** and **170/170 scripts** in every configuration. The final focused Debug fmt run passed **26/26**.
 - `python tools/check_build_artifacts.py .` reported no artifacts outside `build/`, and `git diff --check` passed.
-- Linux, macOS, and ASAN were not verified on this machine. Step 5 remains unchecked: no merge, Worktree removal, or branch deletion was performed in this task.
+- Linux, macOS, and ASAN were not verified on this machine. The branch was merged into `main` with `🔧 chore(fmt): merge task 19`. Post-merge Windows MSVC Debug verification passed **18/18 CTests** and **170/170 scripts**, followed by successful artifact and diff checks. The task branch and Worktree were removed.
