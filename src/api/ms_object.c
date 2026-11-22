@@ -16,10 +16,12 @@
 #define MS_TYPE_CLASS MS_INTERNAL_TYPE_CLASS
 #define MS_TYPE_INSTANCE MS_INTERNAL_TYPE_INSTANCE
 #define MS_TYPE_C_FUNCTION MS_INTERNAL_TYPE_C_FUNCTION
+#define MS_TYPE_MODULE MS_INTERNAL_TYPE_MODULE
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
+#undef MS_TYPE_MODULE
 #undef MS_TYPE_C_FUNCTION
 #undef MS_TYPE_INSTANCE
 #undef MS_TYPE_CLASS
@@ -167,6 +169,8 @@ MsTypeTag msTypeOf(MsObject* obj) {
       return MS_TYPE_CLASS;
     case MS_INTERNAL_TYPE_INSTANCE:
       return MS_TYPE_INSTANCE;
+    case MS_INTERNAL_TYPE_MODULE:
+      return MS_TYPE_MODULE;
     default:
       return MS_TYPE_NIL;
   }

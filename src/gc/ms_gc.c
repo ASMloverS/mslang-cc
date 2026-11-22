@@ -153,6 +153,9 @@ MsResult msGcMarkRoots(MsState* L) {
       result = msGcMarkValue(&L->gc, L->globals[i].value);
     }
   }
+  if (result == MS_OK) {
+    result = msGcMarkObject(&L->gc, L->builtinModules);
+  }
   for (int i = 0; result == MS_OK && i < MS_TYPE_COUNT; ++i) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)&L->heap.types[i]);
     if (result == MS_OK) {

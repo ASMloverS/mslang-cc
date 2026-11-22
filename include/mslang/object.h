@@ -21,7 +21,8 @@ typedef enum {
   MS_TYPE_FUNCTION,
   MS_TYPE_C_FUNCTION,
   MS_TYPE_CLASS,
-  MS_TYPE_INSTANCE
+  MS_TYPE_INSTANCE,
+  MS_TYPE_MODULE
 } MsTypeTag;
 
 // Returns the nil singleton for L. L must be non-NULL; no allocation or rooting is required.
