@@ -6,6 +6,7 @@
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
+#include "object/ms_module.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
@@ -154,6 +155,14 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
     case MS_TYPE_C_FUNCTION:
       result = msGcMarkObject(gc, (struct MsObject*)((struct MsCFunctionObject*)obj)->name);
       break;
+    case MS_TYPE_MODULE: {
+      struct MsModule* module = (struct MsModule*)obj;
+      result = msGcMarkObject(gc, (struct MsObject*)module->name);
+      if (result == MS_OK) {
+        result = msGcMarkObject(gc, (struct MsObject*)module->attrs);
+      }
+      break;
+    }
     case MS_TYPE_PROTO:
       result = msObjTraverseProto(gc, (struct MsProto*)obj);
       break;
@@ -188,6 +197,8 @@ size_t msObjSize(const struct MsObject* obj) {
       return sizeof(struct MsBoundMethod);
     case MS_TYPE_C_FUNCTION:
       return sizeof(struct MsCFunctionObject);
+    case MS_TYPE_MODULE:
+      return sizeof(struct MsModule);
     case MS_TYPE_PROTO:
       return 0;
     default:

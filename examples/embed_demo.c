@@ -22,6 +22,14 @@ static const char msEmbeddedSource[] =
     "\n"
     "greeting := \"greeting\"\n";
 
+static const MsMethodDef msEmbeddedMethods[] = {
+  {NULL, NULL, NULL},
+};
+
+static const MsModuleDef msEmbeddedModule = {
+  "embed_empty", "empty module for embed demo", msEmbeddedMethods,
+};
+
 static int msEmbedFail(MsState* L, const char* step) {
   fprintf(stderr, "embed demo FAIL: %s\n", step);
   msCloseState(L);
@@ -85,6 +93,20 @@ int main(int argc, char** argv) {
   MsState* L = msNewState();
   if (L == NULL) {
     return msEmbedFail(NULL, "create state");
+  }
+  if (msRegisterModule(L, &msEmbeddedModule) != MS_OK) {
+    return msEmbedFail(L, "register empty module");
+  }
+  MsResult moduleResult = msRegisterModule(L, &msEmbeddedModule);
+  if (moduleResult != MS_ERROR_RUNTIME || !msErrorOccurred(L)) {
+    return msEmbedFail(L, "reject duplicate module");
+  }
+  msErrorClear(L);
+  if (msErrorOccurred(L)) {
+    return msEmbedFail(L, "clear duplicate module error");
+  }
+  if (msEvalString(L, "assert(fmt.sprintf(\"%d\", 7) == \"7\")\n") != MS_OK) {
+    return msEmbedFail(L, "verify fmt after duplicate registration");
   }
   if (printf("mslang %s\n", runtimeVersion) < 0) {
     return msEmbedFail(L, "print version");
@@ -220,6 +242,9 @@ int main(int argc, char** argv) {
   msCloseState(L);
   if (puts("embed demo ok") == EOF) {
     return msEmbedFail(NULL, "print success");
+  }
+  if (puts("module api ok") == EOF) {
+    return msEmbedFail(NULL, "print module api success");
   }
   return 0;
 }

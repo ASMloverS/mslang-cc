@@ -2,14 +2,11 @@
 #define MSLANG_SRC_VM_MS_FUNCTION_H_
 
 #include <stdbool.h>
-#include <stdint.h>
 
+#include <mslang/module.h>
 #include <mslang/state.h>
 
 #include "object/ms_object.h"
-
-typedef struct MsObject MsObject;
-typedef MsObject* (*MsCFunction)(MsState* L, int64_t argc, MsObject** argv);
 
 struct MsFunction {
   struct MsObjectHeader header;

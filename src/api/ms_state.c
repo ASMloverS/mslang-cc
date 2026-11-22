@@ -4,7 +4,9 @@
 
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
+#include "object/ms_dict.h"
 #include "object/ms_string.h"
+#include "stdlib/ms_stdlib.h"
 #include "vm/ms_builtin.h"
 #include "vm/ms_state_internal.h"
 
@@ -32,12 +34,22 @@ MsState* msNewState(void) {
   if (L->initName == NULL) {
     msStateSetOom(L);
   } else {
-    msBuiltinRegisterAll(L);
+    L->builtinModules = msNewDict(L);
+    if (L->errorResult == MS_OK) {
+      msBuiltinRegisterAll(L);
+    }
+    if (L->errorResult == MS_OK) {
+      (void)msStdlibRegisterAll(L);
+    }
   }
   if (L->errorResult != MS_OK) {
     msCloseState(L);
     return NULL;
   }
+  MS_ASSERT(L->gc.rootCount == 0);
+  msFree(L->gc.roots);
+  L->gc.roots = NULL;
+  L->gc.rootCapacity = 0;
   return L;
 }
 

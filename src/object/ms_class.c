@@ -7,6 +7,7 @@
 #include "core/ms_memory.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
+#include "object/ms_module.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
@@ -233,6 +234,10 @@ static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, stru
     }
     return msClassFindStatic(instance->klass, name);
   }
+  if (msObjectTag(obj) == MS_TYPE_MODULE) {
+    struct MsModule* module = (struct MsModule*)obj;
+    return msDictGetValue(L, module->attrs, (struct MsObject*)name);
+  }
   if (msClassIsUserDefined(L, obj)) {
     struct MsClass* klass = (struct MsClass*)obj;
     struct MsObject* value = msClassFindStatic(klass, name);
@@ -291,6 +296,10 @@ struct MsObject* msObjGetAttr(MsState* L, struct MsObject* obj, struct MsString*
 MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name,
     struct MsObject* value) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL && value != NULL);
+  if (msObjectTag(obj) == MS_TYPE_MODULE) {
+    msRaiseRuntimeError(L, "AttributeError: module attributes are read-only");
+    return msStateErrorResult(L);
+  }
   if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
     msRaiseRuntimeError(L, "cannot set attribute on class object");
     return msStateErrorResult(L);
@@ -300,6 +309,10 @@ MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name,
 
 MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   MS_ASSERT(L != NULL && obj != NULL && name != NULL);
+  if (msObjectTag(obj) == MS_TYPE_MODULE) {
+    msRaiseRuntimeError(L, "AttributeError: module attributes are read-only");
+    return msStateErrorResult(L);
+  }
   if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
     msRaiseRuntimeError(L, "cannot set attribute on class object");
     return msStateErrorResult(L);

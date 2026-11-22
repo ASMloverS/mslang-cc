@@ -22,6 +22,7 @@ struct MsState {
   struct MsGlobalEntry* globals;
   int globalsLen;
   int globalsCap;
+  struct MsObject* builtinModules;
   struct MsObject* error;
   struct MsString* initName;
   struct MsObject* listMethods[4];

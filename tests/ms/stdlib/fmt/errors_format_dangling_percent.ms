@@ -1,0 +1,1 @@
+fmt.sprintf("abc%")

@@ -8,70 +8,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <mslang/call.h>
+
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
+#include "object/ms_str_op.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
-struct MsBuiltinBuffer {
-  char* data;
-  size_t len;
-  size_t cap;
-};
-
-static bool msBuiltinBufferAppend(MsState* L, struct MsBuiltinBuffer* buffer,
+static bool msBuiltinBufferAppend(MsState* L, struct MsStrBuf* buffer,
     const char* data, size_t dataLen) {
-  if (dataLen > SIZE_MAX - buffer->len) {
+  MsResult result = msStrBufPut(buffer, data, dataLen);
+  if (result == MS_ERROR_OOM) {
     msStateSetOom(L);
-    return false;
+  } else if (result != MS_OK) {
+    msRaiseRuntimeError(L, "invalid string buffer append");
   }
-  size_t required = buffer->len + dataLen;
-  if (required > buffer->cap) {
-    size_t newCap = buffer->cap == 0 ? 64 : buffer->cap;
-    while (newCap < required) {
-      if (newCap > SIZE_MAX / 2) {
-        newCap = required;
-        break;
-      }
-      newCap *= 2;
-    }
-    char* newData = (char*)msRealloc(buffer->data, newCap);
-    if (newData == NULL) {
-      msStateSetOom(L);
-      return false;
-    }
-    buffer->data = newData;
-    buffer->cap = newCap;
-  }
-  if (dataLen > 0) {
-    memcpy(buffer->data + buffer->len, data, dataLen);
-  }
-  buffer->len = required;
-  return true;
+  return result == MS_OK;
 }
 
-static bool msBuiltinBufferAppendChar(MsState* L, struct MsBuiltinBuffer* buffer, char c) {
+static bool msBuiltinBufferAppendChar(MsState* L, struct MsStrBuf* buffer, char c) {
   return msBuiltinBufferAppend(L, buffer, &c, 1);
 }
 
-static struct MsString* msBuiltinBufferFinish(MsState* L, struct MsBuiltinBuffer* buffer) {
+static struct MsString* msBuiltinBufferFinish(MsState* L, struct MsStrBuf* buffer) {
   struct MsString* string = msStringNew(&L->heap, buffer->data, buffer->len);
   if (string == NULL) {
     msStateSetOom(L);
   }
-  msFree(buffer->data);
-  buffer->data = NULL;
-  buffer->len = 0;
-  buffer->cap = 0;
+  msStrBufFree(buffer);
   return string;
 }
 
-static bool msBuiltinWriteFloat(MsState* L, struct MsBuiltinBuffer* buffer, double value) {
+static bool msBuiltinWriteFloat(MsState* L, struct MsStrBuf* buffer, double value) {
   char candidate[64];
   for (int precision = 1; precision <= 17; ++precision) {
     int written = snprintf(candidate, sizeof(candidate), "%.*g", precision, value);
@@ -94,7 +68,7 @@ static bool msBuiltinWriteFloat(MsState* L, struct MsBuiltinBuffer* buffer, doub
   return true;
 }
 
-static bool msBuiltinWriteString(MsState* L, struct MsBuiltinBuffer* buffer,
+static bool msBuiltinWriteString(MsState* L, struct MsStrBuf* buffer,
     const struct MsString* string, bool repr) {
   if (!repr) {
     return msBuiltinBufferAppend(L, buffer, msStringData(string), msStringByteLen(string));
@@ -131,7 +105,67 @@ static bool msBuiltinWriteString(MsState* L, struct MsBuiltinBuffer* buffer,
   return msBuiltinBufferAppendChar(L, buffer, '"');
 }
 
-static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
+static struct MsObject* msBuiltinCallInstanceMethod(MsState* L, struct MsObject* value,
+    const char* methodName) {
+  struct MsInstance* instance = (struct MsInstance*)value;
+  struct MsString* name = msStringFromCStr(&L->heap, methodName);
+  if (name == NULL) {
+    msStateSetOom(L);
+    return NULL;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, (struct MsObject*)name) != MS_OK) {
+    return NULL;
+  }
+  struct MsObject* method = msClassFindMethod(instance->klass, name);
+  struct MsObject* result = NULL;
+  if (method != NULL) {
+    result = msCallObject(L, method, 1, &value);
+    if (result != NULL) {
+      if (msVmRootPush(L, result) != MS_OK) {
+        result = NULL;
+      } else if (msObjectTag(result) != MS_TYPE_STRING) {
+        msRaiseTypeError(L, "%s() must return str", methodName);
+        result = NULL;
+      }
+    }
+  }
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
+  return result;
+}
+
+static bool msBuiltinWriteInstance(MsState* L, struct MsStrBuf* buffer,
+    const struct MsObject* value, bool repr) {
+  struct MsObject* mutableValue = (struct MsObject*)value;
+  struct MsObject* text = msBuiltinCallInstanceMethod(L, mutableValue, repr ? "__repr__" : "__str__");
+  if (text == NULL && !repr && msStateErrorResult(L) == MS_OK) {
+    text = msBuiltinCallInstanceMethod(L, mutableValue, "__repr__");
+  }
+  if (text != NULL) {
+    size_t rootDepth = L->gc.rootCount;
+    if (msVmRootPush(L, text) != MS_OK) {
+      return false;
+    }
+    bool written = msBuiltinBufferAppend(L, buffer, msStringData((const struct MsString*)text),
+        msStringByteLen((const struct MsString*)text));
+    while (L->gc.rootCount > rootDepth) {
+      msVmRootPop(L);
+    }
+    return written;
+  }
+  if (msStateErrorResult(L) != MS_OK) {
+    return false;
+  }
+  const struct MsInstance* instance = (const struct MsInstance*)value;
+  return msBuiltinBufferAppendChar(L, buffer, '<')
+      && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->name),
+          msStringByteLen(instance->klass->name))
+      && msBuiltinBufferAppend(L, buffer, " instance>", 10);
+}
+
+static bool msBuiltinWriteValue(MsState* L, struct MsStrBuf* buffer,
     const struct MsObject* value, bool repr) {
   switch (msObjectTag(value)) {
     case MS_TYPE_NIL:
@@ -196,13 +230,8 @@ static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
           && msBuiltinBufferAppend(L, buffer, msStringData(type->name), msStringByteLen(type->name))
           && msBuiltinBufferAppend(L, buffer, "'>", 2);
     }
-    case MS_TYPE_INSTANCE: {
-      const struct MsInstance* instance = (const struct MsInstance*)value;
-      return msBuiltinBufferAppendChar(L, buffer, '<')
-          && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->name),
-              msStringByteLen(instance->klass->name))
-          && msBuiltinBufferAppend(L, buffer, " instance>", 10);
-    }
+    case MS_TYPE_INSTANCE:
+      return msBuiltinWriteInstance(L, buffer, value, repr);
     default:
       return msBuiltinBufferAppendChar(L, buffer, '<')
           && msBuiltinBufferAppend(L, buffer, msTypeTagName(msObjectTag(value)),
@@ -211,27 +240,42 @@ static bool msBuiltinWriteValue(MsState* L, struct MsBuiltinBuffer* buffer,
   }
 }
 
-static struct MsString* msBuiltinStringValue(MsState* L, const struct MsObject* value) {
-  struct MsBuiltinBuffer buffer = {0};
-  if (!msBuiltinWriteValue(L, &buffer, value, false)) {
-    msFree(buffer.data);
+static struct MsString* msBuiltinStringValue(MsState* L, const struct MsObject* value, bool repr) {
+  struct MsStrBuf buffer = {0};
+  if (!msBuiltinWriteValue(L, &buffer, value, repr)) {
+    msStrBufFree(&buffer);
     return NULL;
   }
   return msBuiltinBufferFinish(L, &buffer);
+}
+
+struct MsObject* msObjectStr(MsState* L, struct MsObject* value) {
+  return (struct MsObject*)msBuiltinStringValue(L, value, false);
+}
+
+struct MsObject* msObjectRepr(MsState* L, struct MsObject* value) {
+  return (struct MsObject*)msBuiltinStringValue(L, value, true);
 }
 
 static bool msBuiltinWriteStdout(const char* data, size_t len) {
   return fwrite(data, 1, len, stdout) == len;
 }
 
-static bool msBuiltinPrintValue(MsState* L, const struct MsObject* value) {
-  struct MsBuiltinBuffer buffer = {0};
-  if (!msBuiltinWriteValue(L, &buffer, value, false)) {
-    msFree(buffer.data);
+static bool msBuiltinPrintValue(MsState* L, struct MsObject* value) {
+  struct MsObject* text = msObjectStr(L, value);
+  if (text == NULL) {
     return false;
   }
-  bool written = buffer.len == 0 || msBuiltinWriteStdout(buffer.data, buffer.len);
-  msFree(buffer.data);
+  size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, text) != MS_OK) {
+    return false;
+  }
+  const struct MsString* string = (const struct MsString*)text;
+  bool written = msStringByteLen(string) == 0
+      || msBuiltinWriteStdout(msStringData(string), msStringByteLen(string));
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
   return written;
 }
 
@@ -383,7 +427,7 @@ static struct MsObject* msBuiltinAssert(MsState* L, int64_t argc, struct MsObjec
     msRaiseAssertionError(L, "%s", msStringData(message));
     return NULL;
   }
-  struct MsString* message = msBuiltinStringValue(L, argv[1]);
+  struct MsString* message = (struct MsString*)msObjectStr(L, argv[1]);
   if (message != NULL) {
     msRaiseAssertionError(L, "%s", msStringData(message));
   }
@@ -702,7 +746,7 @@ static struct MsObject* msBuiltinStr(MsState* L, int64_t argc, struct MsObject**
   if (!msBuiltinCheckArgc(L, "str", argc, 1, 1)) {
     return NULL;
   }
-  return (struct MsObject*)msBuiltinStringValue(L, argv[0]);
+  return msObjectStr(L, argv[0]);
 }
 
 static struct MsObject* msBuiltinAbs(MsState* L, int64_t argc, struct MsObject** argv) {

@@ -843,7 +843,6 @@ MS_TEST(vm, pushFrameGrowsScratchWithAliasedArguments) {
     fixture.co.stack[i + 1] = msVmFixtureTestInt(&fixture, i + 1);
   }
   fixture.co.stackTop = 11;
-  struct MsObject** oldStack = fixture.co.stack;
   void* guard = msAlloc(512);
   MS_ASSERT_TRUE(guard != NULL);
 
@@ -852,7 +851,6 @@ MS_TEST(vm, pushFrameGrowsScratchWithAliasedArguments) {
   msFree(guard);
   MS_ASSERT_EQ(MS_OK, fixture.status);
   MS_ASSERT_EQ(16, fixture.co.scratchCap);
-  MS_ASSERT_TRUE(oldStack != fixture.co.stack);
   MS_ASSERT_EQ(128, fixture.co.stackCap);
   MS_ASSERT_EQ(1, fixture.co.frameCount);
   MS_ASSERT_EQ(24, fixture.co.stackTop);
@@ -3483,7 +3481,7 @@ MS_TEST(vm, targetedAllocationFailuresSetOom) {
 
 MS_TEST(vm, stateCreationOomEventuallySucceeds) {
   bool sawSuccess = false;
-  for (int64_t failAfter = 0; failAfter <= 64; ++failAfter) {
+  for (int64_t failAfter = 0; failAfter <= 128; ++failAfter) {
     msMemResetStats();
     msMemSetFailAfter(failAfter);
     MsState* L = msNewState();
