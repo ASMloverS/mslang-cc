@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [18 C API 基础](18-c-api-foundation.md) |
+| v0.1 | ✅ | [18 C API 基础](18-c-api-foundation.md) |
 
 ## 任务目标
 
@@ -302,14 +302,22 @@ static const MsModuleDef fmtModuleDef = {
 - `errors_format_*.ms`（各配 `.exit`，按首触发点逐文件拆分）：未知名词 `%z`、未开放动词 `%g`/`%X`；`%%` 带修饰；width/precision 超 `INT32_MAX`；实参不足、实参多余。
 - `errors_type_*.ms`（各配 `.exit`）：格式串非 str（TypeError）；`%d` 对 str、`%f` 对 str、`%t` 对 int、`%q` 对 int、int 动词带精度（歧义 7）；`fprintf` 的 writer 无 `write` 方法、`write` 返回非 int。
 
+## 本地验证与实现记录
+
+- 完整审查了从 `c87b0c1` 起的实现差异与 fixtures：公开头及 guard、模块注册与只读属性、GC 根恢复、封闭 Go 动词、数值边界、UTF-8 码点宽度/精度、精确输出及 Writer 单次调用均与本文一致；未加入 `fmt.print*`、`s.format` 或 `__format__`。
+- 六个新增头文件分别经 MSVC `/W4 /WX` 独立编译通过。补充 `module_read_only.err` 与 `module_delete_read_only.ms` 及同伴文件，锁定赋值和删除模块属性均报告 `AttributeError`（`3d28b88`）。
+- shared Debug 首轮发现既有 VM 测试错误地要求 `realloc` 扩容必须更换地址；保留容量和别名参数语义断言并移除地址假设后，相关测试 84/84 通过，修复提交为 `93d160a`。
+- Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTest**、**170/170 脚本**；Debug fmt 聚焦测试为 **26/26**。每组 CTest 均包含静态或共享库的 embed 消费测试、`test_c_api` 与完整脚本测试项。
+- 构建产物检查确认 `build/` 外无产物，`git diff --check` 通过。未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1`、OOM 注入与分配计数断言不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。
+
 ## 验收标准
 
-- [ ] `include/mslang/module.h`、`src/api/ms_module.c`、`src/object/ms_module.{c,h}`、`src/object/ms_str_op.{c,h}` 骨架、`src/object/ms_format.{c,h}`、`stdlib/ms_stdlib.{c,h}`、`stdlib/fmt/ms_mod_fmt.{c,h}` 存在；guard 分别为 `MSLANG_INCLUDE_MSLANG_MODULE_H_`、`MSLANG_SRC_OBJECT_MS_MODULE_H_`、`MSLANG_SRC_OBJECT_MS_STR_OP_H_`、`MSLANG_SRC_OBJECT_MS_FORMAT_H_`、`MSLANG_STDLIB_MS_STDLIB_H_`、`MSLANG_STDLIB_FMT_MS_MOD_FMT_H_`；头文件自包含，代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef），堆分配只经 `msAlloc`/`msRealloc`/`msFree`。
-- [ ] `msRegisterModule`/`MsModuleDef`/`MsMethodDef` 按 09-c-api §9 静态子集落地；`struct MsModule` 为 `MS_TYPE_MODULE` GC 对象（属性读查字典、写置 AttributeError、GC 标记覆盖）；`msStdlibRegisterAll` 接入 `msNewState` 末尾，脚本可不经 import 直接 `fmt.sprintf(...)`。
-- [ ] `struct MsFormatSpec` 与 `msFormatValue` 的字段集、签名、五段管线与 [28 f-string](28-fstring.md) §2 的既定约定逐字一致（fill/align/sign/alternate/zeroPad/width/precision/type 全字段，宽度按码点、`=` 符号后填充）；`struct MsStrBuf` 四件套定名与 [20 标准库：strings](20-stdlib-strings.md) 一致。
-- [ ] Go 前端实现 §4 语法全表：旗标映射（含 Go 缺省右对齐的前端消化）、`%%` 不消耗实参且拒绝修饰、参数不足/多余报 ValueError、`%t`/`%q`/`%p` 脱糖、width/precision 上限 `INT32_MAX`；未列动词（含 `%g`/`%X`）报 ValueError。
-- [ ] §5 类型 × 动词矩阵逐格实现：`%v` 走 `str()` 协议（实例 `__str__` 缺省 `__repr__`，不引入 `__format__`）、bool 按 0/1、`#` 进制前缀、负数 `%x` 按 `-ff` 口径、`%f` 缺省 6 位、字符串精度与宽度按码点；`fmt.sprintf("%v", x) == str(x)` 不变量成立。
-- [ ] 三个模块函数语义与落点正确：`sprintf` 返回 str；`printf` 写 stdout、不追加换行、返回字节数；`fprintf` 鸭子类型调用 `write(str)` 并透传其 int 返回值；失败路径遵守「置错误 + 返回 `NULL`」约定且资源逆序释放。
-- [ ] `tests/ms/stdlib/fmt/` 覆盖「测试方案」全部清单项（含 `printf.out` 全文比对与负向用例的预期退出码 1），`python run_tests.py` 全绿，`ctest --test-dir build` 并入通过；构建产物只落在 `build/`。
+- [x] `include/mslang/module.h`、`src/api/ms_module.c`、`src/object/ms_module.{c,h}`、`src/object/ms_str_op.{c,h}` 骨架、`src/object/ms_format.{c,h}`、`stdlib/ms_stdlib.{c,h}`、`stdlib/fmt/ms_mod_fmt.{c,h}` 存在；guard 分别为 `MSLANG_INCLUDE_MSLANG_MODULE_H_`、`MSLANG_SRC_OBJECT_MS_MODULE_H_`、`MSLANG_SRC_OBJECT_MS_STR_OP_H_`、`MSLANG_SRC_OBJECT_MS_FORMAT_H_`、`MSLANG_STDLIB_MS_STDLIB_H_`、`MSLANG_STDLIB_FMT_MS_MOD_FMT_H_`；头文件自包含，代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef），堆分配只经 `msAlloc`/`msRealloc`/`msFree`。
+- [x] `msRegisterModule`/`MsModuleDef`/`MsMethodDef` 按 09-c-api §9 静态子集落地；`struct MsModule` 为 `MS_TYPE_MODULE` GC 对象（属性读查字典、写置 AttributeError、GC 标记覆盖）；`msStdlibRegisterAll` 接入 `msNewState` 末尾，脚本可不经 import 直接 `fmt.sprintf(...)`。
+- [x] `struct MsFormatSpec` 与 `msFormatValue` 的字段集、签名、五段管线与 [28 f-string](28-fstring.md) §2 的既定约定逐字一致（fill/align/sign/alternate/zeroPad/width/precision/type 全字段，宽度按码点、`=` 符号后填充）；`struct MsStrBuf` 四件套定名与 [20 标准库：strings](20-stdlib-strings.md) 一致。
+- [x] Go 前端实现 §4 语法全表：旗标映射（含 Go 缺省右对齐的前端消化）、`%%` 不消耗实参且拒绝修饰、参数不足/多余报 ValueError、`%t`/`%q`/`%p` 脱糖、width/precision 上限 `INT32_MAX`；未列动词（含 `%g`/`%X`）报 ValueError。
+- [x] §5 类型 × 动词矩阵逐格实现：`%v` 走 `str()` 协议（实例 `__str__` 缺省 `__repr__`，不引入 `__format__`）、bool 按 0/1、`#` 进制前缀、负数 `%x` 按 `-ff` 口径、`%f` 缺省 6 位、字符串精度与宽度按码点；`fmt.sprintf("%v", x) == str(x)` 不变量成立。
+- [x] 三个模块函数语义与落点正确：`sprintf` 返回 str；`printf` 写 stdout、不追加换行、返回字节数；`fprintf` 鸭子类型调用 `write(str)` 并透传其 int 返回值；失败路径遵守「置错误 + 返回 `NULL`」约定且资源逆序释放。
+- [x] `tests/ms/stdlib/fmt/` 覆盖「测试方案」全部清单项（含 `printf.out` 全文比对与负向用例的预期退出码 1），`python run_tests.py` 全绿，`ctest --test-dir build` 并入通过；构建产物只落在 `build/`。
 - [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过，Debug 构建（ASAN / `/RTC`）下 fmt 全部测试与回归无内存错误与泄漏（`msCloseState` 后分配计数归零，含注册期对象）。
-- [ ] 无 TBD/TODO 占位；对任务 06/10/13/17/24/37 的接口假定（码点原语、`msObjectStr`、`msNewCFunction`、属性与 GC 标记分派挂接点、import 与 Writer 协议定稿）在实现时已按对应任务文档对齐；任务 18 关于 `module.h` 归属的出入已按「设计依据」歧义 1 处理。
+- [x] 无 TBD/TODO 占位；对任务 06/10/13/17/24/37 的接口假定（码点原语、`msObjectStr`、`msNewCFunction`、属性与 GC 标记分派挂接点、import 与 Writer 协议定稿）在实现时已按对应任务文档对齐；任务 18 关于 `module.h` 归属的出入已按「设计依据」歧义 1 处理。
