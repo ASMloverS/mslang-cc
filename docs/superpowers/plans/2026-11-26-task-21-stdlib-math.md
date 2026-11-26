@@ -32,7 +32,7 @@ Run all commands from the Worktree root. Configure static Debug in `build/`, sta
 - Create: `tests/ms/stdlib/math/{module,constants,round_abs,pow_log,trig,predicates,int_funcs,gc_pressure}.ms`
 - Create: `tests/ms/stdlib/math/errors_*.ms` with `.exit` and `.err` companions
 
-- [ ] **Step 1: Add module, constants, rounding, and absolute-value fixtures**
+- [x] **Step 1: Add module, constants, rounding, and absolute-value fixtures**
 
 Use the existing global-module convention. Verify every exported name and use `type(value) == int` or `type(value) == float` for type preservation.
 
@@ -53,31 +53,31 @@ print("module ok")
 
 ```ms
 // constants.ms
-assert(math.pi > 3.14159265 && math.pi < 3.14159266)
-assert(math.e > 2.71828182 && math.e < 2.71828183)
-assert(math.isInf(math.inf) && math.inf > 1e308)
+assert(math.pi > 3.14159265 and math.pi < 3.14159266)
+assert(math.e > 2.71828182 and math.e < 2.71828183)
+assert(math.isInf(math.inf) and math.inf > 1e308)
 assert(math.inf == math.inf)
-assert(math.nan != math.nan && math.isNaN(math.nan))
+assert(math.nan != math.nan and math.isNaN(math.nan))
 print("constants ok")
 ```
 
 ```ms
 // round_abs.ms
-assert(math.floor(7) == 7 && type(math.floor(7)) == int)
-assert(math.ceil(-7) == -7 && type(math.ceil(-7)) == int)
-assert(math.trunc(0) == 0 && type(math.trunc(0)) == int)
-assert(math.floor(-2.5) == -3.0 && type(math.floor(-2.5)) == float)
+assert(math.floor(7) == 7 and type(math.floor(7)) == int)
+assert(math.ceil(-7) == -7 and type(math.ceil(-7)) == int)
+assert(math.trunc(0) == 0 and type(math.trunc(0)) == int)
+assert(math.floor(-2.5) == -3.0 and type(math.floor(-2.5)) == float)
 assert(math.floor(3.7) == 3.0)
-assert(math.ceil(-2.5) == -2.0 && math.ceil(2.1) == 3.0)
-assert(math.trunc(-2.9) == -2.0 && math.trunc(2.9) == 2.0)
-assert(math.abs(-3) == 3 && type(math.abs(-3)) == int)
-assert(math.abs(3) == 3 && math.abs(0) == 0)
-assert(math.abs(-2.5) == 2.5 && type(math.abs(-2.5)) == float)
+assert(math.ceil(-2.5) == -2.0 and math.ceil(2.1) == 3.0)
+assert(math.trunc(-2.9) == -2.0 and math.trunc(2.9) == 2.0)
+assert(math.abs(-3) == 3 and type(math.abs(-3)) == int)
+assert(math.abs(3) == 3 and math.abs(0) == 0)
+assert(math.abs(-2.5) == 2.5 and type(math.abs(-2.5)) == float)
 assert(math.abs(0.0) == 0.0)
 print("round abs ok")
 ```
 
-- [ ] **Step 2: Add pow/log, trig, predicates, integer, and GC fixtures**
+- [x] **Step 2: Add pow/log, trig, predicates, integer, and GC fixtures**
 
 Define this helper in each floating-point fixture that needs it:
 
@@ -92,17 +92,17 @@ Cover these exact successful assertions, adding the helper and a final `print("<
 ```ms
 // pow_log.ms
 assert(isClose(math.sqrt(2), 1.4142135623730951))
-assert(math.pow(2, 10) == 1024.0 && type(math.pow(2, 10)) == float)
+assert(math.pow(2, 10) == 1024.0 and type(math.pow(2, 10)) == float)
 assert(isClose(math.pow(2.0, 0.5), math.sqrt(2)))
-assert(math.pow(-8, 2) == 64.0 && math.pow(0, 0) == 1.0)
-assert(math.exp(0) == 1.0 && math.isInf(math.exp(1000.0)))
+assert(math.pow(-8, 2) == 64.0 and math.pow(0, 0) == 1.0)
+assert(math.exp(0) == 1.0 and math.isInf(math.exp(1000.0)))
 assert(isClose(math.log(math.e), 1.0))
 assert(isClose(math.log(8, 2), 3.0))
 assert(isClose(math.log2(1024), 10.0))
 assert(isClose(math.log10(1000), 3.0))
 
 // trig.ms
-assert(math.sin(0) == 0.0 && math.cos(0) == 1.0)
+assert(math.sin(0) == 0.0 and math.cos(0) == 1.0)
 assert(isClose(math.sin(math.pi / 2), 1.0))
 assert(isClose(math.tan(math.pi / 4), 1.0))
 assert(isClose(math.asin(1), math.pi / 2))
@@ -112,26 +112,26 @@ assert(isClose(math.atan2(1, 1), math.pi / 4))
 assert(math.atan2(0, 0) == 0.0)
 
 // predicates.ms
-assert(!math.isNaN(1) && !math.isInf(1) && math.isFinite(1))
-assert(!math.isNaN(1.5) && !math.isInf(1.5) && math.isFinite(1.5))
-assert(!math.isNaN(math.inf) && math.isInf(math.inf) && !math.isFinite(math.inf))
-assert(math.isInf(-math.inf) && !math.isFinite(-math.inf))
-assert(math.isNaN(math.nan) && !math.isInf(math.nan) && !math.isFinite(math.nan))
+assert(not math.isNaN(1) and not math.isInf(1) and math.isFinite(1))
+assert(not math.isNaN(1.5) and not math.isInf(1.5) and math.isFinite(1.5))
+assert(not math.isNaN(math.inf) and math.isInf(math.inf) and not math.isFinite(math.inf))
+assert(math.isInf(-math.inf) and not math.isFinite(-math.inf))
+assert(math.isNaN(math.nan) and not math.isInf(math.nan) and not math.isFinite(math.nan))
 
 // int_funcs.ms
-assert(math.gcd(12, 18) == 6 && math.gcd(-12, 18) == 6)
-assert(math.gcd(0, 5) == 5 && math.gcd(0, 0) == 0)
+assert(math.gcd(12, 18) == 6 and math.gcd(-12, 18) == 6)
+assert(math.gcd(0, 5) == 5 and math.gcd(0, 0) == 0)
 assert(math.gcd(-9223372036854775808, 2) == 2)
-assert(math.lcm(4, 6) == 12 && math.lcm(-4, 6) == 12)
-assert(math.lcm(0, 7) == 0 && math.lcm(-9223372036854775808, 0) == 0)
-assert(math.factorial(0) == 1 && math.factorial(1) == 1)
+assert(math.lcm(4, 6) == 12 and math.lcm(-4, 6) == 12)
+assert(math.lcm(0, 7) == 0 and math.lcm(-9223372036854775808, 0) == 0)
+assert(math.factorial(0) == 1 and math.factorial(1) == 1)
 assert(math.factorial(20) == 2432902008176640000)
-assert(type(math.gcd(2, 4)) == int && type(math.lcm(2, 4)) == int)
+assert(type(math.gcd(2, 4)) == int and type(math.lcm(2, 4)) == int)
 ```
 
 In `gc_pressure.ms`, run 2000 iterations that allocate results from `sqrt`, `pow`, `sin`, `gcd`, and `factorial`, then recheck constants and representative results. Do not assert timing.
 
-- [ ] **Step 3: Add one negative fixture per first failing call**
+- [x] **Step 3: Add one negative fixture per first failing call**
 
 Each script contains exactly the named call, its `.exit` contains `1`, and its `.err` contains the listed category:
 
@@ -161,7 +161,7 @@ ValueError: errors_overflow_lcm=math.lcm(9223372036854775807, 2)
 ValueError: errors_overflow_factorial=math.factorial(21)
 ```
 
-- [ ] **Step 4: Configure the isolated Debug build and verify the suite is red**
+- [x] **Step 4: Configure the isolated Debug build and verify the suite is red**
 
 Run:
 
@@ -173,7 +173,7 @@ python run_tests.py --filter "stdlib/math/*.ms"
 
 Expected: existing project builds succeed; every math positive script exits 1 because global `math` is undefined, and negative fixtures fail their expected category checks. Record the first diagnostic. Do not add a placeholder global.
 
-- [ ] **Step 5: Commit the failing acceptance fixtures**
+- [x] **Step 5: Commit the failing acceptance fixtures**
 
 ```bash
 git add tests/ms/stdlib/math
@@ -263,7 +263,7 @@ if (x < 0.0) {
   msRaiseValueError(L, "math.sqrt() domain error");
   return NULL;
 }
-if ((x == 0.0 && y < 0.0) || (x < 0.0 && y != floor(y))) {
+if ((x == 0.0 and y < 0.0) || (x < 0.0 and y != floor(y))) {
   msRaiseValueError(L, "math.pow() domain error");
   return NULL;
 }
