@@ -9,5 +9,6 @@
 #include <mslang/error.h>
 #include <mslang/gc.h>
 #include <mslang/module.h>
+#include <mslang/ctype.h>
 
 #endif  // MSLANG_INCLUDE_MSLANG_MSLANG_H_

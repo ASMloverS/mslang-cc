@@ -50,4 +50,6 @@ bool msStringEquals(const struct MsString* a, const struct MsString* b);
 // state-destruction path frees a string.
 void msStringInternRemove(struct MsHeap* heap, const struct MsString* s);
 
+struct MsObject* msStringMethod(MsState* L, struct MsString* name, bool create);
+
 #endif  // MSLANG_SRC_OBJECT_MS_STRING_H_

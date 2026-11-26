@@ -156,6 +156,9 @@ MsResult msGcMarkRoots(MsState* L) {
   if (result == MS_OK) {
     result = msGcMarkObject(&L->gc, L->builtinModules);
   }
+  if (result == MS_OK) {
+    result = msGcMarkObject(&L->gc, L->cTypes);
+  }
   for (int i = 0; result == MS_OK && i < MS_TYPE_COUNT; ++i) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)&L->heap.types[i]);
     if (result == MS_OK) {
@@ -176,6 +179,9 @@ MsResult msGcMarkRoots(MsState* L) {
   }
   for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->dictMethods); ++i) {
     result = msGcMarkValue(&L->gc, L->dictMethods[i]);
+  }
+  for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->stringMethods); ++i) {
+    result = msGcMarkValue(&L->gc, L->stringMethods[i]);
   }
   for (size_t i = 0; result == MS_OK && i < L->heap.internCap; ++i) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)L->heap.internSlots[i]);
@@ -208,7 +214,7 @@ void msGcSweep(MsState* L) {
       msObjFree(L, obj);
     } else {
       obj->header.markColor = MS_GC_WHITE;
-      liveBytes += msObjSize(obj);
+      liveBytes += msObjSize(L, obj);
       link = &obj->header.gcNext;
     }
   }

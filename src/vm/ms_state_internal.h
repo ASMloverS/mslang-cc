@@ -23,10 +23,12 @@ struct MsState {
   int globalsLen;
   int globalsCap;
   struct MsObject* builtinModules;
+  struct MsObject* cTypes;
   struct MsObject* error;
   struct MsString* initName;
   struct MsObject* listMethods[4];
   struct MsObject* dictMethods[6];
+  struct MsObject* stringMethods[11];
   MsResult errorResult;
   int64_t cKeywordCount;
 };

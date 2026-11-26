@@ -13,6 +13,7 @@
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
+#include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -165,6 +166,37 @@ static bool msBuiltinWriteInstance(MsState* L, struct MsStrBuf* buffer,
       && msBuiltinBufferAppend(L, buffer, " instance>", 10);
 }
 
+static bool msBuiltinWriteCInstance(MsState* L, struct MsStrBuf* buffer,
+    const struct MsObject* value) {
+  struct MsCType* type = msCTypeFromInstance(value);
+  if (type != NULL && type->toString != NULL) {
+    struct MsObject* text = type->toString(L, (struct MsObject*)value);
+    if (text == NULL) {
+      if (msStateErrorResult(L) == MS_OK) {
+        msRaiseRuntimeError(L, "C type toString returned no value");
+      }
+      return false;
+    }
+    if (msObjectTag(text) != MS_TYPE_STRING) {
+      msRaiseTypeError(L, "C type toString must return str");
+      return false;
+    }
+    size_t rootDepth = L->gc.rootCount;
+    if (msVmRootPush(L, text) != MS_OK) {
+      return false;
+    }
+    bool written = msBuiltinBufferAppend(L, buffer, msStringData((const struct MsString*)text),
+        msStringByteLen((const struct MsString*)text));
+    while (L->gc.rootCount > rootDepth) {
+      msVmRootPop(L);
+    }
+    return written;
+  }
+  return msBuiltinBufferAppendChar(L, buffer, '<')
+      && msBuiltinBufferAppend(L, buffer, msStringData(type->name), msStringByteLen(type->name))
+      && msBuiltinBufferAppend(L, buffer, " object>", 8);
+}
+
 static bool msBuiltinWriteValue(MsState* L, struct MsStrBuf* buffer,
     const struct MsObject* value, bool repr) {
   switch (msObjectTag(value)) {
@@ -232,6 +264,8 @@ static bool msBuiltinWriteValue(MsState* L, struct MsStrBuf* buffer,
     }
     case MS_TYPE_INSTANCE:
       return msBuiltinWriteInstance(L, buffer, value, repr);
+    case MS_TYPE_C_TYPE:
+      return msBuiltinWriteCInstance(L, buffer, value);
     default:
       return msBuiltinBufferAppendChar(L, buffer, '<')
           && msBuiltinBufferAppend(L, buffer, msTypeTagName(msObjectTag(value)),

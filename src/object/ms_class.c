@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
@@ -203,7 +204,7 @@ struct MsObject* msNewBoundMethod(MsState* L, struct MsObject* receiver, struct 
 }
 
 bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
-  if (L == NULL || obj == NULL || msObjectTag(obj) != MS_TYPE_CLASS) {
+  if (L == NULL || obj == NULL || msObjectTag(obj) != MS_TYPE_CLASS || msCTypeFromObject(L, obj) != NULL) {
     return false;
   }
   for (int i = 0; i < MS_TYPE_COUNT; ++i) {
@@ -218,6 +219,14 @@ static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, stru
     bool* bind) {
   if (bind != NULL) {
     *bind = false;
+  }
+  if (msObjectTag(obj) == MS_TYPE_C_TYPE) {
+    struct MsCType* type = msCTypeFromInstance(obj);
+    struct MsObject* value = msCTypeMethod(L, type, name);
+    if (value != NULL && bind != NULL) {
+      *bind = true;
+    }
+    return value;
   }
   if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
     struct MsInstance* instance = (struct MsInstance*)obj;
@@ -250,6 +259,9 @@ static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, stru
 }
 
 static const char* msClassObjectName(struct MsObject* obj) {
+  if (msObjectTag(obj) == MS_TYPE_C_TYPE) {
+    return msStringData(msCTypeFromInstance(obj)->name);
+  }
   if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
     return msStringData(((struct MsInstance*)obj)->klass->name);
   }
@@ -272,6 +284,9 @@ static struct MsObject* msClassContainerMethod(MsState* L, struct MsObject* obj,
   }
   if (msObjectTag(obj) == MS_TYPE_DICT) {
     return msDictMethod(L, name, create);
+  }
+  if (msObjectTag(obj) == MS_TYPE_STRING) {
+    return msStringMethod(L, name, create);
   }
   return NULL;
 }

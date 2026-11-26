@@ -3481,7 +3481,7 @@ MS_TEST(vm, targetedAllocationFailuresSetOom) {
 
 MS_TEST(vm, stateCreationOomEventuallySucceeds) {
   bool sawSuccess = false;
-  for (int64_t failAfter = 0; failAfter <= 128; ++failAfter) {
+  for (int64_t failAfter = 0; failAfter <= 512; ++failAfter) {
     msMemResetStats();
     msMemSetFailAfter(failAfter);
     MsState* L = msNewState();

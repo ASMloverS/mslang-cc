@@ -233,7 +233,7 @@ MS_TEST(gc, collectsOnlyUnreachableObjects) {
   size_t liveBytes = 0;
   for (struct MsObject* obj = L->gc.allObjects; obj != NULL; obj = obj->header.gcNext) {
     MS_ASSERT_EQ(MS_GC_WHITE, obj->header.markColor);
-    liveBytes += msObjSize(obj);
+    liveBytes += msObjSize(L, obj);
   }
   MS_ASSERT_EQ(liveBytes, after.lastLiveBytes);
   MS_ASSERT_TRUE(after.thresholdBytes == MS_GC_MIN_THRESHOLD_BYTES

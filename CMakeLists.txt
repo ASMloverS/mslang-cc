@@ -49,6 +49,7 @@ set(MSLANG_SOURCES
     src/compiler/ms_compiler.c
     src/compiler/ms_scope.c
     src/object/ms_class.c
+    src/object/ms_ctype.c
     src/object/ms_dict.c
     src/object/ms_format.c
     src/object/ms_list.c
@@ -73,7 +74,8 @@ set(MSLANG_SOURCES
     src/vm/ms_upvalue.c
     src/vm/ms_vm.c
     stdlib/ms_stdlib.c
-    stdlib/fmt/ms_mod_fmt.c)
+    stdlib/fmt/ms_mod_fmt.c
+    stdlib/strings/ms_mod_strings.c)
 add_library(mslang ${MSLANG_LIBRARY_TYPE} ${MSLANG_SOURCES})
 if(MSLANG_BUILD_SHARED)
   target_compile_definitions(mslang
