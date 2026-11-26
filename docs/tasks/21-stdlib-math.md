@@ -2,11 +2,11 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [18 C API 基础](18-c-api-foundation.md) |
+| v0.1 | ✅ | [18 C API 基础](18-c-api-foundation.md) |
 
 ## 任务目标
 
-交付 C 实现的标准库模块 `math`（`stdlib/ms_std_math.h` / `stdlib/ms_std_math.c`），完整覆盖 `docs/language/07-stdlib.md` §4 的全部条目：4 个常量（`pi`/`e`/`inf`/`nan`）与 23 个函数（取整/绝对值、幂与对数、三角函数、谓词、整数函数 gcd/lcm/factorial）。全部数值函数是 C11 `<math.h>` 对应函数的薄封装，但按 MS 语义补齐三件事：**int/float 参数的统一处理约定**、**定义域错误转为脚本错误（ValueError）而非返回 NaN**、**int 参数保持 int 结果类型**（`floor`/`ceil`/`trunc`/`abs`/`gcd`/`lcm`/`factorial`）。完成后脚本侧 `import "math"` 即可使用全部功能；本任务经 `tests/ms/stdlib/` 下的 ms 脚本独立验证，不依赖后续任何任务。
+交付 C 实现的标准库模块 `math`（`stdlib/ms_std_math.h` / `stdlib/ms_std_math.c`），完整覆盖 `docs/language/07-stdlib.md` §4 的全部条目：4 个常量（`pi`/`e`/`inf`/`nan`）与 23 个函数（取整/绝对值、幂与对数、三角函数、谓词、整数函数 gcd/lcm/factorial）。全部数值函数是 C11 `<math.h>` 对应函数的薄封装，但按 MS 语义补齐三件事：**int/float 参数的统一处理约定**、**定义域错误转为脚本错误（ValueError）而非返回 NaN**、**int 参数保持 int 结果类型**（`floor`/`ceil`/`trunc`/`abs`/`gcd`/`lcm`/`factorial`）。完成后脚本侧可通过全局 `math` 使用全部功能；完整 `import` 由任务 24 实现，本阶段沿用任务 19/20 的全局预绑定过渡约定。本任务经 `tests/ms/stdlib/math/` 下的 ms 脚本独立验证，不依赖后续任何任务。
 
 ## 设计依据
 
@@ -24,7 +24,7 @@
   - §9：`MsCFunction`/`MsMethodDef`/`MsModuleDef`/`msRegisterModule` 扩展模块注册机制。
 - `docs/language/10-c-style.md`：全部 C 接口遵循其规范（2 空格缩进、120 列行宽、K&R 括号、指针星号贴类型、`ms`/`Ms`/`MS_` 命名、include guard、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）；§5「禁止 errno 跨层传播」——本模块不读 `errno`，定义域检查全部在调用 C 库前显式完成。
 - `docs/language/11-project-layout.md` §1：`stdlib/` 目录定位；§4：脚本测试层约定。
-- 任务 18（C API 基础）提供：标准库注册入口（本文假定 `msNewState` 内统一调用各 stdlib 模块的注册函数）、`msRegisterModule`、以及注册后向模块对象写入属性的途径（本文假定为先经模块注册表取得模块对象、再以 `msSetAttr` 写入常量）。任务 18 文档尚不存在，上述接口名为本文假定命名，实现时以对应任务文档定名为准。
+- 任务 18（C API 基础）提供：标准库注册入口、`msRegisterModule`、模块注册表查询及 GC 根管理。任务 19 已建立 `msNewState` 的统一 stdlib 注册链和全局预绑定；常量经内部 `msModuleSetAttr` 在注册期写入，公共 `msSetAttr` 继续保持模块属性只读。
 
 ## 详细设计
 
@@ -54,7 +54,7 @@ MsResult msStdMathRegister(MsState* L);
 注册流程（`msStdMathRegister` 内部）：
 
 1. 以 `MsModuleDef` 注册 23 个函数：方法表 `static const MsMethodDef msStdMathMethods[]`，`{NULL, NULL, NULL}` 收尾，调用 `msRegisterModule(L, &msStdMathModuleDef)`。
-2. 取得已注册的模块对象（任务 18 提供的注册表查询接口，假定名 `msGetRegisteredModule`），逐个写入 4 个常量：`msSetAttr(L, module, "pi", msNewFloat(L, MS_MATH_PI))` 等。常量对象在写入后立即被模块持有，无需额外入根（属性写入本身是最后一次分配点之前的消费；若任务 18 的注册时序不同，按根纪律补 `msRootPush`/`msRootPop`）。
+2. 经 `msModuleFind` 取得已注册的模块对象，逐个创建常量并写入内部 `msModuleSetAttr`。模块和新建常量在跨分配调用期间入根，每次属性写入及整个注册流程结束时恢复对应根深度。
 3. 任一步失败早返回相应 `MsResult`（OOM 传播 `MS_ERROR_OOM`）。
 
 常量定义（不用 `<math.h>` 的 `M_PI`/`M_E`——二者非 C11 标准、MSVC 需额外宏开启；`INFINITY`/`NAN` 是 C11 标准宏，直接使用）：
@@ -209,7 +209,7 @@ static const MsModuleDef msStdMathModuleDef = {
 6. 三角函数组：`sin`/`cos`/`tan`/`asin`/`acos`/`atan`/`atan2`（asin/acos 定义域检查）。验证：特殊角断言（`sin(pi/2) == 1.0` 等，epsilon 比较）。
 7. 谓词组：`isNaN`/`isInf`/`isFinite`，覆盖 int/float/inf/nan 输入矩阵。验证：脚本断言。
 8. 整数函数组：`mathAbsMagnitude` + `gcd`（Euclid、非负结果、`INT64_MIN` 路径）+ `lcm`（先除后乘、溢出检查）+ `factorial`（0!、20!、负 n、n > 20）。验证：脚本断言 + 溢出负向脚本。
-9. 将 `msStdMathRegister` 挂入任务 18 的标准库启动流程（`msNewState` 或统一 `msOpenLibs` 入口），确认 `import "math"` 经内建注册表第 1 级解析命中、不可被搜索路径同名文件遮蔽。验证：冒烟脚本 `import "math"` 成功。
+9. 将 `msStdMathRegister` 挂入任务 19 建立的标准库启动流程，并预绑定全局 `math`。完整 import、内建注册表与搜索路径的优先级验证由任务 24 承担；本任务验证脚本直接调用 `math.sqrt(4)` 等全部接口。
 10. 全平台（Win/Linux/macOS）× Debug/Release 构建验证，Debug 下无 ASAN 报告；`-ffast-math` 类优化保持关闭（NaN/inf 语义依赖 IEEE 严格行为）。
 
 ## 测试方案
@@ -230,14 +230,22 @@ static const MsModuleDef msStdMathModuleDef = {
 
 覆盖点对照：23 个函数每个至少一条正向断言；每条「定义域错误」列至少一条负向用例；int/float 参数约定（bool 拒绝、float 不隐式转 int、「保持数值种类」）均有专项断言。
 
+## 本地验证与实现记录
+
+- 严格按 TDD 先建立 31 个 math 脚本用例，确认全部因模块或行为缺失而失败，再分组实现至全绿。正向用例覆盖 4 个常量、23 个函数、类型保持和 GC 压力，负向用例逐一覆盖 TypeError、ValueError 与 int64 溢出。
+- 常量注册复用内部 `msModuleSetAttr`，并保持公共模块属性只读；注册辅助在每次写入后恢复根深度。完整 diff 审查覆盖数值分支、NaN/inf、整数边界、错误传播和根栈纪律，未发现遗留 Critical/Important 问题。
+- Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**230/230 脚本**；math 聚焦测试为 **31/31**。
+- `stdlib/ms_std_math.h` 经 MSVC `/W4 /WX` 独立编译通过，构建产物检查与 `git diff --check` 通过。
+- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与 GC 压力测试不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。各包装函数没有逐一进行 OOM 故障注入。
+
 ## 验收标准
 
-- [ ] `stdlib/ms_std_math.h` / `ms_std_math.c` 存在，guard 为 `MSLANG_STDLIB_MS_STD_MATH_H_`，头文件自包含，代码风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、唯一导出符号 `msStdMathRegister`）。
-- [ ] 常量 `pi`/`e`/`inf`/`nan` 与 07-stdlib §4 的 23 个函数全部可用，脚本名逐字一致（含 `isNaN`/`isInf`/`isFinite` 小驼峰）；常量不依赖非标准的 `M_PI`/`M_E`。
-- [ ] int/float 参数约定落地：数值函数接受 int 与 float（int 提升为 double），bool/其他类型报 `TypeError`；`gcd`/`lcm`/`factorial` 只接受 int，不隐式截断 float；`floor`/`ceil`/`trunc`/`abs` 保持入参数值种类。
-- [ ] 定义域错误（`sqrt(-1)`、`log(0)`、`asin(2)`、`pow(0, -1)`、`pow(负数, 非整数)`、`factorial(负数)`、`log` 非法 base）全部在调用 C 库前显式检查并报 `ValueError`；实现不读 `errno`；`exp` 溢出返回 `inf` 而非报错。
-- [ ] `gcd`/`lcm` 基于 uint64 幅度计算，`INT64_MIN` 输入无未定义行为；`factorial(20)` 精确，`factorial(21)` 与 `lcm` 溢出按约定报错。
-- [ ] 模块经任务 18 的注册机制挂接，`import "math"` 可用且内建注册表优先级高于搜索路径；注册失败路径返回非 `MS_OK`。
-- [ ] `tests/ms/stdlib/` 下「测试方案」清单的正/负向脚本全数经 `run_tests.py` 通过；`ctest --test-dir build` 包含本层。
+- [x] `stdlib/ms_std_math.h` / `ms_std_math.c` 存在，guard 为 `MSLANG_STDLIB_MS_STD_MATH_H_`，头文件自包含，代码风格通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、唯一导出符号 `msStdMathRegister`）。
+- [x] 常量 `pi`/`e`/`inf`/`nan` 与 07-stdlib §4 的 23 个函数全部可用，脚本名逐字一致（含 `isNaN`/`isInf`/`isFinite` 小驼峰）；常量不依赖非标准的 `M_PI`/`M_E`。
+- [x] int/float 参数约定落地：数值函数接受 int 与 float（int 提升为 double），bool/其他类型报 `TypeError`；`gcd`/`lcm`/`factorial` 只接受 int，不隐式截断 float；`floor`/`ceil`/`trunc`/`abs` 保持入参数值种类。
+- [x] 定义域错误（`sqrt(-1)`、`log(0)`、`asin(2)`、`pow(0, -1)`、`pow(负数, 非整数)`、`factorial(负数)`、`log` 非法 base）全部在调用 C 库前显式检查并报 `ValueError`；实现不读 `errno`；`exp` 溢出返回 `inf` 而非报错。
+- [x] `gcd`/`lcm` 基于 uint64 幅度计算，`INT64_MIN` 输入无未定义行为；`factorial(20)` 精确，`factorial(21)` 与 `lcm` 溢出按约定报错。
+- [x] 模块经任务 18/19 的注册机制挂接并预绑定全局 `math`，注册失败路径返回非 `MS_OK`；完整 import 及内建注册表优先级由任务 24 验证。
+- [x] `tests/ms/stdlib/` 下「测试方案」清单的正/负向脚本全数经 `run_tests.py` 通过；`ctest --test-dir build` 包含本层。
 - [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过，Debug 构建无 ASAN/内存错误报告；模块自身无堆分配（分配统计只来自结果对象，由 GC/状态回收）。
-- [ ] 无 TBD/TODO 占位；与任务 18 的接口假定（注册表查询、stdlib 启动入口）在实现时已对齐。
+- [x] 无 TBD/TODO 占位；与任务 18 的接口假定（注册表查询、stdlib 启动入口）在实现时已对齐。

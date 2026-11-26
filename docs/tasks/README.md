@@ -59,7 +59,7 @@
 | ✅ | 18 | v0.1 | [C API 基础与嵌入示例](18-c-api-foundation.md) |
 | ✅ | 19 | v0.1 | [标准库：fmt](19-stdlib-fmt.md) |
 | ✅ | 20 | v0.1 | [标准库：strings](20-stdlib-strings.md) |
-| ⬜ | 21 | v0.1 | [标准库：math](21-stdlib-math.md) |
+| ✅ | 21 | v0.1 | [标准库：math](21-stdlib-math.md) |
 | ⬜ | 22 | v0.1 | [CLI 完善（REPL、-e）](22-cli-polish.md) |
 | ⬜ | 23 | v0.2 | [异常系统](23-exceptions.md) |
 | ⬜ | 24 | v0.2 | [模块系统与 import](24-modules-import.md) |

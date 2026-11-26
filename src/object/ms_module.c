@@ -36,18 +36,20 @@ static bool msModuleValidateDef(MsState* L, const MsModuleDef* def) {
   }
 }
 
-static MsResult msModuleSetAttr(MsState* L, struct MsModule* module, const char* name,
+MsResult msModuleSetAttr(MsState* L, struct MsModule* module, const char* name,
     struct MsObject* value) {
+  size_t rootDepth = L->gc.rootCount;
   struct MsString* key = msStringFromCStr(&L->heap, name);
   if (key == NULL) {
     msStateSetOom(L);
     return msStateErrorResult(L);
   }
   MsResult result = msGcRootPush(L, (struct MsObject*)key);
-  if (result != MS_OK) {
-    return result;
+  if (result == MS_OK) {
+    result = msDictSetValue(L, module->attrs, (struct MsObject*)key, value);
   }
-  return msDictSetValue(L, module->attrs, (struct MsObject*)key, value);
+  msModuleRestoreRoots(L, rootDepth);
+  return result;
 }
 
 struct MsObject* msModuleNew(MsState* L, const MsModuleDef* def) {

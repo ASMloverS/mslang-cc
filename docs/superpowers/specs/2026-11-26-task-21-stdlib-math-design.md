@@ -18,7 +18,7 @@
 
 新增 `stdlib/ms_std_math.h` 与 `stdlib/ms_std_math.c`。头文件包含 `<mslang/mslang.h>`，只声明 `MsResult msStdMathRegister(MsState* L)`；实现文件内的常量表、23 项方法表、模块定义和全部辅助函数均为 `static`。
 
-`msStdMathRegister` 先经 `msRegisterModule` 注册函数，再用 `msModuleFind` 取得模块。常量 `pi`/`e` 使用显式双精度字面量，`inf`/`nan` 使用 C11 `INFINITY`/`NAN`。每个常量由 `msNewFloat` 创建后立即经 `msSetAttr` 写入；注册期间保存并恢复根深度，任何分配或属性写入失败都恢复根并返回状态错误。最后沿用 fmt/strings 的模式把模块预绑定到全局 `math`。
+`msStdMathRegister` 先经 `msRegisterModule` 注册函数，再用 `msModuleFind` 取得模块。常量 `pi`/`e` 使用显式双精度字面量，`inf`/`nan` 使用 C11 `INFINITY`/`NAN`。每个常量由 `msNewFloat` 创建后立即经模块内部注册辅助 `msModuleSetAttr` 写入；公共 `msSetAttr` 继续拒绝脚本修改只读模块。注册期间保存并恢复根深度，任何分配或属性写入失败都恢复根并返回状态错误。最后沿用 fmt/strings 的模式把模块预绑定到全局 `math`。
 
 `stdlib/ms_stdlib.c` 将 math 接到 fmt、strings 之后，`CMakeLists.txt` 把新实现加入静态库、共享库及内部测试库共用的 `MSLANG_SOURCES`。
 
