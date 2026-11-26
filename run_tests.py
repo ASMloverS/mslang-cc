@@ -58,10 +58,19 @@ def companion_lines(script: Path, suffix: str) -> list[str]:
 
 def test_command(mslang: Path, script: Path) -> list[str]:
     """Builds the command for a script, eval, or REPL fixture."""
-    if script.with_suffix(".cliargs").is_file():
+    cliargs = script.with_suffix(".cliargs")
+    if cliargs.is_file():
         command = [str(mslang)]
-        for line in companion_lines(script, ".cliargs"):
-            command.extend(shlex.split(line))
+        for line_number, line in enumerate(
+            companion_lines(script, ".cliargs"),
+            start=1,
+        ):
+            try:
+                command.extend(shlex.split(line))
+            except ValueError as error:
+                raise ValueError(
+                    f"{cliargs}:{line_number}: {error}"
+                ) from error
         return command
     if script.with_suffix(".stdin").is_file():
         return [str(mslang)]
@@ -69,28 +78,31 @@ def test_command(mslang: Path, script: Path) -> list[str]:
 
 
 def fixture_environment(
-    script: Path,
+    companion: Path,
+    lines: list[str],
     temporary_dir: Path | None,
 ) -> dict[str, str]:
-    """Returns only the environment overrides declared by the fixture."""
+    """Parses fixture environment overrides with companion diagnostics."""
     overrides: dict[str, str] = {}
-    for line in companion_lines(script, ".env"):
+    for line_number, line in enumerate(lines, start=1):
         if not line:
             continue
-        key, value = line.split("=", maxsplit=1)
+        key, separator, value = line.partition("=")
+        if not separator or not key:
+            raise ValueError(
+                f"{companion}:{line_number}: expected KEY=VALUE"
+            )
         if temporary_dir is not None:
             value = value.replace("{tmp}", str(temporary_dir))
         overrides[key] = value
     return overrides
 
 
-def test_environment(
-    script: Path,
-    temporary_dir: Path | None,
-) -> dict[str, str]:
-    """Merges fixture environment overrides into the inherited environment."""
+def test_environment(overrides: dict[str, str]) -> dict[str, str]:
+    """Merges fixture overrides into a safely isolated environment."""
     environment = os.environ.copy()
-    environment.update(fixture_environment(script, temporary_dir))
+    environment["MSLANG_HISTORY"] = ""
+    environment.update(overrides)
     return environment
 
 
@@ -151,7 +163,10 @@ def validate_result(
 def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
     """Runs one fixture and returns its pass status and failure details."""
     expected_exit = expected_exit_code(script)
-    command = test_command(mslang, script)
+    try:
+        command = test_command(mslang, script)
+    except ValueError as error:
+        return False, str(error)
     stdin_companion = script.with_suffix(".stdin")
     input_data = (
         stdin_companion.read_text(encoding="utf-8")
@@ -159,8 +174,10 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
         else None
     )
     failures: list[str] = []
+    environment_companion = script.with_suffix(".env")
+    environment_lines = companion_lines(script, ".env")
     uses_temporary_dir = any(
-        "{tmp}" in line for line in companion_lines(script, ".env")
+        "{tmp}" in line for line in environment_lines
     )
     temporary_context = (
         tempfile.TemporaryDirectory(dir=REPO_ROOT / "build")
@@ -169,8 +186,15 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
     )
     with temporary_context as temp_dir:
         temporary_dir = Path(temp_dir) if temp_dir is not None else None
-        overrides = fixture_environment(script, temporary_dir)
-        environment = test_environment(script, temporary_dir)
+        try:
+            overrides = fixture_environment(
+                environment_companion,
+                environment_lines,
+                temporary_dir,
+            )
+        except ValueError as error:
+            return False, str(error)
+        environment = test_environment(overrides)
         history_setting = overrides.get("MSLANG_HISTORY")
         temp_text = str(temporary_dir) if temporary_dir is not None else None
         default_history = (
