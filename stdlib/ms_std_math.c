@@ -113,6 +113,104 @@ static MsObject* msStdMathAbs(MsState* L, int64_t argc, MsObject** argv) {
   return msNewFloat(L, fabs(value));
 }
 
+static MsObject* msStdMathUnary(MsState* L, int64_t argc, MsObject** argv, const char* name,
+    double (*operation)(double)) {
+  if (!mathCheckArity(L, argc, argv, 1, name)) {
+    return NULL;
+  }
+  double value;
+  if (!mathArgAsDouble(L, argv[0], &value)) {
+    return NULL;
+  }
+  return msNewFloat(L, operation(value));
+}
+
+static MsObject* msStdMathExp(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathUnary(L, argc, argv, "exp", exp);
+}
+
+static MsObject* msStdMathSqrt(MsState* L, int64_t argc, MsObject** argv) {
+  if (!mathCheckArity(L, argc, argv, 1, "sqrt")) {
+    return NULL;
+  }
+  double value;
+  if (!mathArgAsDouble(L, argv[0], &value)) {
+    return NULL;
+  }
+  if (value < 0.0) {
+    msRaiseValueError(L, "math.sqrt() domain error");
+    return NULL;
+  }
+  return msNewFloat(L, sqrt(value));
+}
+
+static MsObject* msStdMathPow(MsState* L, int64_t argc, MsObject** argv) {
+  if (!mathCheckArity(L, argc, argv, 2, "pow")) {
+    return NULL;
+  }
+  double base;
+  double exponent;
+  if (!mathArgAsDouble(L, argv[0], &base) || !mathArgAsDouble(L, argv[1], &exponent)) {
+    return NULL;
+  }
+  if ((base == 0.0 && exponent < 0.0) || (base < 0.0 && exponent != floor(exponent))) {
+    msRaiseValueError(L, "math.pow() domain error");
+    return NULL;
+  }
+  return msNewFloat(L, pow(base, exponent));
+}
+
+static MsObject* msStdMathLog(MsState* L, int64_t argc, MsObject** argv) {
+  if ((argc != 1 && argc != 2) || argv == NULL) {
+    msRaiseTypeError(L, "math.log() requires one or two arguments");
+    return NULL;
+  }
+  double value;
+  if (!mathArgAsDouble(L, argv[0], &value)) {
+    return NULL;
+  }
+  if (value <= 0.0) {
+    msRaiseValueError(L, "math.log() domain error");
+    return NULL;
+  }
+  if (argc == 1) {
+    return msNewFloat(L, log(value));
+  }
+  double base;
+  if (!mathArgAsDouble(L, argv[1], &base)) {
+    return NULL;
+  }
+  if (base <= 0.0 || base == 1.0) {
+    msRaiseValueError(L, "math.log() invalid base");
+    return NULL;
+  }
+  return msNewFloat(L, log(value) / log(base));
+}
+
+static MsObject* msStdMathLogUnary(MsState* L, int64_t argc, MsObject** argv, const char* name,
+    double (*operation)(double)) {
+  if (!mathCheckArity(L, argc, argv, 1, name)) {
+    return NULL;
+  }
+  double value;
+  if (!mathArgAsDouble(L, argv[0], &value)) {
+    return NULL;
+  }
+  if (value <= 0.0) {
+    msRaiseValueError(L, "math.%s() domain error", name);
+    return NULL;
+  }
+  return msNewFloat(L, operation(value));
+}
+
+static MsObject* msStdMathLog2(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathLogUnary(L, argc, argv, "log2", log2);
+}
+
+static MsObject* msStdMathLog10(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathLogUnary(L, argc, argv, "log10", log10);
+}
+
 static MsObject* msStdMathPredicate(MsState* L, int64_t argc, MsObject** argv, const char* name, int kind) {
   if (!mathCheckArity(L, argc, argv, 1, name)) {
     return NULL;
@@ -140,10 +238,16 @@ static MsObject* msStdMathIsFinite(MsState* L, int64_t argc, MsObject** argv) {
 static const MsMethodDef msStdMathMethods[] = {
   {"abs", msStdMathAbs, "abs(x) -> number"},
   {"ceil", msStdMathCeil, "ceil(x) -> number"},
+  {"exp", msStdMathExp, "exp(x) -> float"},
   {"floor", msStdMathFloor, "floor(x) -> number"},
   {"isFinite", msStdMathIsFinite, "isFinite(x) -> bool"},
   {"isInf", msStdMathIsInf, "isInf(x) -> bool"},
   {"isNaN", msStdMathIsNaN, "isNaN(x) -> bool"},
+  {"log", msStdMathLog, "log(x, base) -> float"},
+  {"log10", msStdMathLog10, "log10(x) -> float"},
+  {"log2", msStdMathLog2, "log2(x) -> float"},
+  {"pow", msStdMathPow, "pow(x, y) -> float"},
+  {"sqrt", msStdMathSqrt, "sqrt(x) -> float"},
   {"trunc", msStdMathTrunc, "trunc(x) -> number"},
   {NULL, NULL, NULL},
 };

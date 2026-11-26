@@ -254,7 +254,7 @@ git commit -m "✨ feat(math): register constants and rounding functions"
 - Modify: `stdlib/ms_std_math.c`
 - Test: `tests/ms/stdlib/math/pow_log.ms` and associated errors
 
-- [ ] **Step 1: Implement sqrt, pow, and exp**
+- [x] **Step 1: Implement sqrt, pow, and exp**
 
 Extract all numeric arguments before domain checks. Use these exact guards before C calls:
 
@@ -271,11 +271,11 @@ if ((x == 0.0 and y < 0.0) || (x < 0.0 and y != floor(y))) {
 
 Box `sqrt(x)`, `pow(x, y)`, and `exp(x)` as floats. Do not inspect `errno` or reject an infinite exp result.
 
-- [ ] **Step 2: Implement log, log2, and log10**
+- [x] **Step 2: Implement log, log2, and log10**
 
 Reject `x <= 0.0`. For two-argument log, also reject `base <= 0.0 || base == 1.0`; return `log(x) / log(base)`. One-argument log returns `log(x)`. Reject any other argc with TypeError. Log2/log10 require exactly one argument and use their C11 counterparts.
 
-- [ ] **Step 3: Run focused green and complete error-category tests**
+- [x] **Step 3: Run focused green and complete error-category tests**
 
 ```bash
 cmake --build build
@@ -288,7 +288,7 @@ python run_tests.py --filter "stdlib/math/errors_value_sqrt.ms"
 
 Expected: all selected tests pass with their declared error category.
 
-- [ ] **Step 4: Commit power and logarithm support**
+- [x] **Step 4: Commit power and logarithm support**
 
 ```bash
 git add stdlib/ms_std_math.c
