@@ -14,6 +14,7 @@ struct MsModule {
   struct MsDict* attrs;
 };
 
+MsResult msModuleSetAttr(MsState* L, struct MsModule* module, const char* name, struct MsObject* value);
 struct MsObject* msModuleNew(MsState* L, const MsModuleDef* def);
 struct MsObject* msModuleFind(MsState* L, const char* name);
 

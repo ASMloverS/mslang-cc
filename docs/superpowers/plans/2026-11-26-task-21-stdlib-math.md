@@ -34,7 +34,7 @@ Run all commands from the Worktree root. Configure static Debug in `build/`, sta
 
 - [x] **Step 1: Add module, constants, rounding, and absolute-value fixtures**
 
-Use the existing global-module convention. Verify every exported name and use `type(value) == int` or `type(value) == float` for type preservation.
+Use the existing global-module convention. Verify every exported name and use `type(value) == type(0)` or `type(value) == type(0.0)` for type preservation.
 
 ```ms
 // module.ms
@@ -63,16 +63,16 @@ print("constants ok")
 
 ```ms
 // round_abs.ms
-assert(math.floor(7) == 7 and type(math.floor(7)) == int)
-assert(math.ceil(-7) == -7 and type(math.ceil(-7)) == int)
-assert(math.trunc(0) == 0 and type(math.trunc(0)) == int)
-assert(math.floor(-2.5) == -3.0 and type(math.floor(-2.5)) == float)
+assert(math.floor(7) == 7 and type(math.floor(7)) == type(0))
+assert(math.ceil(-7) == -7 and type(math.ceil(-7)) == type(0))
+assert(math.trunc(0) == 0 and type(math.trunc(0)) == type(0))
+assert(math.floor(-2.5) == -3.0 and type(math.floor(-2.5)) == type(0.0))
 assert(math.floor(3.7) == 3.0)
 assert(math.ceil(-2.5) == -2.0 and math.ceil(2.1) == 3.0)
 assert(math.trunc(-2.9) == -2.0 and math.trunc(2.9) == 2.0)
-assert(math.abs(-3) == 3 and type(math.abs(-3)) == int)
+assert(math.abs(-3) == 3 and type(math.abs(-3)) == type(0))
 assert(math.abs(3) == 3 and math.abs(0) == 0)
-assert(math.abs(-2.5) == 2.5 and type(math.abs(-2.5)) == float)
+assert(math.abs(-2.5) == 2.5 and type(math.abs(-2.5)) == type(0.0))
 assert(math.abs(0.0) == 0.0)
 print("round abs ok")
 ```
@@ -92,7 +92,7 @@ Cover these exact successful assertions, adding the helper and a final `print("<
 ```ms
 // pow_log.ms
 assert(isClose(math.sqrt(2), 1.4142135623730951))
-assert(math.pow(2, 10) == 1024.0 and type(math.pow(2, 10)) == float)
+assert(math.pow(2, 10) == 1024.0 and type(math.pow(2, 10)) == type(0.0))
 assert(isClose(math.pow(2.0, 0.5), math.sqrt(2)))
 assert(math.pow(-8, 2) == 64.0 and math.pow(0, 0) == 1.0)
 assert(math.exp(0) == 1.0 and math.isInf(math.exp(1000.0)))
@@ -126,7 +126,7 @@ assert(math.lcm(4, 6) == 12 and math.lcm(-4, 6) == 12)
 assert(math.lcm(0, 7) == 0 and math.lcm(-9223372036854775808, 0) == 0)
 assert(math.factorial(0) == 1 and math.factorial(1) == 1)
 assert(math.factorial(20) == 2432902008176640000)
-assert(type(math.gcd(2, 4)) == int and type(math.lcm(2, 4)) == int)
+assert(type(math.gcd(2, 4)) == type(0) and type(math.lcm(2, 4)) == type(0))
 ```
 
 In `gc_pressure.ms`, run 2000 iterations that allocate results from `sqrt`, `pow`, `sin`, `gcd`, and `factorial`, then recheck constants and representative results. Do not assert timing.
@@ -187,7 +187,7 @@ git commit -m "✅ test(math): add task 21 acceptance fixtures"
 - Modify: `stdlib/ms_stdlib.c`, `CMakeLists.txt`
 - Test: `tests/ms/stdlib/math/{module,constants,round_abs}.ms`, type errors
 
-- [ ] **Step 1: Add the self-contained public registration header**
+- [x] **Step 1: Add the self-contained public registration header**
 
 ```c
 #ifndef MSLANG_STDLIB_MS_STD_MATH_H_
@@ -200,7 +200,7 @@ MsResult msStdMathRegister(MsState* L);
 #endif  // MSLANG_STDLIB_MS_STD_MATH_H_
 ```
 
-- [ ] **Step 2: Implement shared argument helpers and registration**
+- [x] **Step 2: Implement shared argument helpers and registration**
 
 Use `msTypeOf`, `msAsInt`, and `msAsFloat`; reject every tag except the exact accepted numeric tags. Return `false` after `msRaiseTypeError`. For registration, call `msRegisterModule`, find the module with `msModuleFind`, root it, create and root each constant before `msSetAttr`, bind global `math`, then restore the saved root depth on every exit. Use these exact constants:
 
@@ -223,11 +223,11 @@ static const struct MsMathConstDef msStdMathConsts[] = {
 
 The module definition is `{ "math", "mathematical functions and constants", msStdMathMethods }`. Register only implemented methods at this stage, add the source to `MSLANG_SOURCES`, and call `msStdMathRegister` after `msStringsRegister` while propagating non-`MS_OK` results.
 
-- [ ] **Step 3: Implement floor, ceil, trunc, and abs**
+- [x] **Step 3: Implement floor, ceil, trunc, and abs**
 
 For each rounding function, require exactly one argument and a non-NULL argv. Return `argv[0]` for int input; otherwise call the matching C11 function and box with `msNewFloat`. For int abs, reject `INT64_MIN` with `msRaiseValueError(L, "math.abs() result overflows int64")`; negate only other negative values. Float abs calls `fabs`.
 
-- [ ] **Step 4: Build and run focused green/regression tests**
+- [x] **Step 4: Build and run focused green/regression tests**
 
 ```bash
 cmake --build build
@@ -241,7 +241,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: focused fixtures pass; remaining positive math fixtures stay red only for missing functions; all existing CTests pass.
 
-- [ ] **Step 5: Commit module registration and numeric basics**
+- [x] **Step 5: Commit module registration and numeric basics**
 
 ```bash
 git add CMakeLists.txt stdlib tests/ms/stdlib/math
