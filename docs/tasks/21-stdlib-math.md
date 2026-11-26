@@ -237,6 +237,7 @@ static const MsModuleDef msStdMathModuleDef = {
 - Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**230/230 脚本**；math 聚焦测试为 **31/31**。
 - `stdlib/ms_std_math.h` 经 MSVC `/W4 /WX` 独立编译通过，构建产物检查与 `git diff --check` 通过。
 - 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与 GC 压力测试不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。各包装函数没有逐一进行 OOM 故障注入。
+- 开发分支以 `🔧 chore(math): merge task 21` 非快进合并回 `main`；合并后 Windows MSVC Debug 复测为 **18/18 CTests**、**230/230 脚本**，产物与 diff 检查通过，随后删除任务分支和 Worktree。
 
 ## 验收标准
 

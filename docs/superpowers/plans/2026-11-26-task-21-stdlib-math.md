@@ -436,7 +436,7 @@ git add docs/tasks docs/superpowers/plans/2026-11-26-task-21-stdlib-math.md
 git commit -m "📝 docs(math): complete task 21"
 ```
 
-- [ ] **Step 5: Merge and clean up after verification**
+- [x] **Step 5: Merge and clean up after verification**
 
 From the main Worktree, confirm it is clean, merge `task-21-stdlib-math` with a non-fast-forward merge commit named `🔧 chore(math): merge task 21`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
 
@@ -448,3 +448,4 @@ From the main Worktree, confirm it is clean, merge `task-21-stdlib-math` with a 
 - Windows x64 MSVC 14.38.33130 results: static Debug (`/RTC1`), static Release, and shared Debug each built successfully with **18/18 CTests** and **230/230 scripts**. The focused math suite passed **31/31**.
 - The new header passed standalone MSVC `/W4 /WX` compilation. `python tools/check_build_artifacts.py .` found no artifacts outside `build/`, and `git diff --check` passed.
 - Linux, macOS, and ASAN were not verified on this machine. Individual wrappers do not all have OOM fault-injection coverage; this is a residual test limitation, not a claimed verification result.
+- The branch was merged into `main` with `🔧 chore(math): merge task 21`. Post-merge Windows MSVC Debug verification passed **18/18 CTests** and **230/230 scripts**, followed by successful artifact and diff checks. The task branch and Worktree were removed after verification.
