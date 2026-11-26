@@ -14,3 +14,15 @@ print(
 "b": 2,
 },
 ]
+func printPair() {
+    print("first")
+    print("second")
+}
+printPair()
+[
+1, // list comment
+2,
+]
+print( // call comment
+"commented call"
+)

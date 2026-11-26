@@ -29,10 +29,10 @@ struct MsDiagList {
 
 // Allocates the fixed-capacity entry array. chunkName must outlive the list
 // and is not copied. Returns MS_ERROR_OOM on allocation failure.
-MsResult msDiagListInit(struct MsDiagList* list, const char* chunkName);
+MS_API MsResult msDiagListInit(struct MsDiagList* list, const char* chunkName);
 
 // Frees the entry array. Does not free chunkName.
-void msDiagListDestroy(struct MsDiagList* list);
+MS_API void msDiagListDestroy(struct MsDiagList* list);
 
 // Appends one diagnostic with a printf-style formatted message. Returns
 // false without recording when the list is full (count == MS_DIAG_MAX_COUNT);
@@ -41,7 +41,7 @@ bool msDiagReport(struct MsDiagList* list, uint32_t line, uint32_t column, uint3
 
 bool msDiagListIsFull(const struct MsDiagList* list);
 
-size_t msDiagListCount(const struct MsDiagList* list);
+MS_API size_t msDiagListCount(const struct MsDiagList* list);
 
 // Returns the index-th entry. index >= count is a programming error
 // (MS_ASSERT in debug, NULL in release).

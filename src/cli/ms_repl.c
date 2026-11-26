@@ -13,12 +13,13 @@
 #include "lexer/ms_lexer.h"
 #include "platform/ms_terminal.h"
 
-MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
+MS_API MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
     const char* chunkName, uint32_t flags);
 
 enum {
   MS_REPL_EXIT_OK = 0,
-  MS_REPL_EXIT_OOM = 3
+  MS_REPL_EXIT_OOM = 3,
+  MS_REPL_EXIT_IO = 74
 };
 
 static int msReplOom(void) {
@@ -53,25 +54,29 @@ static MsResult msReplAppend(struct MsRepl* repl, const char* data, size_t len) 
   return MS_OK;
 }
 
-static MsResult msReplReadLine(struct MsRepl* repl, bool* outEof) {
+static int msReplReadLine(struct MsRepl* repl, bool* outEof) {
   char chunk[4096];
   *outEof = false;
   while (fgets(chunk, sizeof(chunk), repl->in) != NULL) {
     size_t len = strlen(chunk);
     MsResult result = msReplAppend(repl, chunk, len);
     if (result != MS_OK) {
-      return result;
+      return MS_REPL_EXIT_OOM;
     }
     if (strchr(chunk, '\n') != NULL) {
-      return MS_OK;
+      return MS_REPL_EXIT_OK;
     }
     if (feof(repl->in)) {
       *outEof = true;
-      return MS_OK;
+      return MS_REPL_EXIT_OK;
     }
   }
+  if (ferror(repl->in) || !feof(repl->in)) {
+    fprintf(stderr, "mslang: input I/O error\n");
+    return MS_REPL_EXIT_IO;
+  }
   *outEof = true;
-  return MS_OK;
+  return MS_REPL_EXIT_OK;
 }
 
 static MsResult msReplInputComplete(const char* source, size_t len, bool* outComplete) {
@@ -171,10 +176,14 @@ int msReplRun(struct MsRepl* repl) {
     }
 
     bool eof = false;
-    MsResult result = msReplReadLine(repl, &eof);
-    if (result == MS_ERROR_OOM) {
+    int readResult = msReplReadLine(repl, &eof);
+    if (readResult == MS_REPL_EXIT_OOM) {
       return msReplOom();
     }
+    if (readResult != MS_REPL_EXIT_OK) {
+      return readResult;
+    }
+    MsResult result = MS_OK;
     if (repl->bufferLen == 0) {
       if (eof) {
         break;
@@ -190,9 +199,6 @@ int msReplRun(struct MsRepl* repl) {
       }
     }
     if (!complete) {
-      if (repl->buffer[repl->bufferLen - 1] == '\n') {
-        repl->buffer[repl->bufferLen - 1] = ' ';
-      }
       continue;
     }
 

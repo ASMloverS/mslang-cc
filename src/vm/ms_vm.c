@@ -1020,7 +1020,8 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
   return MS_OK;
 }
 
-static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, const struct MsCallFrame* frame) {
+static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, int frameIndex) {
+  const struct MsCallFrame* frame = &co->frames[frameIndex];
   if (!msVmCanPop(co, frame)) {
     return msVmErrorAt(L, frame, "evaluation stack underflow");
   }
@@ -1032,8 +1033,9 @@ static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, const struct M
 
   struct MsString* name = msStringFromCStr(&L->heap, "_");
   if (name == NULL) {
+    msStateSetOom(L);
     --co->stackTop;
-    return msVmPropagatedErrorAt(L, frame);
+    return MS_ERROR_OOM;
   }
   MsResult result = msVmRootPush(L, (struct MsObject*)name);
   if (result != MS_OK) {
@@ -1041,6 +1043,7 @@ static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, const struct M
     return msVmPropagatedErrorAt(L, frame);
   }
   struct MsObject* text = msObjectStr(L, value);
+  frame = &co->frames[frameIndex];
   if (text == NULL) {
     msVmRootPop(L);
     --co->stackTop;
@@ -1874,9 +1877,12 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         result = msVmPropagatedErrorAt(L, frame);
         break;
       }
-      case MS_OP_PRINT_EXPR:
-        result = msVmPrintExpr(L, co, frame);
+      case MS_OP_PRINT_EXPR: {
+        int frameIndex = co->frameCount - 1;
+        result = msVmPrintExpr(L, co, frameIndex);
+        frame = &co->frames[frameIndex];
         break;
+      }
       case MS_OP_RETURN: {
         if (!msVmCanPop(co, frame)) {
           result = msVmErrorAt(L, frame, "evaluation stack underflow");

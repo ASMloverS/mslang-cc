@@ -1,4 +1,16 @@
 1 +
 unknown_name
+func descend(n) {
+    if n == 0 {
+        return 0
+    }
+    return descend(n - 1) + 1
+}
+class BadStr {
+    func __str__(self) {
+        return descend(512)
+    }
+}
+BadStr()
 print("recovered")
 42

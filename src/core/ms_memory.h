@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <mslang/version.h>
+
 // MSVC C mode (-std:c11) does not provide max_align_t in <stddef.h>; define
 // an equivalent whose alignment matches the strictest fundamental type.
 #if defined(_MSC_VER) && !defined(__clang__) && !defined(__cplusplus)
@@ -23,10 +25,10 @@ void* msAlloc(size_t size);
 // Resizes ptr to newSize bytes. ptr may be NULL (equivalent to msAlloc).
 // On failure returns NULL and leaves the original block untouched.
 // newSize must be > 0; use msFree to release.
-void* msRealloc(void* ptr, size_t newSize);
+MS_API void* msRealloc(void* ptr, size_t newSize);
 
 // Frees a block from msAlloc/msRealloc. NULL is a no-op.
-void msFree(void* ptr);
+MS_API void msFree(void* ptr);
 
 // Allocation statistics. totalAllocatedBytes counts payload bytes ever
 // allocated, including the growth delta of growing msRealloc calls.

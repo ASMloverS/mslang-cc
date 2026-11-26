@@ -400,6 +400,10 @@ static struct MsAst* parseCall(struct MsParser* p, bool canAssign) {
       break;
     }
   }
+  if (parserCheck(p, MS_TOKEN_SEMICOLON) && p->current.length == 0
+      && msLexerPeek(p->lexer) == MS_TOKEN_RIGHT_PAREN) {
+    parserAdvance(p);
+  }
   parserConsume(p, MS_TOKEN_RIGHT_PAREN, "expected ')' after arguments, got %s",
       msTokenTypeName(p->current.type));
   return node;

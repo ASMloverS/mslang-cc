@@ -35,7 +35,7 @@ struct MsState {
 };
 
 MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName);
-MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
+MS_API MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
     const char* chunkName, uint32_t flags);
 struct MsObject* msStateGetGlobal(MsState* L, const struct MsString* name);
 MsResult msStateSetGlobal(MsState* L, const struct MsString* name, struct MsObject* value);
