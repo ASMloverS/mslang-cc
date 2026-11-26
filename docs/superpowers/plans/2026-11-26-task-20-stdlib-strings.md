@@ -424,7 +424,7 @@ git add docs/tasks docs/superpowers/plans/2026-11-26-task-20-stdlib-strings.md
 git commit -m "📝 docs(strings): complete task 20"
 ```
 
-- [ ] **Step 5: Merge and clean up after verification**
+- [x] **Step 5: Merge and clean up after verification**
 
 From the main Worktree, confirm it is clean, merge `task-20-stdlib-strings` with a non-fast-forward merge commit named `🔧 chore(strings): merge task 20`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
 
@@ -436,3 +436,4 @@ From the main Worktree, confirm it is clean, merge `task-20-stdlib-strings` with
 - Final Windows x64 MSVC 14.38.33130 results: static Debug (`/RTC1`), static Release, and shared Debug each configured and built successfully, with **18/18 CTests** and **199/199 scripts** in every configuration. The focused strings suite passed **29/29**.
 - Four changed/new headers passed standalone MSVC `/W4 /WX` compilation probes. Generated tables matched byte-for-byte, `python tools/check_build_artifacts.py .` found no artifacts outside `build/`, and `git diff --check` passed.
 - Linux, macOS, and ASAN were not verified on this machine. Individual wrappers do not all have OOM fault-injection coverage; this is a residual test limitation, not a claimed verification result.
+- The branch was merged into `main` with `🔧 chore(strings): merge task 20`. Post-merge Windows MSVC Debug verification passed **18/18 CTests** and **199/199 scripts**, followed by successful artifact and diff checks. The task branch and Worktree were removed after verification.
