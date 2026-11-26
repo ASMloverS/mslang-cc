@@ -2,10 +2,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <mslang/error.h>
 
+#include "core/ms_memory.h"
 #include "gc/ms_gc.h"
+#include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_str_op.h"
 #include "object/ms_string.h"
@@ -67,7 +70,213 @@ static struct MsObject* stringsTitle(MsState* L, int64_t argc, struct MsObject**
   return stringsCase(L, argc, argv, "title", 2);
 }
 
+static bool stringsBinaryStrings(MsState* L, int64_t argc, struct MsObject** argv, const char* name,
+    const struct MsString** text, const struct MsString** part) {
+  if (argc != 2 || argv == NULL || argv[0] == NULL || argv[1] == NULL
+      || msObjectTag(argv[0]) != MS_TYPE_STRING || msObjectTag(argv[1]) != MS_TYPE_STRING) {
+    msRaiseTypeError(L, "strings.%s() requires exactly two str arguments", name);
+    return false;
+  }
+  *text = (const struct MsString*)argv[0];
+  *part = (const struct MsString*)argv[1];
+  return true;
+}
+
+static struct MsObject* stringsContains(MsState* L, int64_t argc, struct MsObject** argv) {
+  const struct MsString* text = NULL;
+  const struct MsString* part = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, "contains", &text, &part)) {
+    return NULL;
+  }
+  bool found = msStrOpIndex(msStringData(text), msStringByteLen(text),
+      msStringData(part), msStringByteLen(part)) >= 0;
+  return msNewBool(L, found);
+}
+
+static struct MsObject* stringsHasPrefix(MsState* L, int64_t argc, struct MsObject** argv) {
+  const struct MsString* text = NULL;
+  const struct MsString* part = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, "hasPrefix", &text, &part)) {
+    return NULL;
+  }
+  size_t textLen = msStringByteLen(text);
+  size_t partLen = msStringByteLen(part);
+  bool found = partLen <= textLen && memcmp(msStringData(text), msStringData(part), partLen) == 0;
+  return msNewBool(L, found);
+}
+
+static struct MsObject* stringsHasSuffix(MsState* L, int64_t argc, struct MsObject** argv) {
+  const struct MsString* text = NULL;
+  const struct MsString* part = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, "hasSuffix", &text, &part)) {
+    return NULL;
+  }
+  size_t textLen = msStringByteLen(text);
+  size_t partLen = msStringByteLen(part);
+  bool found = partLen <= textLen
+      && memcmp(msStringData(text) + textLen - partLen, msStringData(part), partLen) == 0;
+  return msNewBool(L, found);
+}
+
+static struct MsObject* stringsIndex(MsState* L, int64_t argc, struct MsObject** argv,
+    const char* name, bool last) {
+  const struct MsString* text = NULL;
+  const struct MsString* part = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, name, &text, &part)) {
+    return NULL;
+  }
+  const char* textData = msStringData(text);
+  size_t textLen = msStringByteLen(text);
+  size_t partLen = msStringByteLen(part);
+  int64_t byteOffset = last
+      ? msStrOpLastIndex(textData, textLen, msStringData(part), partLen)
+      : msStrOpIndex(textData, textLen, msStringData(part), partLen);
+  if (byteOffset < 0) {
+    return msNewInt(L, -1);
+  }
+  if (last && partLen == 0) {
+    return msNewInt(L, (int64_t)msUtf8RuneCount(textData, textLen));
+  }
+  return msNewInt(L, (int64_t)msUtf8ByteToRuneIndex(textData, textLen, (size_t)byteOffset));
+}
+
+static struct MsObject* stringsIndexOf(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsIndex(L, argc, argv, "indexOf", false);
+}
+
+static struct MsObject* stringsLastIndexOf(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsIndex(L, argc, argv, "lastIndexOf", true);
+}
+
+static struct MsObject* stringsCount(MsState* L, int64_t argc, struct MsObject** argv) {
+  const struct MsString* text = NULL;
+  const struct MsString* part = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, "count", &text, &part)) {
+    return NULL;
+  }
+  size_t count = msStrOpCount(msStringData(text), msStringByteLen(text),
+      msStringData(part), msStringByteLen(part));
+  if (count > INT64_MAX) {
+    msStateSetOom(L);
+    return NULL;
+  }
+  return msNewInt(L, (int64_t)count);
+}
+
+static struct MsObject* stringsListFromSlices(MsState* L, const struct MsStrSlice* slices,
+    size_t count) {
+  if (count > INT64_MAX) {
+    msStateSetOom(L);
+    return NULL;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* result = msNewList(L, (int64_t)count);
+  if (result == NULL) {
+    return NULL;
+  }
+  if (msGcRootPush(L, result) != MS_OK) {
+    result = NULL;
+  }
+  for (size_t i = 0; result != NULL && i < count; ++i) {
+    struct MsObject* item = msNewStringN(L, slices[i].data, slices[i].len);
+    if (item == NULL || msGcRootPush(L, item) != MS_OK) {
+      result = NULL;
+      break;
+    }
+    if (msListAppendValue(L, (struct MsList*)result, item) != MS_OK) {
+      result = NULL;
+    }
+    msGcRootPop(L);
+  }
+  while (L->gc.rootCount > rootDepth) {
+    msGcRootPop(L);
+  }
+  return result;
+}
+
+static struct MsObject* stringsSplitCommon(MsState* L, int64_t argc, struct MsObject** argv,
+    const char* name, bool limited, bool fields) {
+  int64_t expected = fields ? 1 : (limited ? 3 : 2);
+  if (argc != expected || argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_STRING
+      || (!fields && (argv[1] == NULL || msObjectTag(argv[1]) != MS_TYPE_STRING))
+      || (limited && (argv[2] == NULL || msObjectTag(argv[2]) != MS_TYPE_INT))) {
+    msRaiseTypeError(L, "strings.%s() received invalid arguments", name);
+    return NULL;
+  }
+  const struct MsString* text = (const struct MsString*)argv[0];
+  const char* sep = fields ? NULL : msStringData((const struct MsString*)argv[1]);
+  size_t sepLen = fields ? 0 : msStringByteLen((const struct MsString*)argv[1]);
+  int64_t maxPieces = limited ? msIntWordValue(argv[2]) : -1;
+  struct MsStrSlice* slices = NULL;
+  size_t count = 0;
+  MsResult status = fields
+      ? msStrOpFields(msStringData(text), msStringByteLen(text), &slices, &count)
+      : msStrOpSplit(msStringData(text), msStringByteLen(text), sep, sepLen, maxPieces, &slices, &count);
+  if (!stringsMapStatus(L, status)) {
+    msFree(slices);
+    return NULL;
+  }
+  struct MsObject* result = stringsListFromSlices(L, slices, count);
+  msFree(slices);
+  return result;
+}
+
+static struct MsObject* stringsSplit(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsSplitCommon(L, argc, argv, "split", false, false);
+}
+
+static struct MsObject* stringsSplitN(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsSplitCommon(L, argc, argv, "splitN", true, false);
+}
+
+static struct MsObject* stringsFields(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsSplitCommon(L, argc, argv, "fields", false, true);
+}
+
+static struct MsObject* stringsJoin(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (argc != 2 || argv == NULL || argv[0] == NULL || argv[1] == NULL
+      || msObjectTag(argv[0]) != MS_TYPE_LIST || msObjectTag(argv[1]) != MS_TYPE_STRING) {
+    msRaiseTypeError(L, "strings.join() requires a list[str] and str separator");
+    return NULL;
+  }
+  const struct MsList* list = (const struct MsList*)argv[0];
+  for (int64_t i = 0; i < list->len; ++i) {
+    if (list->items[i] == NULL || msObjectTag(list->items[i]) != MS_TYPE_STRING) {
+      msRaiseTypeError(L, "strings.join() list elements must all be str");
+      return NULL;
+    }
+  }
+  const struct MsString* separator = (const struct MsString*)argv[1];
+  struct MsStrBuf buffer;
+  msStrBufInit(&buffer);
+  MsResult status = MS_OK;
+  for (int64_t i = 0; i < list->len && status == MS_OK; ++i) {
+    if (i > 0) {
+      status = msStrBufPut(&buffer, msStringData(separator), msStringByteLen(separator));
+    }
+    const struct MsString* item = (const struct MsString*)list->items[i];
+    if (status == MS_OK) {
+      status = msStrBufPut(&buffer, msStringData(item), msStringByteLen(item));
+    }
+  }
+  if (!stringsMapStatus(L, status)) {
+    msStrBufFree(&buffer);
+    return NULL;
+  }
+  return stringsBoxBuffer(L, &buffer);
+}
+
 static const MsMethodDef stringsMethods[] = {
+  {"contains", stringsContains, "contains(s, sub) -> bool"},
+  {"count", stringsCount, "count(s, sub) -> int"},
+  {"fields", stringsFields, "fields(s) -> list[str]"},
+  {"hasPrefix", stringsHasPrefix, "hasPrefix(s, prefix) -> bool"},
+  {"hasSuffix", stringsHasSuffix, "hasSuffix(s, suffix) -> bool"},
+  {"indexOf", stringsIndexOf, "indexOf(s, sub) -> int"},
+  {"join", stringsJoin, "join(xs, sep) -> str"},
+  {"lastIndexOf", stringsLastIndexOf, "lastIndexOf(s, sub) -> int"},
+  {"split", stringsSplit, "split(s, sep) -> list[str]"},
+  {"splitN", stringsSplitN, "splitN(s, sep, n) -> list[str]"},
   {"title", stringsTitle, "title(s) -> str"},
   {"toLower", stringsToLower, "toLower(s) -> str"},
   {"toUpper", stringsToUpper, "toUpper(s) -> str"},

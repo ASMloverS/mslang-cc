@@ -290,3 +290,195 @@ MsResult msStrOpTitle(const char* s, size_t len, struct MsStrBuf* out) {
   }
   return MS_OK;
 }
+
+int64_t msStrOpIndex(const char* s, size_t sLen, const char* sub, size_t subLen) {
+  if (subLen == 0) {
+    return 0;
+  }
+  if (subLen > sLen) {
+    return -1;
+  }
+  for (size_t i = 0; i <= sLen - subLen; ++i) {
+    if (s[i] == sub[0] && memcmp(s + i, sub, subLen) == 0) {
+      return (int64_t)i;
+    }
+  }
+  return -1;
+}
+
+int64_t msStrOpLastIndex(const char* s, size_t sLen, const char* sub, size_t subLen) {
+  if (subLen == 0) {
+    return (int64_t)sLen;
+  }
+  if (subLen > sLen) {
+    return -1;
+  }
+  size_t i = sLen - subLen;
+  for (;;) {
+    if (s[i] == sub[0] && memcmp(s + i, sub, subLen) == 0) {
+      return (int64_t)i;
+    }
+    if (i == 0) {
+      return -1;
+    }
+    --i;
+  }
+}
+
+size_t msStrOpCount(const char* s, size_t sLen, const char* sub, size_t subLen) {
+  if (subLen == 0) {
+    return msUtf8RuneCount(s, sLen) + 1;
+  }
+  size_t count = 0;
+  size_t offset = 0;
+  while (offset <= sLen && subLen <= sLen - offset) {
+    int64_t match = msStrOpIndex(s + offset, sLen - offset, sub, subLen);
+    if (match < 0) {
+      break;
+    }
+    ++count;
+    offset += (size_t)match + subLen;
+  }
+  return count;
+}
+
+static size_t msStrOpSplitCount(const char* s, size_t sLen, const char* sep, size_t sepLen,
+    int64_t maxPieces) {
+  if (maxPieces == 0 || (sLen == 0 && sepLen == 0)) {
+    return 0;
+  }
+  if (maxPieces == 1) {
+    return 1;
+  }
+  if (sepLen == 0) {
+    size_t runeCount = msUtf8RuneCount(s, sLen);
+    if (maxPieces < 0 || runeCount <= (size_t)maxPieces) {
+      return runeCount;
+    }
+    return (size_t)maxPieces;
+  }
+  size_t count = 1;
+  size_t offset = 0;
+  while ((maxPieces < 0 || count < (size_t)maxPieces) && offset <= sLen && sepLen <= sLen - offset) {
+    int64_t match = msStrOpIndex(s + offset, sLen - offset, sep, sepLen);
+    if (match < 0) {
+      break;
+    }
+    ++count;
+    offset += (size_t)match + sepLen;
+  }
+  return count;
+}
+
+MsResult msStrOpSplit(const char* s, size_t sLen, const char* sep, size_t sepLen,
+    int64_t maxPieces, struct MsStrSlice** out, size_t* outCount) {
+  *out = NULL;
+  *outCount = 0;
+  size_t count = msStrOpSplitCount(s, sLen, sep, sepLen, maxPieces);
+  if (count == 0) {
+    return MS_OK;
+  }
+  if (count > SIZE_MAX / sizeof(struct MsStrSlice)) {
+    return MS_ERROR_OOM;
+  }
+  struct MsStrSlice* slices = msAlloc(count * sizeof(*slices));
+  if (slices == NULL) {
+    return MS_ERROR_OOM;
+  }
+  size_t offset = 0;
+  for (size_t i = 0; i + 1 < count; ++i) {
+    size_t next = offset;
+    if (sepLen == 0) {
+      uint32_t rune = 0;
+      int consumed = msUtf8DecodeRune(s + offset, sLen - offset, &rune);
+      MS_ASSERT(consumed > 0);
+      if (consumed == 0) {
+        msFree(slices);
+        return MS_ERROR_RUNTIME;
+      }
+      next += (size_t)consumed;
+    } else {
+      int64_t match = msStrOpIndex(s + offset, sLen - offset, sep, sepLen);
+      MS_ASSERT(match >= 0);
+      if (match < 0) {
+        msFree(slices);
+        return MS_ERROR_RUNTIME;
+      }
+      next += (size_t)match + sepLen;
+    }
+    slices[i] = (struct MsStrSlice){
+      .data = s + offset,
+      .len = sepLen == 0 ? next - offset : next - offset - sepLen,
+    };
+    offset = next;
+  }
+  slices[count - 1] = (struct MsStrSlice){.data = s + offset, .len = sLen - offset};
+  *out = slices;
+  *outCount = count;
+  return MS_OK;
+}
+
+MsResult msStrOpFields(const char* s, size_t sLen, struct MsStrSlice** out, size_t* outCount) {
+  *out = NULL;
+  *outCount = 0;
+  size_t count = 0;
+  size_t offset = 0;
+  bool inField = false;
+  while (offset < sLen) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + offset, sLen - offset, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      return MS_ERROR_RUNTIME;
+    }
+    if (!msUnicodeIsSpace(rune) && !inField) {
+      ++count;
+      inField = true;
+    } else if (msUnicodeIsSpace(rune)) {
+      inField = false;
+    }
+    offset += (size_t)consumed;
+  }
+  if (count == 0) {
+    return MS_OK;
+  }
+  if (count > SIZE_MAX / sizeof(struct MsStrSlice)) {
+    return MS_ERROR_OOM;
+  }
+  struct MsStrSlice* slices = msAlloc(count * sizeof(*slices));
+  if (slices == NULL) {
+    return MS_ERROR_OOM;
+  }
+  offset = 0;
+  size_t index = 0;
+  while (offset < sLen) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + offset, sLen - offset, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      msFree(slices);
+      return MS_ERROR_RUNTIME;
+    }
+    if (msUnicodeIsSpace(rune)) {
+      offset += (size_t)consumed;
+      continue;
+    }
+    size_t start = offset;
+    while (offset < sLen) {
+      consumed = msUtf8DecodeRune(s + offset, sLen - offset, &rune);
+      MS_ASSERT(consumed > 0);
+      if (consumed == 0) {
+        msFree(slices);
+        return MS_ERROR_RUNTIME;
+      }
+      if (msUnicodeIsSpace(rune)) {
+        break;
+      }
+      offset += (size_t)consumed;
+    }
+    slices[index++] = (struct MsStrSlice){.data = s + start, .len = offset - start};
+  }
+  *out = slices;
+  *outCount = count;
+  return MS_OK;
+}

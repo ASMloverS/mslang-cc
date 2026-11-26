@@ -36,4 +36,11 @@ MsResult msStrOpToUpper(const char* s, size_t len, struct MsStrBuf* out);
 MsResult msStrOpToLower(const char* s, size_t len, struct MsStrBuf* out);
 MsResult msStrOpTitle(const char* s, size_t len, struct MsStrBuf* out);
 
+int64_t msStrOpIndex(const char* s, size_t sLen, const char* sub, size_t subLen);
+int64_t msStrOpLastIndex(const char* s, size_t sLen, const char* sub, size_t subLen);
+size_t msStrOpCount(const char* s, size_t sLen, const char* sub, size_t subLen);
+MsResult msStrOpSplit(const char* s, size_t sLen, const char* sep, size_t sepLen,
+    int64_t maxPieces, struct MsStrSlice** out, size_t* outCount);
+MsResult msStrOpFields(const char* s, size_t sLen, struct MsStrSlice** out, size_t* outCount);
+
 #endif  // MSLANG_SRC_OBJECT_MS_STR_OP_H_
