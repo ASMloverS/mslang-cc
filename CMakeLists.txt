@@ -112,8 +112,12 @@ if(MSLANG_BUILD_SHARED AND MSLANG_BUILD_TESTS)
   endif()
 endif()
 
-add_executable(mslang-cli src/cli/main.c)
+add_executable(mslang-cli
+    src/cli/main.c
+    src/cli/ms_repl.c
+    src/platform/ms_terminal.c)
 target_link_libraries(mslang-cli PRIVATE mslang)
+target_include_directories(mslang-cli PRIVATE "${PROJECT_SOURCE_DIR}/src")
 set_target_properties(mslang-cli PROPERTIES OUTPUT_NAME mslang)
 mslang_apply_warnings(mslang-cli)
 mslang_apply_asan(mslang-cli)

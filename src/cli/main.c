@@ -9,6 +9,8 @@
 #include <mslang/state.h>
 #include <mslang/version.h>
 
+#include "cli/ms_repl.h"
+
 enum {
   MS_EXIT_OK = 0,
   MS_EXIT_RUNTIME = 1,
@@ -45,7 +47,7 @@ static int cliParseOptions(int argc, char** argv, struct MsCliOptions* options) 
       .argsIndex = argc,
       .argsCount = 0,
   };
-  if (argc == 1) {
+  if (argc <= 1) {
     return 0;
   }
   if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "--help") == 0) {
@@ -182,11 +184,6 @@ int main(int argc, char** argv) {
     printUsage(stdout);
     return MS_EXIT_OK;
   }
-  if (options.mode == MS_CLI_REPL) {
-    printUsage(stderr);
-    return MS_EXIT_USAGE;
-  }
-
   if (options.mode == MS_CLI_SCRIPT) {
     FILE* file = fopen(options.source, "rb");
     if (file == NULL) {
@@ -202,6 +199,20 @@ int main(int argc, char** argv) {
     return MS_EXIT_OOM;
   }
   MsResult result = cliSetOsArgs(L, &options, argv);
+  if (result == MS_OK && options.mode == MS_CLI_REPL) {
+    struct MsReplConfig config = {
+        .prompt = ">>> ",
+        .contPrompt = "... ",
+        .historyMax = 1000,
+        .historyPath = NULL,
+    };
+    struct MsRepl repl;
+    msReplInit(&repl, L, stdin, stdout, &config);
+    int exitCode = msReplRun(&repl);
+    msReplDestroy(&repl);
+    msCloseState(L);
+    return exitCode;
+  }
   if (result == MS_OK) {
     result = options.mode == MS_CLI_EVAL
         ? msEvalStringAs(L, options.source, "<command-line>")
