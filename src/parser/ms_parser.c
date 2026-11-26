@@ -47,6 +47,15 @@ static bool parserMatch(struct MsParser* p, MsTokenType type) {
   return true;
 }
 
+static bool parserMatchAutoSemicolonBefore(struct MsParser* p, MsTokenType closing) {
+  if (!parserCheck(p, MS_TOKEN_SEMICOLON) || p->current.length != 0
+      || msLexerPeek(p->lexer) != closing) {
+    return false;
+  }
+  parserAdvance(p);
+  return true;
+}
+
 static void parserErrorAtV(struct MsParser* p, const struct MsToken* token, uint32_t code,
     const char* fmt, va_list args) {
   if (p->panicMode) {
@@ -290,6 +299,7 @@ static struct MsAst* parseLiteral(struct MsParser* p, bool canAssign) {
 static struct MsAst* parseGrouping(struct MsParser* p, bool canAssign) {
   MS_UNUSED(canAssign);
   struct MsAst* expr = parsePrecedence(p, MS_PREC_EXPR);
+  parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_PAREN);
   parserConsume(p, MS_TOKEN_RIGHT_PAREN, "expected ')' after expression, got %s",
       msTokenTypeName(p->current.type));
   return expr;
@@ -400,10 +410,7 @@ static struct MsAst* parseCall(struct MsParser* p, bool canAssign) {
       break;
     }
   }
-  if (parserCheck(p, MS_TOKEN_SEMICOLON) && p->current.length == 0
-      && msLexerPeek(p->lexer) == MS_TOKEN_RIGHT_PAREN) {
-    parserAdvance(p);
-  }
+  parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_PAREN);
   parserConsume(p, MS_TOKEN_RIGHT_PAREN, "expected ')' after arguments, got %s",
       msTokenTypeName(p->current.type));
   return node;
@@ -449,6 +456,7 @@ static struct MsAst* parseIndexOrSlice(struct MsParser* p, bool canAssign) {
       return NULL;
     }
   }
+  parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_BRACKET);
   parserConsume(p, MS_TOKEN_RIGHT_BRACKET, "expected ']' after subscript, got %s",
       msTokenTypeName(p->current.type));
   struct MsAst* node = parserNewNode(p, isSlice ? MS_AST_SLICE : MS_AST_INDEX, &bracket);
@@ -811,6 +819,7 @@ static struct MsAst* parseListOrComprehension(struct MsParser* p, bool canAssign
       }
     }
   }
+  parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_BRACKET);
   parserConsume(p, MS_TOKEN_RIGHT_BRACKET, "expected ']' after list, got %s",
       msTokenTypeName(p->current.type));
   return node;
@@ -898,6 +907,7 @@ static struct MsAst* parseBraceLiteral(struct MsParser* p, bool canAssign) {
       }
     }
   }
+  parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_BRACE);
   parserConsume(p, MS_TOKEN_RIGHT_BRACE, "expected '}' after literal, got %s",
       msTokenTypeName(p->current.type));
   return node;

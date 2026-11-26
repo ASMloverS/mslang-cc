@@ -1,5 +1,9 @@
 1 +
 unknown_name
+print(1;)
+print(1
+;
+)
 func descend(n) {
     if n == 0 {
         return 0
