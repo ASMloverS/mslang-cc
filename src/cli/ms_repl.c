@@ -140,39 +140,7 @@ static void msReplPrintError(MsState* L) {
 }
 
 static MsResult msReplEval(struct MsRepl* repl) {
-  const char* source = repl->buffer;
-  size_t len = repl->bufferLen;
-  MsResult result = msEvalSourceWithFlags(repl->L, source, len, "<repl>", MS_COMPILE_REPL);
-  if (result != MS_ERROR_SYNTAX) {
-    return result;
-  }
-  if (len > SIZE_MAX - 3) {
-    return MS_ERROR_OOM;
-  }
-
-  size_t first = 0;
-  while (first < len && isspace((unsigned char)source[first])) {
-    ++first;
-  }
-  size_t last = len;
-  while (last > first && isspace((unsigned char)source[last - 1])) {
-    --last;
-  }
-  if (first == last || source[first] != '{' || source[last - 1] != '}') {
-    return result;
-  }
-  char* wrapped = msAlloc(len + 3);
-  if (wrapped == NULL) {
-    return MS_ERROR_OOM;
-  }
-  wrapped[0] = '(';
-  memcpy(wrapped + 1, source, last);
-  wrapped[last + 1] = ')';
-  memcpy(wrapped + last + 2, source + last, len - last);
-  wrapped[len + 2] = '\0';
-  result = msEvalSourceWithFlags(repl->L, wrapped, len + 2, "<repl>", MS_COMPILE_REPL);
-  msFree(wrapped);
-  return result;
+  return msEvalSourceWithFlags(repl->L, repl->buffer, repl->bufferLen, "<repl>", MS_COMPILE_REPL);
 }
 
 void msReplInit(struct MsRepl* repl, MsState* L, FILE* in, FILE* out,
