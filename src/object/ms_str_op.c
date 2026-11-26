@@ -482,3 +482,163 @@ MsResult msStrOpFields(const char* s, size_t sLen, struct MsStrSlice** out, size
   *outCount = count;
   return MS_OK;
 }
+
+MsResult msStrOpReplace(const char* s, size_t sLen, const char* oldS, size_t oldLen,
+    const char* newS, size_t newLen, int64_t n, struct MsStrBuf* out) {
+  if (n == 0) {
+    return msStrBufPut(out, s, sLen);
+  }
+  if (oldLen == 0) {
+    size_t offset = 0;
+    int64_t replacements = 0;
+    while ((n < 0 || replacements < n) && offset <= sLen) {
+      MsResult result = msStrBufPut(out, newS, newLen);
+      if (result != MS_OK) {
+        return result;
+      }
+      ++replacements;
+      if (offset == sLen) {
+        break;
+      }
+      uint32_t rune = 0;
+      int consumed = msUtf8DecodeRune(s + offset, sLen - offset, &rune);
+      MS_ASSERT(consumed > 0);
+      if (consumed == 0) {
+        return MS_ERROR_RUNTIME;
+      }
+      result = msStrBufPut(out, s + offset, (size_t)consumed);
+      if (result != MS_OK) {
+        return result;
+      }
+      offset += (size_t)consumed;
+    }
+    return msStrBufPut(out, s + offset, sLen - offset);
+  }
+  size_t offset = 0;
+  int64_t replacements = 0;
+  while ((n < 0 || replacements < n) && offset <= sLen && oldLen <= sLen - offset) {
+    int64_t match = msStrOpIndex(s + offset, sLen - offset, oldS, oldLen);
+    if (match < 0) {
+      break;
+    }
+    size_t matchOffset = offset + (size_t)match;
+    MsResult result = msStrBufPut(out, s + offset, (size_t)match);
+    if (result == MS_OK) {
+      result = msStrBufPut(out, newS, newLen);
+    }
+    if (result != MS_OK) {
+      return result;
+    }
+    offset = matchOffset + oldLen;
+    ++replacements;
+  }
+  return msStrBufPut(out, s + offset, sLen - offset);
+}
+
+static bool msStrOpCutsetContains(const char* cutset, size_t cutsetLen, uint32_t expected) {
+  size_t offset = 0;
+  while (offset < cutsetLen) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(cutset + offset, cutsetLen - offset, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      return false;
+    }
+    if (rune == expected) {
+      return true;
+    }
+    offset += (size_t)consumed;
+  }
+  return false;
+}
+
+static struct MsStrSlice msStrOpTrim(const char* s, size_t len, const char* cutset, size_t cutsetLen,
+    bool whitespace) {
+  size_t start = 0;
+  while (start < len) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + start, len - start, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      return (struct MsStrSlice){.data = s, .len = len};
+    }
+    bool matches = whitespace ? msUnicodeIsSpace(rune) : msStrOpCutsetContains(cutset, cutsetLen, rune);
+    if (!matches) {
+      break;
+    }
+    start += (size_t)consumed;
+  }
+  size_t end = start;
+  size_t offset = start;
+  while (offset < len) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + offset, len - offset, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      return (struct MsStrSlice){.data = s, .len = len};
+    }
+    bool matches = whitespace ? msUnicodeIsSpace(rune) : msStrOpCutsetContains(cutset, cutsetLen, rune);
+    if (!matches) {
+      end = offset + (size_t)consumed;
+    }
+    offset += (size_t)consumed;
+  }
+  return (struct MsStrSlice){.data = s + start, .len = end - start};
+}
+
+struct MsStrSlice msStrOpTrimSpace(const char* s, size_t len) {
+  return msStrOpTrim(s, len, NULL, 0, true);
+}
+
+struct MsStrSlice msStrOpTrimCutset(const char* s, size_t len, const char* cutset, size_t cutsetLen) {
+  if (cutsetLen == 0) {
+    return (struct MsStrSlice){.data = s, .len = len};
+  }
+  return msStrOpTrim(s, len, cutset, cutsetLen, false);
+}
+
+MsResult msStrOpRepeat(const char* s, size_t len, int64_t n, struct MsStrBuf* out) {
+  if (n < 0) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (n == 0 || len == 0) {
+    return MS_OK;
+  }
+  if ((uint64_t)n > SIZE_MAX / len) {
+    return MS_ERROR_OOM;
+  }
+  for (int64_t i = 0; i < n; ++i) {
+    MsResult result = msStrBufPut(out, s, len);
+    if (result != MS_OK) {
+      return result;
+    }
+  }
+  return MS_OK;
+}
+
+static MsResult msStrOpPad(const char* s, size_t len, int64_t width, uint32_t padRune,
+    struct MsStrBuf* out, bool left) {
+  size_t runeCount = msUtf8RuneCount(s, len);
+  int64_t padCount = width > 0 && (uint64_t)width > runeCount ? width - (int64_t)runeCount : 0;
+  MsResult result = MS_OK;
+  if (!left) {
+    result = msStrBufPut(out, s, len);
+  }
+  for (int64_t i = 0; result == MS_OK && i < padCount; ++i) {
+    result = msStrBufPutRune(out, padRune);
+  }
+  if (left && result == MS_OK) {
+    result = msStrBufPut(out, s, len);
+  }
+  return result;
+}
+
+MsResult msStrOpPadLeft(const char* s, size_t len, int64_t width, uint32_t padRune,
+    struct MsStrBuf* out) {
+  return msStrOpPad(s, len, width, padRune, out, true);
+}
+
+MsResult msStrOpPadRight(const char* s, size_t len, int64_t width, uint32_t padRune,
+    struct MsStrBuf* out) {
+  return msStrOpPad(s, len, width, padRune, out, false);
+}

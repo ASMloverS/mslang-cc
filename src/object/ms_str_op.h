@@ -43,4 +43,12 @@ MsResult msStrOpSplit(const char* s, size_t sLen, const char* sep, size_t sepLen
     int64_t maxPieces, struct MsStrSlice** out, size_t* outCount);
 MsResult msStrOpFields(const char* s, size_t sLen, struct MsStrSlice** out, size_t* outCount);
 
+MsResult msStrOpReplace(const char* s, size_t sLen, const char* oldS, size_t oldLen,
+    const char* newS, size_t newLen, int64_t n, struct MsStrBuf* out);
+struct MsStrSlice msStrOpTrimSpace(const char* s, size_t len);
+struct MsStrSlice msStrOpTrimCutset(const char* s, size_t len, const char* cutset, size_t cutsetLen);
+MsResult msStrOpRepeat(const char* s, size_t len, int64_t n, struct MsStrBuf* out);
+MsResult msStrOpPadLeft(const char* s, size_t len, int64_t width, uint32_t padRune, struct MsStrBuf* out);
+MsResult msStrOpPadRight(const char* s, size_t len, int64_t width, uint32_t padRune, struct MsStrBuf* out);
+
 #endif  // MSLANG_SRC_OBJECT_MS_STR_OP_H_

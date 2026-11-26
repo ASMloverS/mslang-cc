@@ -266,6 +266,146 @@ static struct MsObject* stringsJoin(MsState* L, int64_t argc, struct MsObject** 
   return stringsBoxBuffer(L, &buffer);
 }
 
+static struct MsObject* stringsReplace(MsState* L, int64_t argc, struct MsObject** argv) {
+  if ((argc != 3 && argc != 4) || argv == NULL || argv[0] == NULL || argv[1] == NULL || argv[2] == NULL
+      || msObjectTag(argv[0]) != MS_TYPE_STRING || msObjectTag(argv[1]) != MS_TYPE_STRING
+      || msObjectTag(argv[2]) != MS_TYPE_STRING
+      || (argc == 4 && (argv[3] == NULL || msObjectTag(argv[3]) != MS_TYPE_INT))) {
+    msRaiseTypeError(L, "strings.replace() requires three str arguments and optional int count");
+    return NULL;
+  }
+  const struct MsString* text = (const struct MsString*)argv[0];
+  const struct MsString* oldString = (const struct MsString*)argv[1];
+  const struct MsString* newString = (const struct MsString*)argv[2];
+  int64_t count = argc == 4 ? msIntWordValue(argv[3]) : -1;
+  struct MsStrBuf buffer;
+  msStrBufInit(&buffer);
+  MsResult status = msStrOpReplace(msStringData(text), msStringByteLen(text),
+      msStringData(oldString), msStringByteLen(oldString), msStringData(newString),
+      msStringByteLen(newString), count, &buffer);
+  if (!stringsMapStatus(L, status)) {
+    msStrBufFree(&buffer);
+    return NULL;
+  }
+  return stringsBoxBuffer(L, &buffer);
+}
+
+static struct MsObject* stringsTrimSpace(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (argc != 1 || argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_STRING) {
+    msRaiseTypeError(L, "strings.trimSpace() requires exactly one str");
+    return NULL;
+  }
+  const struct MsString* text = (const struct MsString*)argv[0];
+  struct MsStrSlice trimmed = msStrOpTrimSpace(msStringData(text), msStringByteLen(text));
+  return msNewStringN(L, trimmed.data, trimmed.len);
+}
+
+static struct MsObject* stringsTrim(MsState* L, int64_t argc, struct MsObject** argv) {
+  const struct MsString* text = NULL;
+  const struct MsString* cutset = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, "trim", &text, &cutset)) {
+    return NULL;
+  }
+  struct MsStrSlice trimmed = msStrOpTrimCutset(msStringData(text), msStringByteLen(text),
+      msStringData(cutset), msStringByteLen(cutset));
+  return msNewStringN(L, trimmed.data, trimmed.len);
+}
+
+static struct MsObject* stringsTrimAffix(MsState* L, int64_t argc, struct MsObject** argv,
+    const char* name, bool prefix) {
+  const struct MsString* text = NULL;
+  const struct MsString* affix = NULL;
+  if (!stringsBinaryStrings(L, argc, argv, name, &text, &affix)) {
+    return NULL;
+  }
+  const char* textData = msStringData(text);
+  size_t textLen = msStringByteLen(text);
+  size_t affixLen = msStringByteLen(affix);
+  struct MsStrSlice result = {.data = textData, .len = textLen};
+  if (affixLen <= textLen) {
+    if (prefix && memcmp(textData, msStringData(affix), affixLen) == 0) {
+      result.data += affixLen;
+      result.len -= affixLen;
+    } else if (!prefix && memcmp(textData + textLen - affixLen, msStringData(affix), affixLen) == 0) {
+      result.len -= affixLen;
+    }
+  }
+  return msNewStringN(L, result.data, result.len);
+}
+
+static struct MsObject* stringsTrimPrefix(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsTrimAffix(L, argc, argv, "trimPrefix", true);
+}
+
+static struct MsObject* stringsTrimSuffix(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsTrimAffix(L, argc, argv, "trimSuffix", false);
+}
+
+static struct MsObject* stringsRepeat(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (argc != 2 || argv == NULL || argv[0] == NULL || argv[1] == NULL
+      || msObjectTag(argv[0]) != MS_TYPE_STRING || msObjectTag(argv[1]) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "strings.repeat() requires a str and int count");
+    return NULL;
+  }
+  int64_t count = msIntWordValue(argv[1]);
+  if (count < 0) {
+    msRaiseValueError(L, "strings.repeat() count must be non-negative");
+    return NULL;
+  }
+  const struct MsString* text = (const struct MsString*)argv[0];
+  struct MsStrBuf buffer;
+  msStrBufInit(&buffer);
+  MsResult status = msStrOpRepeat(msStringData(text), msStringByteLen(text), count, &buffer);
+  if (!stringsMapStatus(L, status)) {
+    msStrBufFree(&buffer);
+    return NULL;
+  }
+  return stringsBoxBuffer(L, &buffer);
+}
+
+static struct MsObject* stringsPad(MsState* L, int64_t argc, struct MsObject** argv,
+    const char* name, bool left) {
+  if ((argc != 2 && argc != 3) || argv == NULL || argv[0] == NULL || argv[1] == NULL
+      || msObjectTag(argv[0]) != MS_TYPE_STRING || msObjectTag(argv[1]) != MS_TYPE_INT
+      || (argc == 3 && (argv[2] == NULL || msObjectTag(argv[2]) != MS_TYPE_STRING))) {
+    msRaiseTypeError(L, "strings.%s() requires str, int width, and optional str pad", name);
+    return NULL;
+  }
+  const struct MsString* text = (const struct MsString*)argv[0];
+  const char* padData = " ";
+  size_t padLen = 1;
+  if (argc == 3) {
+    const struct MsString* padString = (const struct MsString*)argv[2];
+    padData = msStringData(padString);
+    padLen = msStringByteLen(padString);
+  }
+  uint32_t padRune = 0;
+  int consumed = msUtf8DecodeRune(padData, padLen, &padRune);
+  if (consumed == 0 || (size_t)consumed != padLen) {
+    msRaiseValueError(L, "strings.%s() pad must contain exactly one code point", name);
+    return NULL;
+  }
+  int64_t width = msIntWordValue(argv[1]);
+  struct MsStrBuf buffer;
+  msStrBufInit(&buffer);
+  MsResult status = left
+      ? msStrOpPadLeft(msStringData(text), msStringByteLen(text), width, padRune, &buffer)
+      : msStrOpPadRight(msStringData(text), msStringByteLen(text), width, padRune, &buffer);
+  if (!stringsMapStatus(L, status)) {
+    msStrBufFree(&buffer);
+    return NULL;
+  }
+  return stringsBoxBuffer(L, &buffer);
+}
+
+static struct MsObject* stringsPadLeft(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsPad(L, argc, argv, "padLeft", true);
+}
+
+static struct MsObject* stringsPadRight(MsState* L, int64_t argc, struct MsObject** argv) {
+  return stringsPad(L, argc, argv, "padRight", false);
+}
+
 static const MsMethodDef stringsMethods[] = {
   {"contains", stringsContains, "contains(s, sub) -> bool"},
   {"count", stringsCount, "count(s, sub) -> int"},
@@ -275,11 +415,19 @@ static const MsMethodDef stringsMethods[] = {
   {"indexOf", stringsIndexOf, "indexOf(s, sub) -> int"},
   {"join", stringsJoin, "join(xs, sep) -> str"},
   {"lastIndexOf", stringsLastIndexOf, "lastIndexOf(s, sub) -> int"},
+  {"padLeft", stringsPadLeft, "padLeft(s, width, pad) -> str"},
+  {"padRight", stringsPadRight, "padRight(s, width, pad) -> str"},
+  {"repeat", stringsRepeat, "repeat(s, n) -> str"},
+  {"replace", stringsReplace, "replace(s, old, new, n) -> str"},
   {"split", stringsSplit, "split(s, sep) -> list[str]"},
   {"splitN", stringsSplitN, "splitN(s, sep, n) -> list[str]"},
   {"title", stringsTitle, "title(s) -> str"},
   {"toLower", stringsToLower, "toLower(s) -> str"},
   {"toUpper", stringsToUpper, "toUpper(s) -> str"},
+  {"trim", stringsTrim, "trim(s, cutset) -> str"},
+  {"trimPrefix", stringsTrimPrefix, "trimPrefix(s, prefix) -> str"},
+  {"trimSpace", stringsTrimSpace, "trimSpace(s) -> str"},
+  {"trimSuffix", stringsTrimSuffix, "trimSuffix(s, suffix) -> str"},
   {NULL, NULL, NULL},
 };
 
