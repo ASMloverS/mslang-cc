@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -67,14 +68,29 @@ def test_command(mslang: Path, script: Path) -> list[str]:
     return [str(mslang), str(script)]
 
 
-def test_environment(script: Path, temporary_dir: Path) -> dict[str, str]:
-    """Merges fixture environment overrides into the inherited environment."""
-    environment = os.environ.copy()
+def fixture_environment(
+    script: Path,
+    temporary_dir: Path | None,
+) -> dict[str, str]:
+    """Returns only the environment overrides declared by the fixture."""
+    overrides: dict[str, str] = {}
     for line in companion_lines(script, ".env"):
         if not line:
             continue
         key, value = line.split("=", maxsplit=1)
-        environment[key] = value.replace("{tmp}", str(temporary_dir))
+        if temporary_dir is not None:
+            value = value.replace("{tmp}", str(temporary_dir))
+        overrides[key] = value
+    return overrides
+
+
+def test_environment(
+    script: Path,
+    temporary_dir: Path | None,
+) -> dict[str, str]:
+    """Merges fixture environment overrides into the inherited environment."""
+    environment = os.environ.copy()
+    environment.update(fixture_environment(script, temporary_dir))
     return environment
 
 
@@ -143,14 +159,27 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
         else None
     )
     failures: list[str] = []
-    with tempfile.TemporaryDirectory(dir=REPO_ROOT / "build") as temp_dir:
-        temporary_dir = Path(temp_dir)
+    uses_temporary_dir = any(
+        "{tmp}" in line for line in companion_lines(script, ".env")
+    )
+    temporary_context = (
+        tempfile.TemporaryDirectory(dir=REPO_ROOT / "build")
+        if uses_temporary_dir
+        else nullcontext()
+    )
+    with temporary_context as temp_dir:
+        temporary_dir = Path(temp_dir) if temp_dir is not None else None
+        overrides = fixture_environment(script, temporary_dir)
         environment = test_environment(script, temporary_dir)
-        history_setting = environment.get("MSLANG_HISTORY")
-        temp_text = str(temporary_dir)
-        default_history = temporary_dir / ".mslang_history"
-        uses_temp_home = any(
-            environment.get(key) == temp_text
+        history_setting = overrides.get("MSLANG_HISTORY")
+        temp_text = str(temporary_dir) if temporary_dir is not None else None
+        default_history = (
+            temporary_dir / ".mslang_history"
+            if temporary_dir is not None
+            else None
+        )
+        uses_temp_home = temp_text is not None and any(
+            overrides.get(key) == temp_text
             for key in ("HOME", "USERPROFILE")
         )
         history_path: Path | None = None
@@ -159,9 +188,10 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
         if history_setting:
             history_path = Path(history_setting)
             run_count = 2
-        elif history_setting == "" and environment.get("HOME") == temp_text:
+        elif history_setting == "" and overrides.get("HOME") == temp_text:
             check_disabled_history = True
         elif history_setting is None and uses_temp_home:
+            environment.pop("MSLANG_HISTORY", None)
             history_path = default_history
             run_count = 2
 
@@ -180,7 +210,11 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
             run_failures = validate_result(result, script, expected_exit)
             if history_path is not None:
                 run_failures.extend(validate_history(history_path))
-            if check_disabled_history and default_history.exists():
+            if (
+                check_disabled_history
+                and default_history is not None
+                and default_history.exists()
+            ):
                 run_failures.append(
                     f"disabled history file was created: {default_history}"
                 )
