@@ -3,7 +3,17 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "core/ms_common.h"
 #include "core/ms_memory.h"
+
+struct MsUnicodeCaseRange {
+  uint32_t first;
+  uint32_t last;
+  int32_t delta;
+  uint8_t alternating;
+};
+
+#include "object/ms_case_table.c"
 
 void msStrBufInit(struct MsStrBuf* buf) {
   if (buf == NULL) {
@@ -169,4 +179,114 @@ size_t msUtf8ByteToRuneIndex(const char* s, size_t len, size_t byteOff) {
     ++count;
   }
   return count;
+}
+
+static uint32_t msUnicodeMapRune(uint32_t rune, const struct MsUnicodeCaseRange* ranges,
+    size_t rangeCount) {
+  size_t low = 0;
+  size_t high = rangeCount;
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    const struct MsUnicodeCaseRange* range = &ranges[middle];
+    if (rune < range->first) {
+      high = middle;
+    } else if (rune > range->last) {
+      low = middle + 1;
+    } else {
+      if (range->alternating != 0 && ((rune - range->first) & 1u) != 0) {
+        return rune;
+      }
+      return (uint32_t)((int64_t)rune + range->delta);
+    }
+  }
+  return rune;
+}
+
+uint32_t msUnicodeToUpperRune(uint32_t rune) {
+  if (rune >= 'a' && rune <= 'z') {
+    return rune - ('a' - 'A');
+  }
+  if (rune < 0x80) {
+    return rune;
+  }
+  return msUnicodeMapRune(rune, msUnicodeUpperRanges, MS_ARRAY_LEN(msUnicodeUpperRanges));
+}
+
+uint32_t msUnicodeToLowerRune(uint32_t rune) {
+  if (rune >= 'A' && rune <= 'Z') {
+    return rune + ('a' - 'A');
+  }
+  if (rune < 0x80) {
+    return rune;
+  }
+  return msUnicodeMapRune(rune, msUnicodeLowerRanges, MS_ARRAY_LEN(msUnicodeLowerRanges));
+}
+
+bool msUnicodeIsSpace(uint32_t rune) {
+  size_t low = 0;
+  size_t high = MS_ARRAY_LEN(msUnicodeWhiteSpace);
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    if (rune < msUnicodeWhiteSpace[middle]) {
+      high = middle;
+    } else if (rune > msUnicodeWhiteSpace[middle]) {
+      low = middle + 1;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+static MsResult msStrOpMapCase(const char* s, size_t len, struct MsStrBuf* out, bool uppercase) {
+  size_t offset = 0;
+  while (offset < len) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + offset, len - offset, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      return MS_ERROR_RUNTIME;
+    }
+    uint32_t mapped = uppercase ? msUnicodeToUpperRune(rune) : msUnicodeToLowerRune(rune);
+    MsResult result = msStrBufPutRune(out, mapped);
+    if (result != MS_OK) {
+      return result;
+    }
+    offset += (size_t)consumed;
+  }
+  return MS_OK;
+}
+
+MsResult msStrOpToUpper(const char* s, size_t len, struct MsStrBuf* out) {
+  return msStrOpMapCase(s, len, out, true);
+}
+
+MsResult msStrOpToLower(const char* s, size_t len, struct MsStrBuf* out) {
+  return msStrOpMapCase(s, len, out, false);
+}
+
+MsResult msStrOpTitle(const char* s, size_t len, struct MsStrBuf* out) {
+  size_t offset = 0;
+  bool wordStart = true;
+  while (offset < len) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + offset, len - offset, &rune);
+    MS_ASSERT(consumed > 0);
+    if (consumed == 0) {
+      return MS_ERROR_RUNTIME;
+    }
+    uint32_t mapped = rune;
+    if (msUnicodeIsSpace(rune)) {
+      wordStart = true;
+    } else {
+      mapped = wordStart ? msUnicodeToUpperRune(rune) : msUnicodeToLowerRune(rune);
+      wordStart = false;
+    }
+    MsResult result = msStrBufPutRune(out, mapped);
+    if (result != MS_OK) {
+      return result;
+    }
+    offset += (size_t)consumed;
+  }
+  return MS_OK;
 }
