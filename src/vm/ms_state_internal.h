@@ -27,6 +27,7 @@ struct MsState {
   struct MsString* initName;
   struct MsObject* listMethods[4];
   struct MsObject* dictMethods[6];
+  struct MsObject* stringMethods[11];
   MsResult errorResult;
   int64_t cKeywordCount;
 };

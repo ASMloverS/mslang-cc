@@ -273,6 +273,9 @@ static struct MsObject* msClassContainerMethod(MsState* L, struct MsObject* obj,
   if (msObjectTag(obj) == MS_TYPE_DICT) {
     return msDictMethod(L, name, create);
   }
+  if (msObjectTag(obj) == MS_TYPE_STRING) {
+    return msStringMethod(L, name, create);
+  }
   return NULL;
 }
 
