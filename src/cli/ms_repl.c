@@ -1,7 +1,10 @@
+#define _CRT_SECURE_NO_WARNINGS
+
 #include "cli/ms_repl.h"
 
 #include <ctype.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <mslang/error.h>
@@ -138,6 +141,183 @@ static bool msReplIsWhitespace(const char* source, size_t len) {
   return true;
 }
 
+static MsResult msReplResolveHistoryPath(struct MsRepl* repl) {
+  const char* path = repl->config.historyPath;
+  if (path == NULL) {
+    path = getenv("MSLANG_HISTORY");
+  }
+  if (path != NULL) {
+    if (path[0] == '\0') {
+      return MS_OK;
+    }
+    size_t len = strlen(path);
+    if (len == SIZE_MAX) {
+      return MS_ERROR_OOM;
+    }
+    char* copy = msAlloc(len + 1);
+    if (copy == NULL) {
+      return MS_ERROR_OOM;
+    }
+    memcpy(copy, path, len + 1);
+    repl->historyPath = copy;
+    return MS_OK;
+  }
+
+  const char* home = getenv("HOME");
+  if (home == NULL) {
+    home = getenv("USERPROFILE");
+  }
+  if (home == NULL) {
+    return MS_OK;
+  }
+  static const char suffix[] = "/.mslang_history";
+  size_t homeLen = strlen(home);
+  size_t suffixLen = sizeof(suffix) - 1;
+  if (homeLen > SIZE_MAX - suffixLen - 1) {
+    return MS_ERROR_OOM;
+  }
+  size_t len = homeLen + suffixLen;
+  char* copy = msAlloc(len + 1);
+  if (copy == NULL) {
+    return MS_ERROR_OOM;
+  }
+  memcpy(copy, home, homeLen);
+  memcpy(copy + homeLen, suffix, suffixLen + 1);
+  repl->historyPath = copy;
+  return MS_OK;
+}
+
+static MsResult msReplHistoryReserve(struct MsRepl* repl, size_t needed) {
+  if (needed <= repl->historyCap) {
+    return MS_OK;
+  }
+  if (needed > SIZE_MAX / sizeof(*repl->history)) {
+    return MS_ERROR_OOM;
+  }
+  size_t newCap = repl->historyCap == 0 ? 8 : repl->historyCap;
+  if (newCap > repl->config.historyMax) {
+    newCap = repl->config.historyMax;
+  }
+  while (newCap < needed) {
+    if (newCap > SIZE_MAX / 2) {
+      newCap = needed;
+      break;
+    }
+    newCap *= 2;
+    if (newCap > repl->config.historyMax) {
+      newCap = repl->config.historyMax;
+    }
+  }
+  char** history = msRealloc(repl->history, newCap * sizeof(*history));
+  if (history == NULL) {
+    return MS_ERROR_OOM;
+  }
+  repl->history = history;
+  repl->historyCap = newCap;
+  return MS_OK;
+}
+
+static MsResult msReplHistoryAppend(struct MsRepl* repl, const char* text, size_t len) {
+  if (len > 0 && text[len - 1] == '\n') {
+    --len;
+    if (len > 0 && text[len - 1] == '\r') {
+      --len;
+    }
+  }
+  if (repl->config.historyMax == 0 || len == 0 || msReplIsWhitespace(text, len)) {
+    return MS_OK;
+  }
+  if (repl->historyCount > 0) {
+    const char* previous = repl->history[repl->historyCount - 1];
+    if (strlen(previous) == len && memcmp(previous, text, len) == 0) {
+      return MS_OK;
+    }
+  }
+  if (len == SIZE_MAX) {
+    return MS_ERROR_OOM;
+  }
+  if (repl->historyCount < repl->config.historyMax) {
+    if (repl->historyCount == SIZE_MAX) {
+      return MS_ERROR_OOM;
+    }
+    MsResult result = msReplHistoryReserve(repl, repl->historyCount + 1);
+    if (result != MS_OK) {
+      return result;
+    }
+  }
+  char* copy = msAlloc(len + 1);
+  if (copy == NULL) {
+    return MS_ERROR_OOM;
+  }
+  memcpy(copy, text, len);
+  copy[len] = '\0';
+
+  while (repl->historyCount >= repl->config.historyMax) {
+    msFree(repl->history[0]);
+    memmove(repl->history, repl->history + 1, (repl->historyCount - 1) * sizeof(*repl->history));
+    --repl->historyCount;
+  }
+  repl->history[repl->historyCount] = copy;
+  ++repl->historyCount;
+  return MS_OK;
+}
+
+static void msReplClearBuffer(struct MsRepl* repl) {
+  repl->bufferLen = 0;
+  if (repl->buffer != NULL) {
+    repl->buffer[0] = '\0';
+  }
+}
+
+static MsResult msReplLoadHistory(struct MsRepl* repl) {
+  if (repl->historyPath == NULL || repl->historyPath[0] == '\0') {
+    return MS_OK;
+  }
+  FILE* file = fopen(repl->historyPath, "rb");
+  if (file == NULL) {
+    return MS_OK;
+  }
+
+  MsResult result = MS_OK;
+  char chunk[4096];
+  while (fgets(chunk, sizeof(chunk), file) != NULL) {
+    result = msReplAppend(repl, chunk, strlen(chunk));
+    if (result != MS_OK) {
+      break;
+    }
+    if (strchr(chunk, '\n') != NULL) {
+      result = msReplHistoryAppend(repl, repl->buffer, repl->bufferLen);
+      msReplClearBuffer(repl);
+      if (result != MS_OK) {
+        break;
+      }
+    }
+  }
+  if (result == MS_OK && !ferror(file) && repl->bufferLen > 0) {
+    result = msReplHistoryAppend(repl, repl->buffer, repl->bufferLen);
+  }
+  msReplClearBuffer(repl);
+  fclose(file);
+  return result;
+}
+
+static void msReplSaveHistory(struct MsRepl* repl) {
+  if (repl->historyPath == NULL || repl->historyPath[0] == '\0') {
+    return;
+  }
+  FILE* file = fopen(repl->historyPath, "wb");
+  if (file == NULL) {
+    return;
+  }
+  for (size_t i = 0; i < repl->historyCount; ++i) {
+    size_t len = strlen(repl->history[i]);
+    if (fwrite(repl->history[i], 1, len, file) != len || fwrite("\n", 1, 1, file) != 1) {
+      break;
+    }
+  }
+  fclose(file);
+}
+
 static void msReplPrintError(MsState* L) {
   MsObject* error = msErrorGet(L);
   const char* message = error == NULL ? NULL : msAsCString(L, error);
@@ -163,11 +343,23 @@ void msReplDestroy(struct MsRepl* repl) {
     msFree(repl->history[i]);
   }
   msFree(repl->history);
+  msFree(repl->historyPath);
   msFree(repl->buffer);
   memset(repl, 0, sizeof(*repl));
 }
 
 int msReplRun(struct MsRepl* repl) {
+  MsResult result = MS_OK;
+  if (repl->historyPath == NULL) {
+    result = msReplResolveHistoryPath(repl);
+  }
+  if (result == MS_OK) {
+    result = msReplLoadHistory(repl);
+  }
+  if (result != MS_OK) {
+    return msReplOom();
+  }
+
   while (true) {
     if (repl->interactive) {
       const char* prompt = repl->bufferLen == 0 ? repl->config.prompt : repl->config.contPrompt;
@@ -183,7 +375,7 @@ int msReplRun(struct MsRepl* repl) {
     if (readResult != MS_REPL_EXIT_OK) {
       return readResult;
     }
-    MsResult result = MS_OK;
+    result = MS_OK;
     if (repl->bufferLen == 0) {
       if (eof) {
         break;
@@ -203,7 +395,10 @@ int msReplRun(struct MsRepl* repl) {
     }
 
     if (!msReplIsWhitespace(repl->buffer, repl->bufferLen)) {
-      result = msReplEval(repl);
+      result = msReplHistoryAppend(repl, repl->buffer, repl->bufferLen);
+      if (result == MS_OK) {
+        result = msReplEval(repl);
+      }
       if (result == MS_ERROR_OOM) {
         return msReplOom();
       }
@@ -211,11 +406,11 @@ int msReplRun(struct MsRepl* repl) {
         msReplPrintError(repl->L);
       }
     }
-    repl->bufferLen = 0;
-    repl->buffer[0] = '\0';
+    msReplClearBuffer(repl);
     if (eof) {
       break;
     }
   }
+  msReplSaveHistory(repl);
   return MS_REPL_EXIT_OK;
 }

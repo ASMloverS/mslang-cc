@@ -20,7 +20,7 @@ typedef union {
 
 // Allocates size bytes. Returns NULL on OOM or size == 0 (size == 0 is a
 // caller bug; MS_ASSERT in debug). Never aborts. Content is uninitialized.
-void* msAlloc(size_t size);
+MS_API void* msAlloc(size_t size);
 
 // Resizes ptr to newSize bytes. ptr may be NULL (equivalent to msAlloc).
 // On failure returns NULL and leaves the original block untouched.

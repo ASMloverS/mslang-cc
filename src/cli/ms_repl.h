@@ -23,6 +23,7 @@ struct MsRepl {
   char** history;
   size_t historyCount;
   size_t historyCap;
+  char* historyPath;
   char* buffer;
   size_t bufferLen;
   size_t bufferCap;
