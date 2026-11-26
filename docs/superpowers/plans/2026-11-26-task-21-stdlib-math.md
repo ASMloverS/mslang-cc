@@ -400,11 +400,11 @@ git commit -m "✨ feat(math): add safe integer functions"
 - Modify: `docs/tasks/21-stdlib-math.md`, `docs/tasks/README.md`, this plan
 - Test: complete Debug, Release, shared Debug, and hygiene checks
 
-- [ ] **Step 1: Audit acceptance coverage and update records**
+- [x] **Step 1: Audit acceptance coverage and update records**
 
 Compare every task 21 acceptance item with source and fixtures. Confirm 23 functions and four constants, exact include guard, self-contained header, numeric type rules, pre-call domain checks, no `errno`, uint64 magnitude arithmetic, registration failure propagation, and every negative category. Clarify the task's import wording to match the task 19 global-binding transition and leave full import to task 24. Mark completion only after local tests pass; record actual totals and explicitly leave Linux, macOS, and ASAN unverified.
 
-- [ ] **Step 2: Run final Debug, Release, shared, and hygiene checks**
+- [x] **Step 2: Run final Debug, Release, shared, and hygiene checks**
 
 ```bash
 cmake --build build
@@ -425,11 +425,11 @@ git status --short
 
 Expected: every build and test passes; artifact checking passes; status contains only intended source/document changes. Compile `stdlib/ms_std_math.h` standalone with MSVC `/W4 /WX`, directing all outputs into `build/`.
 
-- [ ] **Step 3: Perform specification and code review**
+- [x] **Step 3: Perform specification and code review**
 
 Review the complete diff from `931978d`. Check every public name, argc/type branch, NaN/infinity behavior, signed-to-unsigned boundaries, multiplication guards, registration error paths, root restoration, shared exports, and fixture coverage. Fix each in-scope defect with a failing regression first, rerun affected suites, and commit fixes using the prescribed gitmoji format. Run the requested code-review and simplification workflows after the implementation is stable.
 
-- [ ] **Step 4: Commit completion records**
+- [x] **Step 4: Commit completion records**
 
 ```bash
 git add docs/tasks docs/superpowers/plans/2026-11-26-task-21-stdlib-math.md
@@ -439,3 +439,12 @@ git commit -m "📝 docs(math): complete task 21"
 - [ ] **Step 5: Merge and clean up after verification**
 
 From the main Worktree, confirm it is clean, merge `task-21-stdlib-math` with a non-fast-forward merge commit named `🔧 chore(math): merge task 21`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
+
+## Actual implementation and verification notes
+
+- Tasks 1–5 used red-green TDD in the isolated Worktree. The initial suite failed 31/31 for the expected missing module behavior. Fixture syntax and type assertions were corrected before implementation where they used unsupported `&&`/`!` or compared `type()` with conversion functions.
+- Constants are installed through the internal `msModuleSetAttr` registration helper; public module attributes remain read-only. The helper now restores its own key root on every path.
+- Full diff review found no remaining Critical or Important issues. The module exports exactly 23 functions and four constants, and all domain checks precede C math calls without reading `errno`.
+- Windows x64 MSVC 14.38.33130 results: static Debug (`/RTC1`), static Release, and shared Debug each built successfully with **18/18 CTests** and **230/230 scripts**. The focused math suite passed **31/31**.
+- The new header passed standalone MSVC `/W4 /WX` compilation. `python tools/check_build_artifacts.py .` found no artifacts outside `build/`, and `git diff --check` passed.
+- Linux, macOS, and ASAN were not verified on this machine. Individual wrappers do not all have OOM fault-injection coverage; this is a residual test limitation, not a claimed verification result.
