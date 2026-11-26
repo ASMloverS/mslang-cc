@@ -5,6 +5,7 @@
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
 #include "object/ms_dict.h"
+#include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "stdlib/ms_stdlib.h"
 #include "vm/ms_builtin.h"
@@ -35,6 +36,9 @@ MsState* msNewState(void) {
     msStateSetOom(L);
   } else {
     L->builtinModules = msNewDict(L);
+    if (L->errorResult == MS_OK) {
+      L->cTypes = msNewList(L, 0);
+    }
     if (L->errorResult == MS_OK) {
       msBuiltinRegisterAll(L);
     }

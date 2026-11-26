@@ -156,6 +156,9 @@ MsResult msGcMarkRoots(MsState* L) {
   if (result == MS_OK) {
     result = msGcMarkObject(&L->gc, L->builtinModules);
   }
+  if (result == MS_OK) {
+    result = msGcMarkObject(&L->gc, L->cTypes);
+  }
   for (int i = 0; result == MS_OK && i < MS_TYPE_COUNT; ++i) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)&L->heap.types[i]);
     if (result == MS_OK) {
@@ -211,7 +214,7 @@ void msGcSweep(MsState* L) {
       msObjFree(L, obj);
     } else {
       obj->header.markColor = MS_GC_WHITE;
-      liveBytes += msObjSize(obj);
+      liveBytes += msObjSize(L, obj);
       link = &obj->header.gcNext;
     }
   }

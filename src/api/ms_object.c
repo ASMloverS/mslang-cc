@@ -165,8 +165,9 @@ MsTypeTag msTypeOf(MsObject* obj) {
     case MS_INTERNAL_TYPE_C_FUNCTION:
       return MS_TYPE_C_FUNCTION;
     case MS_INTERNAL_TYPE_CLASS:
-    case MS_TYPE_C_TYPE:
       return MS_TYPE_CLASS;
+    case MS_TYPE_C_TYPE:
+      return MS_TYPE_INSTANCE;
     case MS_INTERNAL_TYPE_INSTANCE:
       return MS_TYPE_INSTANCE;
     case MS_INTERNAL_TYPE_MODULE:

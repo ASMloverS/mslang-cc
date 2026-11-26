@@ -8,6 +8,7 @@
 
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
+#include "object/ms_ctype.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_str_op.h"
@@ -406,7 +407,93 @@ static struct MsObject* stringsPadRight(MsState* L, int64_t argc, struct MsObjec
   return stringsPad(L, argc, argv, "padRight", false);
 }
 
+struct MsStrBuilder {
+  struct MsStrBuf buf;
+};
+
+static struct MsStrBuilder* stringsBuilderData(MsState* L, int64_t argc, struct MsObject** argv,
+    const char* name, int64_t expected) {
+  if (argc != expected || argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_C_TYPE) {
+    msRaiseTypeError(L, "StringBuilder.%s() received invalid arguments", name);
+    return NULL;
+  }
+  return (struct MsStrBuilder*)msCInstanceData(argv[0]);
+}
+
+static struct MsObject* stringsBuilderWrite(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsStrBuilder* builder = stringsBuilderData(L, argc, argv, "write", 2);
+  if (builder == NULL) {
+    return NULL;
+  }
+  if (argv[1] == NULL || msObjectTag(argv[1]) != MS_TYPE_STRING) {
+    msRaiseTypeError(L, "StringBuilder.write() requires exactly one str");
+    return NULL;
+  }
+  const struct MsString* text = (const struct MsString*)argv[1];
+  MsResult status = msStrBufPut(&builder->buf, msStringData(text), msStringByteLen(text));
+  if (!stringsMapStatus(L, status)) {
+    return NULL;
+  }
+  return argv[0];
+}
+
+static struct MsObject* stringsBuilderToString(MsState* L, int64_t argc, struct MsObject** argv) {
+  struct MsStrBuilder* builder = stringsBuilderData(L, argc, argv, "toString", 1);
+  if (builder == NULL) {
+    return NULL;
+  }
+  return msNewStringN(L, builder->buf.data, builder->buf.len);
+}
+
+static void stringsBuilderFinalize(struct MsObject* instance) {
+  struct MsStrBuilder* builder = (struct MsStrBuilder*)msCInstanceData(instance);
+  msStrBufFree(&builder->buf);
+}
+
+static struct MsObject* stringsBuilderRepr(MsState* L, struct MsObject* instance) {
+  struct MsStrBuilder* builder = (struct MsStrBuilder*)msCInstanceData(instance);
+  return msNewStringN(L, builder->buf.data, builder->buf.len);
+}
+
+static const MsMethodDef stringsBuilderMethods[] = {
+  {"toString", stringsBuilderToString, "toString() -> str"},
+  {"write", stringsBuilderWrite, "write(s) -> StringBuilder"},
+  {NULL, NULL, NULL},
+};
+
+static const MsTypeDef stringsBuilderTypeDef = {
+  .name = "StringBuilder",
+  .instanceSize = sizeof(struct MsStrBuilder),
+  .init = NULL,
+  .finalize = stringsBuilderFinalize,
+  .toString = stringsBuilderRepr,
+  .methods = stringsBuilderMethods,
+};
+
+static struct MsObject* stringsBuilder(MsState* L, int64_t argc, struct MsObject** argv) {
+  (void)argv;
+  if (argc != 0) {
+    msRaiseTypeError(L, "strings.builder() takes no arguments");
+    return NULL;
+  }
+  struct MsCType* type = msCTypeFind(L, "StringBuilder");
+  if (type == NULL) {
+    type = (struct MsCType*)msDefineType(L, &stringsBuilderTypeDef);
+    if (type == NULL) {
+      return NULL;
+    }
+  }
+  struct MsObject* instance = msNewCInstance(L, type);
+  if (instance == NULL) {
+    return NULL;
+  }
+  struct MsStrBuilder* builder = (struct MsStrBuilder*)msCInstanceData(instance);
+  msStrBufInit(&builder->buf);
+  return instance;
+}
+
 static const MsMethodDef stringsMethods[] = {
+  {"builder", stringsBuilder, "builder() -> StringBuilder"},
   {"contains", stringsContains, "contains(s, sub) -> bool"},
   {"count", stringsCount, "count(s, sub) -> int"},
   {"fields", stringsFields, "fields(s) -> list[str]"},

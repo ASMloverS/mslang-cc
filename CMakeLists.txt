@@ -49,6 +49,7 @@ set(MSLANG_SOURCES
     src/compiler/ms_compiler.c
     src/compiler/ms_scope.c
     src/object/ms_class.c
+    src/object/ms_ctype.c
     src/object/ms_dict.c
     src/object/ms_format.c
     src/object/ms_list.c

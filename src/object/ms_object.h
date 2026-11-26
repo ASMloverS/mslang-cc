@@ -97,7 +97,7 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj);
 MsResult msObjTraverseProto(struct MsGc* gc, struct MsProto* proto);
 
 // Returns the accounted object allocation size, excluding auxiliary buffers.
-size_t msObjSize(const struct MsObject* obj);
+size_t msObjSize(MsState* L, const struct MsObject* obj);
 
 // Releases payload storage and the object itself. The caller unlinks obj.
 void msObjFree(MsState* L, struct MsObject* obj);

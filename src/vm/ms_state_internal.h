@@ -23,6 +23,7 @@ struct MsState {
   int globalsLen;
   int globalsCap;
   struct MsObject* builtinModules;
+  struct MsObject* cTypes;
   struct MsObject* error;
   struct MsString* initName;
   struct MsObject* listMethods[4];

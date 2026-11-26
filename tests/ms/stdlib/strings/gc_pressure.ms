@@ -4,7 +4,7 @@ for i := 0; i < 2000; i++ {
     assert(text == "HÉLLO　WORLD")
     parts := strings.split(text, "　")
     assert(strings.join(parts, "·") == "HÉLLO·WORLD")
-    assert(strings.replace(text, "L", "中", 2) == "HÉ中LO　WORLD")
+    assert(strings.replace(text, "L", "中", 2) == "HÉ中中O　WORLD")
     assert(strings.trimSpace(" 中　") == "中")
     assert(strings.padLeft("中", 3, "界") == "界界中")
     builder.write("ab")

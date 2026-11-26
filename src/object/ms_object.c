@@ -4,6 +4,7 @@
 
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
+#include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
@@ -56,11 +57,20 @@ struct MsObject* msObjectAlloc(struct MsHeap* heap, MsObjTag tag, size_t size) {
   return obj;
 }
 
-static void msObjectReleaseStorage(struct MsObject* obj) {
+static void msObjectReleaseStorage(MsState* L, struct MsObject* obj) {
   switch (obj->header.tag) {
     case MS_TYPE_CLASS:
-      msClassReleaseStorage((struct MsClass*)obj);
+      if (msCTypeFromObject(L, obj) == NULL) {
+        msClassReleaseStorage((struct MsClass*)obj);
+      }
       break;
+    case MS_TYPE_C_TYPE: {
+      struct MsCType* type = msCTypeFromInstance(obj);
+      if (type != NULL && type->finalize != NULL) {
+        type->finalize(obj);
+      }
+      break;
+    }
     case MS_TYPE_INSTANCE:
       msInstanceReleaseStorage((struct MsInstance*)obj);
       break;
@@ -131,7 +141,20 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
       }
       break;
     }
-    case MS_TYPE_CLASS:
+    case MS_TYPE_CLASS: {
+      struct MsCType* type = msCTypeFromObject(L, obj);
+      if (type != NULL) {
+        result = msGcMarkObject(gc, (struct MsObject*)type->name);
+        if (result == MS_OK) {
+          result = msGcMarkObject(gc, (struct MsObject*)type->methods);
+        }
+        break;
+      }
+      struct MsMarkChildrenContext marking = {.gc = gc, .result = MS_OK};
+      msClassVisitChildren(L, obj, msObjectMarkChild, &marking);
+      result = marking.result;
+      break;
+    }
     case MS_TYPE_INSTANCE:
     case MS_TYPE_BOUND_METHOD: {
       struct MsMarkChildrenContext marking = {.gc = gc, .result = MS_OK};
@@ -172,7 +195,7 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
   return result;
 }
 
-size_t msObjSize(const struct MsObject* obj) {
+size_t msObjSize(MsState* L, const struct MsObject* obj) {
   MS_ASSERT(obj != NULL);
   switch (msObjectTag(obj)) {
     case MS_TYPE_BOOL:
@@ -190,7 +213,14 @@ size_t msObjSize(const struct MsObject* obj) {
     case MS_TYPE_FUNCTION:
       return sizeof(struct MsFunction);
     case MS_TYPE_CLASS:
+      if (msCTypeFromObject(L, obj) != NULL) {
+        return sizeof(struct MsCType);
+      }
       return sizeof(struct MsClass);
+    case MS_TYPE_C_TYPE: {
+      const struct MsCType* type = msCTypeFromInstance(obj);
+      return sizeof(struct MsCInstance) + (type == NULL ? 0 : type->instanceSize);
+    }
     case MS_TYPE_INSTANCE:
       return sizeof(struct MsInstance);
     case MS_TYPE_BOUND_METHOD:
@@ -211,7 +241,7 @@ void msObjFree(MsState* L, struct MsObject* obj) {
   if (obj->header.tag == MS_TYPE_STRING) {
     msStringInternRemove(&L->heap, (const struct MsString*)obj);
   }
-  msObjectReleaseStorage(obj);
+  msObjectReleaseStorage(L, obj);
   msFree(obj);
 }
 

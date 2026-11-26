@@ -9,6 +9,7 @@
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
+#include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -463,6 +464,59 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
 static MsResult msVmCallBoundMethod(MsState* L, struct MsCoroutine* co,
     struct MsBoundMethod* method, const struct MsCallArgs* args, struct MsObject** out);
 
+static MsResult msVmInstantiateCType(MsState* L, struct MsCType* type, const struct MsCallArgs* args,
+    struct MsObject** out) {
+  *out = NULL;
+  struct MsObject* instance = msNewCInstance(L, type);
+  if (instance == NULL) {
+    return msStateErrorResult(L);
+  }
+  size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, instance) != MS_OK) {
+    return MS_ERROR_OOM;
+  }
+  if (type->init == NULL) {
+    if (args->posLen != 0 || args->kwLen != 0) {
+      msRaiseTypeError(L, "%s() takes no arguments", msStringData(type->name));
+    } else {
+      *out = instance;
+    }
+    msVmRootRestore(L, rootDepth);
+    return msStateErrorResult(L);
+  }
+  if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    msVmRootRestore(L, rootDepth);
+    return msVmOom(L);
+  }
+  int positionalCount = args->posLen + 1;
+  struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
+  if (positional == NULL) {
+    msVmRootRestore(L, rootDepth);
+    return msVmOom(L);
+  }
+  positional[0] = instance;
+  if (args->posLen > 0) {
+    memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
+  }
+  struct MsCallArgs initArgs = *args;
+  initArgs.pos = positional;
+  initArgs.posLen = positionalCount;
+  struct MsObject* ignored = NULL;
+  MsResult result = msVmInvokeCFunction(L, type->init, &initArgs, &ignored);
+  msFree(positional);
+  if (result == MS_OK && ignored == NULL) {
+    if (msStateErrorResult(L) == MS_OK) {
+      msRaiseRuntimeError(L, "C type initializer returned no value");
+    }
+    result = msStateErrorResult(L);
+  }
+  if (result == MS_OK) {
+    *out = instance;
+  }
+  msVmRootRestore(L, rootDepth);
+  return result;
+}
+
 MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
     const struct MsCallArgs* args, struct MsObject** out) {
   if (out == NULL) {
@@ -471,6 +525,10 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
   *out = NULL;
   if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD) {
     return msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, args, out);
+  }
+  struct MsCType* cType = msCTypeFromObject(L, callable);
+  if (cType != NULL) {
+    return msVmInstantiateCType(L, cType, args, out);
   }
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
@@ -1699,6 +1757,25 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           } else {
             co->stackTop = base - 1;
             co->stack[co->stackTop++] = value;
+          }
+          break;
+        }
+        struct MsCType* cType = msCTypeFromObject(L, callable);
+        if (cType != NULL) {
+          struct MsObject* instance = NULL;
+          result = msVmInstantiateCType(L, cType, &args, &instance);
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          frame = &co->frames[co->frameCount - 1];
+          if (tail) {
+            if (msVmReturnValue(co, frame, instance, stopAt)) {
+              return MS_OK;
+            }
+          } else {
+            co->stackTop = base - 1;
+            co->stack[co->stackTop++] = instance;
           }
           break;
         }
