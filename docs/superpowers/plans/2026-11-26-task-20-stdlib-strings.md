@@ -1,6 +1,6 @@
 # Task 20 Standard Library strings Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver all 21 `strings` functions, the C-backed Builder, and the overlapping built-in str methods with Unicode code-point semantics.
 
@@ -36,7 +36,7 @@ Run all commands from the Worktree root. Configure Debug in `build/`, Release in
 - Create: `tests/ms/stdlib/strings/case.ms`, `search.ms`, `split_join.ms`, `replace.ms`, `trim.ms`, `pad_repeat.ms`, `parity.ms`, `builder.ms`, `gc_pressure.ms`
 - Create: `tests/ms/stdlib/strings/errors_type_*.ms`, `errors_value_*.ms` with `.exit` and `.err` companions
 
-- [ ] **Step 1: Add positive function fixtures**
+- [x] **Step 1: Add positive function fixtures**
 
 Write real assertions with successful `print("<case> ok")` endings. Include these exact boundary assertions plus every example enumerated in the task document:
 
@@ -102,7 +102,7 @@ print("trim ok")
 print("pad repeat ok")
 ```
 
-- [ ] **Step 2: Add parity, Builder, and GC fixtures**
+- [x] **Step 2: Add parity, Builder, and GC fixtures**
 
 In `parity.ms`, compare all ten overlapping operations against their str receivers on ASCII, multibyte, and empty-boundary inputs:
 
@@ -125,11 +125,11 @@ print("parity ok")
 
 In `builder.ms`, assert empty output, chained identity using `is`, non-clearing `toString`, `str(builder)`, and 2000 writes compared with `strings.repeat("ab", 2000)`. In `gc_pressure.ms`, perform 2000 iterations of mixed case/split/join/replace operations and Builder writes, then verify module and Builder remain alive.
 
-- [ ] **Step 3: Add negative fixtures before wrappers**
+- [x] **Step 3: Add negative fixtures before wrappers**
 
 Create one script per first failing call, each with `.exit` containing `1` and `.err` containing the required category. Cover non-str receiver argument, wrong arity, non-int `splitN`/`replace`/`repeat`/pad width, non-list `join`, non-str list element, non-str search/separator/pad/cutset arguments, `strings.repeat("x", -1)`, empty and multi-rune pads, non-str Builder write, and Builder method arity. Use `TypeError:` for the first group and `ValueError:` for negative repeat and invalid pad.
 
-- [ ] **Step 4: Verify the suite is red for the missing public behavior**
+- [x] **Step 4: Verify the suite is red for the missing public behavior**
 
 Run:
 
@@ -139,7 +139,7 @@ python run_tests.py --filter "stdlib/strings/*.ms"
 
 Expected: every positive script exits 1 because global `strings` is undefined; negative fixtures fail their `.err` checks until the real categorized errors exist. Record the first diagnostic. Do not add a placeholder global.
 
-- [ ] **Step 5: Commit the failing acceptance fixtures**
+- [x] **Step 5: Commit the failing acceptance fixtures**
 
 ```bash
 git add tests/ms/stdlib/strings
@@ -154,13 +154,13 @@ git commit -m "✅ test(strings): add task 20 acceptance fixtures"
 - Modify: `src/object/ms_str_op.{c,h}`, `stdlib/ms_stdlib.c`, `CMakeLists.txt`
 - Test: `tests/ms/stdlib/strings/case.ms` and case-related type errors
 
-- [ ] **Step 1: Implement the offline generator and generated table**
+- [x] **Step 1: Implement the offline generator and generated table**
 
 Write fully typed PEP 8 Python with `main(argv: list[str] | None = None) -> int`. Accept `--input`, `--output`, and `--version`; parse UnicodeData semicolon fields 12/13 only when they contain exactly one code point, and reject malformed rows. Emit records `{first, last, delta, alternating}` for upper/lower mappings and a sorted White_Space array. Coalesce only mappings with identical deltas and contiguous source/target runes; encode one-code-point alternating pairs separately. Include the exact generator command and version in the C header comment.
 
 Download the official Unicode 16.0.0 `UnicodeData.txt` into `build/unicode/UnicodeData.txt`, run the generator from the Worktree root to `src/object/ms_case_table.c`, then run it again to `build/unicode/ms_case_table.c` and compare the files byte-for-byte.
 
-- [ ] **Step 2: Declare and implement case algorithms**
+- [x] **Step 2: Declare and implement case algorithms**
 
 Add these exact public internal declarations:
 
@@ -175,11 +175,11 @@ MsResult msStrOpTitle(const char* s, size_t len, struct MsStrBuf* out);
 
 Include `<stdbool.h>` in the self-contained header. Use ASCII fast paths, binary-search generated records, decode/map/encode one rune at a time, and make `title` toggle only on White_Space. Propagate buffer OOM without modifying script objects.
 
-- [ ] **Step 3: Add registration and case wrappers**
+- [x] **Step 3: Add registration and case wrappers**
 
 Implement `mslangInit_strings` and `msStringsRegister` following `msFmtRegister`, initially registering `toUpper`, `toLower`, and `title`. Each wrapper requires exactly one str, calls the algorithm, boxes the bytes, frees its buffer on every path, and maps allocation failure through `msStateSetOom`. Wire `msStdlibRegisterAll` to run fmt then strings, and add the new C sources to both static/shared source lists through `MSLANG_SOURCES`.
 
-- [ ] **Step 4: Run case and regression tests**
+- [x] **Step 4: Run case and regression tests**
 
 ```bash
 cmake --build build
@@ -190,7 +190,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: `case.ms` and its applicable error fixtures pass; unrelated positive strings fixtures remain red because their functions are not yet registered; all existing CTests pass.
 
-- [ ] **Step 5: Commit Unicode case support**
+- [x] **Step 5: Commit Unicode case support**
 
 ```bash
 git add CMakeLists.txt tools/gen_unicode_tables.py src/object/ms_case_table.c src/object/ms_str_op.* stdlib tests/ms/stdlib/strings
@@ -203,7 +203,7 @@ git commit -m "✨ feat(strings): add Unicode case mapping"
 - Modify: `src/object/ms_str_op.{c,h}`, `stdlib/strings/ms_mod_strings.c`
 - Test: `tests/ms/stdlib/strings/search.ms`, `split_join.ms`, associated negative fixtures
 
-- [ ] **Step 1: Add search and split algorithm interfaces**
+- [x] **Step 1: Add search and split algorithm interfaces**
 
 Declare and implement the exact task interfaces:
 
@@ -218,15 +218,15 @@ MsResult msStrOpFields(const char* s, size_t sLen, struct MsStrSlice** out, size
 
 Use bounded `memcmp` search, non-overlapping advancement, empty-sub rune-boundary rules, and two-pass slice allocation. Set outputs to `NULL`/`0` before work, check all size arithmetic, and leave ownership with the caller.
 
-- [ ] **Step 2: Add search wrappers**
+- [x] **Step 2: Add search wrappers**
 
 Register `contains`, `hasPrefix`, `hasSuffix`, `indexOf`, `lastIndexOf`, and `count`. Require exact argc and str arguments. Return bool/int objects; convert byte offsets to rune indices only on matches, with empty `lastIndexOf` returning the full rune count.
 
-- [ ] **Step 3: Add split, fields, and join wrappers**
+- [x] **Step 3: Add split, fields, and join wrappers**
 
 Register `split`, `splitN`, `fields`, and `join`. Save root depth, create and root each result list before boxing slices, append through `msListAppendValue`, restore roots on every exit, and free slices after boxing. `join` validates the complete list before reading element pointers, then appends separator and element bytes to one `MsStrBuf` with overflow-safe algorithms.
 
-- [ ] **Step 4: Run focused and regression tests**
+- [x] **Step 4: Run focused and regression tests**
 
 ```bash
 cmake --build build
@@ -238,7 +238,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: both positive fixtures and all applicable errors pass with no invalid frees or root-depth failures.
 
-- [ ] **Step 5: Commit search and collection operations**
+- [x] **Step 5: Commit search and collection operations**
 
 ```bash
 git add src/object/ms_str_op.* stdlib/strings tests/ms/stdlib/strings
@@ -251,15 +251,15 @@ git commit -m "✨ feat(strings): add search split and join"
 - Modify: `src/object/ms_str_op.{c,h}`, `stdlib/strings/ms_mod_strings.c`
 - Test: `tests/ms/stdlib/strings/{replace,trim,pad_repeat}.ms` and value/type errors
 
-- [ ] **Step 1: Implement remaining algorithms**
+- [x] **Step 1: Implement remaining algorithms**
 
 Add the exact declarations from the approved task document for `msStrOpReplace`, `msStrOpTrimSpace`, `msStrOpTrimCutset`, `msStrOpRepeat`, `msStrOpPadLeft`, and `msStrOpPadRight`. Use `msStrOpIndex` for non-overlapping replacement, decode backward by scanning forward to remember the previous rune boundary for right trims, interpret cutset as runes, and check repetition/padding arithmetic before appending. Negative repeat is rejected by the wrapper; algorithm repeat accepts only non-negative counts.
 
-- [ ] **Step 2: Implement wrappers and validation**
+- [x] **Step 2: Implement wrappers and validation**
 
 Register `replace` with three or four arguments defaulting to `-1`, both trims/prefix/suffix, `repeat`, and two- or three-argument pads defaulting to ASCII space. Require int counts/widths and str text arguments. Reject negative repeat and pads whose UTF-8 decoding does not consume exactly one rune with ValueError. Box trimmed views directly and free all growable outputs after boxing.
 
-- [ ] **Step 3: Run focused and full current strings tests**
+- [x] **Step 3: Run focused and full current strings tests**
 
 ```bash
 cmake --build build
@@ -271,7 +271,7 @@ python run_tests.py --filter "stdlib/strings/*.ms"
 
 Expected: all function fixtures and errors pass; parity and Builder remain red only for their missing behavior.
 
-- [ ] **Step 4: Commit remaining module functions**
+- [x] **Step 4: Commit remaining module functions**
 
 ```bash
 git add src/object/ms_str_op.* stdlib/strings tests/ms/stdlib/strings
@@ -284,17 +284,17 @@ git commit -m "✨ feat(strings): add replace trim repeat and pad"
 - Modify: `src/object/ms_string.{c,h}`, `src/object/ms_class.c`, `src/vm/ms_state_internal.h`, `src/gc/ms_gc.c`
 - Test: `tests/ms/stdlib/strings/parity.ms` and existing scripts
 
-- [ ] **Step 1: Verify parity fails specifically at missing str methods**
+- [x] **Step 1: Verify parity fails specifically at missing str methods**
 
 Run `python run_tests.py --filter "stdlib/strings/parity.ms"`.
 
 Expected: runtime AttributeError for `str.toUpper`; module function assertions themselves are already green.
 
-- [ ] **Step 2: Implement str method dispatch and wrappers**
+- [x] **Step 2: Implement str method dispatch and wrappers**
 
 Add `struct MsObject* stringMethods[11]` to `MsState` and mark those entries in `msGcMarkRoots`. Implement `msStringMethod(L, name, create)` using the list-method caching pattern, and add the string branch to `msClassContainerMethod`. Implement `len`, `toUpper`, `toLower`, `split`, `join`, `contains`, `hasPrefix`, `hasSuffix`, `replace`, `trimSpace`, and `indexOf`; receiver is `argv[0]`, visible arity excludes it, and `replace` always uses unlimited replacement. Do not register module-only names or `format`.
 
-- [ ] **Step 3: Run parity and complete regressions**
+- [x] **Step 3: Run parity and complete regressions**
 
 ```bash
 cmake --build build
@@ -305,7 +305,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: parity passes and all pre-existing scripts/CTests remain green.
 
-- [ ] **Step 4: Commit built-in str parity**
+- [x] **Step 4: Commit built-in str parity**
 
 ```bash
 git add src/object/ms_string.* src/object/ms_class.c src/vm/ms_state_internal.h src/gc/ms_gc.c tests/ms/stdlib/strings
@@ -319,7 +319,7 @@ git commit -m "✨ feat(string): share methods with strings module"
 - Modify: `include/mslang/mslang.h`, `src/api/ms_object.c`, `src/object/{ms_class.c,ms_object.c}`, `src/vm/{ms_builtin.c,ms_function.c,ms_state_internal.h,ms_vm.c}`, `src/gc/ms_gc.c`, `stdlib/strings/ms_mod_strings.c`, `CMakeLists.txt`
 - Test: `tests/ms/stdlib/strings/{builder,gc_pressure}.ms`, Builder errors, embed CTests
 
-- [ ] **Step 1: Verify Builder tests fail before C type implementation**
+- [x] **Step 1: Verify Builder tests fail before C type implementation**
 
 Run:
 
@@ -330,7 +330,7 @@ python run_tests.py --filter "stdlib/strings/gc_pressure.ms"
 
 Expected: missing `strings.builder` attribute, not a crash or placeholder object.
 
-- [ ] **Step 2: Implement public and internal C type objects**
+- [x] **Step 2: Implement public and internal C type objects**
 
 Define the exact public `MsTypeDef`, `msDefineType`, and `msCInstanceData` declarations in a self-contained `ctype.h` included by `mslang.h`. Implement:
 
@@ -355,15 +355,15 @@ struct MsObject* msCTypeMethod(struct MsCType* type, const struct MsString* name
 
 Use tag `MS_TYPE_CLASS` for the type object and `MS_TYPE_C_TYPE` for instances, replace an instance's `header.type` with `(struct MsType*)type`, inline and zero the data area, and check `sizeof + instanceSize` overflow. Add a state-rooted list of defined C types; root type, name, methods, and list across construction. Traverse type names/method dictionaries, account exact instance sizes, call finalize before freeing instance storage, and map C instances to public `MS_TYPE_INSTANCE` while C type objects map to `MS_TYPE_CLASS`.
 
-- [ ] **Step 3: Wire attributes, calls, and representation**
+- [x] **Step 3: Wire attributes, calls, and representation**
 
 For C instances, look up C methods and return bound methods; reject attribute writes/deletes. Distinguish C type objects from user classes through the state-rooted C type registry before any `MsClass` cast. Add C type call support in both `msVmCallObject` and the bytecode call path by sharing an instantiation helper: allocate and root the instance, prepend it to init arguments, reject arguments when init is NULL, and return the instance after successful init. Route `str`/`print` through `toString`, with `<Name object>` fallback.
 
-- [ ] **Step 4: Implement Builder and registration**
+- [x] **Step 4: Implement Builder and registration**
 
 Define `struct MsStrBuilder { struct MsStrBuf buf; }`. Register a `StringBuilder` type with `write`/`toString` methods, finalize, and representation callback. `strings.builder()` requires zero arguments, constructs through `msNewCInstance`, and initializes the buffer. `write` appends one str and returns `argv[0]`; `toString` boxes without clearing. Register `builder` only after the type has been rooted successfully.
 
-- [ ] **Step 5: Run Builder, GC, embedding, and full Debug tests**
+- [x] **Step 5: Run Builder, GC, embedding, and full Debug tests**
 
 ```bash
 cmake --build build
@@ -375,7 +375,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: all strings fixtures, embed tests, existing scripts, and CTests pass, including automatic and shutdown finalization without leaks.
 
-- [ ] **Step 6: Commit C type and Builder support**
+- [x] **Step 6: Commit C type and Builder support**
 
 ```bash
 git add CMakeLists.txt include/mslang src/api src/object src/vm src/gc stdlib/strings tests/ms/stdlib/strings
@@ -388,11 +388,11 @@ git commit -m "✨ feat(strings): add C-backed string builder"
 - Modify: `docs/tasks/20-stdlib-strings.md`, `docs/tasks/README.md`, this plan
 - Test: complete Debug, Release, and shared suites
 
-- [ ] **Step 1: Audit acceptance coverage and update records**
+- [x] **Step 1: Audit acceptance coverage and update records**
 
 Compare every task 20 acceptance item with source and fixtures. Confirm all 22 names, exact include guards, self-contained headers, generated-table reproducibility, code-point semantics, ten shared operations, C type rooting/finalization, negative categories, and no module-only str methods. Mark the task and index complete only after local tests pass. Record actual totals and explicitly leave Linux, macOS, and ASAN unverified.
 
-- [ ] **Step 2: Run final Debug, Release, shared, and hygiene checks**
+- [x] **Step 2: Run final Debug, Release, shared, and hygiene checks**
 
 ```bash
 cmake --build build
@@ -413,11 +413,11 @@ git status --short
 
 Expected: every build and test passes; artifact checking passes; status contains only intended source/document changes. Debug uses the project's existing MSVC runtime checks, and Release/shared outputs stay in their designated subdirectories.
 
-- [ ] **Step 3: Perform specification and code review**
+- [x] **Step 3: Perform specification and code review**
 
 Review the complete diff from `62d8f75`. Check Unicode range generation, every empty-input boundary, signed count/width handling, allocation overflow, list/root restoration, C instance type pointers, init/method binding, representation callbacks, finalization during sweep and shutdown, and shared exports. Fix each in-scope defect with a failing regression first, rerun affected suites, and commit fixes using the prescribed gitmoji format.
 
-- [ ] **Step 4: Commit completion records**
+- [x] **Step 4: Commit completion records**
 
 ```bash
 git add docs/tasks docs/superpowers/plans/2026-11-26-task-20-stdlib-strings.md
@@ -427,3 +427,12 @@ git commit -m "📝 docs(strings): complete task 20"
 - [ ] **Step 5: Merge and clean up after verification**
 
 From the main Worktree, confirm it is clean, merge `task-20-stdlib-strings` with a non-fast-forward merge commit named `🔧 chore(strings): merge task 20`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
+
+## Actual implementation and verification notes
+
+- Tasks 1–6 were completed in the isolated Worktree using red-green TDD. The initial suite failed 29/29 for the expected missing behavior. Three fixture expectations were corrected where the fixtures themselves contradicted the approved title/replacement semantics.
+- The complete diff was independently reviewed. Four findings were fixed with regressions in `567be4b`: eager StringBuilder registration prevents public type confusion, `splitN("", "", 1)` returns `[""]`, C payload offsets preserve `max_align_t` alignment, and direct C API tests cover both constructor entry points, initialization errors, alignment, explicit GC, and shutdown finalization. Independent re-review found no remaining Critical or Important issues.
+- Unicode generation is deterministic. Independent review compared all 1,477 uppercase and 1,460 lowercase mappings against official Unicode 16.0.0 data and confirmed the 25 White_Space entries.
+- Final Windows x64 MSVC 14.38.33130 results: static Debug (`/RTC1`), static Release, and shared Debug each configured and built successfully, with **18/18 CTests** and **199/199 scripts** in every configuration. The focused strings suite passed **29/29**.
+- Four changed/new headers passed standalone MSVC `/W4 /WX` compilation probes. Generated tables matched byte-for-byte, `python tools/check_build_artifacts.py .` found no artifacts outside `build/`, and `git diff --check` passed.
+- Linux, macOS, and ASAN were not verified on this machine. Individual wrappers do not all have OOM fault-injection coverage; this is a residual test limitation, not a claimed verification result.

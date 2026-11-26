@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [18 C API 基础](18-c-api-foundation.md) |
+| v0.1 | ✅ | [18 C API 基础](18-c-api-foundation.md) |
 
 ## 任务目标
 
@@ -293,14 +293,22 @@ struct MsStrBuilder {       // instance data, obtained via msCInstanceData
 - `errors_type.ms`（配 `errors_type.exit`）：首参数非 str、参数个数错误、`join` 的列表含非 str 元素——任一即置错误退出码 1（脚本在首个断言前触发，文件逐一覆盖时拆为多个小脚本或在注释标明首触发点；实现时按首触发点拆分为 `errors_type_*.ms` 若干文件）。
 - `errors_value.ms`（配 `errors_value.exit`）：`repeat(s, -1)`、`padLeft(s, 5, "ab")`（pad 非单码点）——同上分文件拆分。
 
+## 本地验证与实现记录
+
+- 严格按 TDD 先建立 29 个 strings 脚本用例并确认全部因功能缺失而失败，再分组实现至全绿；`parity.ms` 覆盖 10 个重叠操作，C API 测试直接覆盖公开 C 类型构造、初始化失败、数据区对齐、显式 GC 与关闭状态时的 finalizer。
+- 独立代码审查确认生成表与官方 Unicode 16.0.0 的 1,477 个大写和 1,460 个小写简单映射一致。审查发现的 StringBuilder 类型冲突、`splitN("", "", 1)` 边界、C 数据区对齐和构造路径覆盖缺口均先加回归再修复；复审无遗留 Critical/Important 问题（`567be4b`）。
+- Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**199/199 脚本**；Debug strings 聚焦测试为 **29/29**。
+- `include/mslang/ctype.h`、`src/object/ms_ctype.h`、`src/object/ms_str_op.h`、`stdlib/strings/ms_mod_strings.h` 分别经 MSVC `/W4 /WX` 独立编译通过；Unicode 表重复生成逐字节一致，构建产物检查与 `git diff --check` 通过。
+- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1`、OOM 注入、GC 压力与分配计数断言不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。
+
 ## 验收标准
 
-- [ ] `stdlib/strings/ms_mod_strings.{c,h}`、`src/object/ms_str_op.{c,h}`、`src/object/ms_case_table.c`、`tools/gen_unicode_tables.py` 存在；guard 分别为 `MSLANG_STDLIB_STRINGS_MS_MOD_STRINGS_H_` 与 `MSLANG_SRC_OBJECT_MS_STR_OP_H_`；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef）。
-- [ ] 07-stdlib §2 的 22 个名字全部实现并可经 `strings.f(...)` 调用；语义与「详细设计」第 2 节总表逐条一致（码点索引、非重叠计数、空子串/空 sep/空 old 边界、`n` 各档位、pad 单码点约束）。
-- [ ] 大小写转换为 Unicode 简单映射（1:1、无 `ß` 展开、无 locale 规则），映射表由 `tools/gen_unicode_tables.py` 生成并标注 Unicode 版本；空白判定用 White_Space 属性。
-- [ ] 10 个重叠操作与内建 str 方法共享 `msStrOp*` 算法层且结果相等（`parity.ms` 通过）；内建方法侧的重构不改变行为，任务 06 既有测试保持绿色。
-- [ ] Builder 经 C 自定义类型实现，`write` 返回自身支持链式，`toString` 不清空，`finalize` 释放内部缓冲且无泄漏。
-- [ ] 模块层遵守 GC 根纪律（split/fields/join 的 list 入根、`msAsCString` 指针窗口内不调用其他 API）与失败路径逆序释放；堆分配全部经 `msAlloc`/`msRealloc`/`msFree`。
-- [ ] `tests/ms/stdlib/strings/` 覆盖「测试方案」全部清单项，`python run_tests.py` 全绿（含两个负向用例的预期退出码 1），`ctest --test-dir build` 并入通过；构建产物只落在 `build/`。
+- [x] `stdlib/strings/ms_mod_strings.{c,h}`、`src/object/ms_str_op.{c,h}`、`src/object/ms_case_table.c`、`tools/gen_unicode_tables.py` 存在；guard 分别为 `MSLANG_STDLIB_STRINGS_MS_MOD_STRINGS_H_` 与 `MSLANG_SRC_OBJECT_MS_STR_OP_H_`；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef）。
+- [x] 07-stdlib §2 的 22 个名字全部实现并可经 `strings.f(...)` 调用；语义与「详细设计」第 2 节总表逐条一致（码点索引、非重叠计数、空子串/空 sep/空 old 边界、`n` 各档位、pad 单码点约束）。
+- [x] 大小写转换为 Unicode 简单映射（1:1、无 `ß` 展开、无 locale 规则），映射表由 `tools/gen_unicode_tables.py` 生成并标注 Unicode 版本；空白判定用 White_Space 属性。
+- [x] 10 个重叠操作与内建 str 方法共享 `msStrOp*` 算法层且结果相等（`parity.ms` 通过）；内建方法侧的重构不改变行为，任务 06 既有测试保持绿色。
+- [x] Builder 经 C 自定义类型实现，`write` 返回自身支持链式，`toString` 不清空，`finalize` 释放内部缓冲且无泄漏。
+- [x] 模块层遵守 GC 根纪律（split/fields/join 的 list 入根、`msAsCString` 指针窗口内不调用其他 API）与失败路径逆序释放；堆分配全部经 `msAlloc`/`msRealloc`/`msFree`。
+- [x] `tests/ms/stdlib/strings/` 覆盖「测试方案」全部清单项，`python run_tests.py` 全绿（含两个负向用例的预期退出码 1），`ctest --test-dir build` 并入通过；构建产物只落在 `build/`。
 - [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过，Debug 构建（ASAN / `/RTC`）无内存错误与泄漏报告。
-- [ ] 无 TBD/TODO 占位；对任务 06/18/19 的接口假定（码点原语、`msRegisterModule`/`msDefineType`、注册链与全局预绑定机制）在实现时已对齐定名。
+- [x] 无 TBD/TODO 占位；对任务 06/18/19 的接口假定（码点原语、`msRegisterModule`/`msDefineType`、注册链与全局预绑定机制）在实现时已对齐定名。
