@@ -219,7 +219,7 @@ size_t msObjSize(MsState* L, const struct MsObject* obj) {
       return sizeof(struct MsClass);
     case MS_TYPE_C_TYPE: {
       const struct MsCType* type = msCTypeFromInstance(obj);
-      return sizeof(struct MsCInstance) + (type == NULL ? 0 : type->instanceSize);
+      return msCInstanceDataOffset() + (type == NULL ? 0 : type->instanceSize);
     }
     case MS_TYPE_INSTANCE:
       return sizeof(struct MsInstance);

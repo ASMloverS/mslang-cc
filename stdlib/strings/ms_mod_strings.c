@@ -413,7 +413,8 @@ struct MsStrBuilder {
 
 static struct MsStrBuilder* stringsBuilderData(MsState* L, int64_t argc, struct MsObject** argv,
     const char* name, int64_t expected) {
-  if (argc != expected || argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_C_TYPE) {
+  if (argc != expected || argv == NULL || argv[0] == NULL || msObjectTag(argv[0]) != MS_TYPE_C_TYPE
+      || msCTypeFromInstance(argv[0]) != msCTypeFind(L, "StringBuilder")) {
     msRaiseTypeError(L, "StringBuilder.%s() received invalid arguments", name);
     return NULL;
   }
@@ -478,10 +479,8 @@ static struct MsObject* stringsBuilder(MsState* L, int64_t argc, struct MsObject
   }
   struct MsCType* type = msCTypeFind(L, "StringBuilder");
   if (type == NULL) {
-    type = (struct MsCType*)msDefineType(L, &stringsBuilderTypeDef);
-    if (type == NULL) {
-      return NULL;
-    }
+    msRaiseRuntimeError(L, "StringBuilder type is not registered");
+    return NULL;
   }
   struct MsObject* instance = msNewCInstance(L, type);
   if (instance == NULL) {
@@ -546,6 +545,11 @@ MsResult msStringsRegister(MsState* L) {
   }
   while (L->gc.rootCount > rootDepth) {
     msGcRootPop(L);
+  }
+  if (result == MS_OK && msCTypeFind(L, "StringBuilder") == NULL) {
+    if (msDefineType(L, &stringsBuilderTypeDef) == NULL) {
+      result = msStateErrorResult(L);
+    }
   }
   return result;
 }

@@ -19,8 +19,9 @@ typedef struct {
 // copied as needed. Returns NULL and sets L's error for invalid definitions or allocation failure.
 MS_API MsObject* msDefineType(MsState* L, const MsTypeDef* def);
 
-// Returns the zero-initialized inline data area of a C type instance. The area has the registered instanceSize and is
-// owned by the instance. Passing any other object is a programming error and returns NULL in release builds.
+// Returns the zero-initialized inline data area of a C type instance. The area has the registered instanceSize, is
+// aligned for max_align_t, and is owned by the instance. Passing any other object is a programming error and returns
+// NULL in release builds.
 MS_API void* msCInstanceData(MsObject* instance);
 
 #endif  // MSLANG_INCLUDE_MSLANG_CTYPE_H_

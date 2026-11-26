@@ -10,6 +10,7 @@ assert(isinstance(builder, type(builder)))
 assert(str(type(builder)) == "<type 'StringBuilder'>")
 assert(builder.write("!").toString() == "a中!")
 assert(strings.builder().write("a").write("b").toString() == "ab")
+assert(type(strings.builder())().toString() == "")
 large := strings.builder()
 for i := 0; i < 2000; i++ {
     assert(large.write("ab") is large)

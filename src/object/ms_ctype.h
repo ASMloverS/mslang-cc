@@ -25,6 +25,7 @@ struct MsCType* msCTypeFromObject(MsState* L, const struct MsObject* obj);
 struct MsCType* msCTypeFromInstance(const struct MsObject* instance);
 struct MsCType* msCTypeFind(MsState* L, const char* name);
 struct MsObject* msNewCInstance(MsState* L, struct MsCType* type);
+size_t msCInstanceDataOffset(void);
 struct MsObject* msCTypeMethod(MsState* L, struct MsCType* type, const struct MsString* name);
 
 #endif  // MSLANG_SRC_OBJECT_MS_CTYPE_H_

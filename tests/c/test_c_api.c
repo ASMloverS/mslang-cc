@@ -1,5 +1,9 @@
 #include <errno.h>
 #include <math.h>
+#include <stdalign.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <mslang/mslang.h>
@@ -572,6 +576,124 @@ MS_TEST(cApi, callMethodsAndAccessAttributes) {
   msCloseState(L);
 }
 
+struct MsEmbedPayload {
+  int64_t value;
+  int* finalizeCount;
+  long double alignment;
+};
+
+static MsObject* msEmbedTypeInit(MsState* L, int64_t argc, MsObject** argv) {
+  if (argc != 2 || msTypeOf(argv[1]) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "EmbedType() requires one int");
+    return NULL;
+  }
+  struct MsEmbedPayload* payload = (struct MsEmbedPayload*)msCInstanceData(argv[0]);
+  if (payload->alignment != 0.0) {
+    msRaiseRuntimeError(L, "EmbedType() payload was not zero initialized");
+    return NULL;
+  }
+  payload->value = msAsInt(L, argv[1]);
+  payload->alignment = (long double)payload->value;
+  if (payload->value < 0) {
+    msRaiseValueError(L, "EmbedType() value must be non-negative");
+    return NULL;
+  }
+  return argv[0];
+}
+
+static void msEmbedTypeFinalize(MsObject* instance) {
+  struct MsEmbedPayload* payload = (struct MsEmbedPayload*)msCInstanceData(instance);
+  if (payload->finalizeCount != NULL) {
+    ++*payload->finalizeCount;
+  }
+}
+
+static MsObject* msEmbedTypeToString(MsState* L, MsObject* instance) {
+  const struct MsEmbedPayload* payload = (const struct MsEmbedPayload*)msCInstanceData(instance);
+  char text[64];
+  int len = snprintf(text, sizeof(text), "EmbedType(%lld)", (long long)payload->value);
+  if (len < 0 || (size_t)len >= sizeof(text)) {
+    msRaiseRuntimeError(L, "EmbedType() representation failed");
+    return NULL;
+  }
+  return msNewStringN(L, text, (size_t)len);
+}
+
+MS_TEST(cApi, customTypeLifecycleAndAlignment) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  const MsTypeDef collision = {
+    .name = "StringBuilder",
+    .instanceSize = 1,
+  };
+  MS_ASSERT_TRUE(msDefineType(L, &collision) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msErrorClear(L);
+
+  const MsTypeDef definition = {
+    .name = "EmbedType",
+    .instanceSize = sizeof(struct MsEmbedPayload),
+    .init = msEmbedTypeInit,
+    .finalize = msEmbedTypeFinalize,
+    .toString = msEmbedTypeToString,
+  };
+  MsObject* type = msDefineType(L, &definition);
+  MS_ASSERT_TRUE(type != NULL);
+  msRootPush(L, type);
+  msSetGlobal(L, "EmbedType", type);
+
+  MsObject* arg = msNewInt(L, 42);
+  msRootPush(L, arg);
+  MsObject* instance = msCallObject(L, type, 1, &arg);
+  MS_ASSERT_TRUE(instance != NULL);
+  msRootPush(L, instance);
+  MS_ASSERT_EQ(MS_TYPE_INSTANCE, msTypeOf(instance));
+  struct MsEmbedPayload* payload = (struct MsEmbedPayload*)msCInstanceData(instance);
+  MS_ASSERT_TRUE(payload != NULL);
+  MS_ASSERT_EQ(42, payload->value);
+  MS_ASSERT_TRUE((uintptr_t)payload % alignof(struct MsEmbedPayload) == 0);
+  MS_ASSERT_TRUE(((uintptr_t)payload - (uintptr_t)instance) % 16 == 0);
+  int finalizeCount = 0;
+  payload->finalizeCount = &finalizeCount;
+  msSetGlobal(L, "temporaryEmbedded", instance);
+  msRootPop(L);
+  msRootPop(L);
+  msSetGlobal(L, "temporaryEmbedded", msNewNil(L));
+  msGCCollect(L);
+  MS_ASSERT_EQ(1, finalizeCount);
+
+  arg = msNewInt(L, -1);
+  msRootPush(L, arg);
+  MS_ASSERT_TRUE(msCallObject(L, type, 1, &arg) == NULL);
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msRootPop(L);
+  msErrorClear(L);
+
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "scriptEmbedded := EmbedType(7)\n"
+      "assert(str(scriptEmbedded) == \"EmbedType(7)\")\n"));
+  instance = msGetGlobal(L, "scriptEmbedded");
+  payload = (struct MsEmbedPayload*)msCInstanceData(instance);
+  payload->finalizeCount = &finalizeCount;
+  msSetGlobal(L, "scriptEmbedded", msNewNil(L));
+  msGCCollect(L);
+  MS_ASSERT_EQ(2, finalizeCount);
+
+  arg = msNewInt(L, 9);
+  msRootPush(L, arg);
+  instance = msCallObject(L, type, 1, &arg);
+  MS_ASSERT_TRUE(instance != NULL);
+  msRootPush(L, instance);
+  payload = (struct MsEmbedPayload*)msCInstanceData(instance);
+  payload->finalizeCount = &finalizeCount;
+  msSetGlobal(L, "liveEmbedded", instance);
+  msRootPop(L);
+  msRootPop(L);
+  msRootPop(L);
+  msCloseState(L);
+  MS_ASSERT_EQ(3, finalizeCount);
+}
+
 MS_TEST(cApi, callableAndClassTypeTags) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
@@ -655,6 +777,7 @@ static const MsTestCase msTestCases[] = {
   {"cApi.dictOperations", testcApidictOperations},
   {"cApi.callScriptAndCFunctions", testcApicallScriptAndCFunctions},
   {"cApi.callMethodsAndAccessAttributes", testcApicallMethodsAndAccessAttributes},
+  {"cApi.customTypeLifecycleAndAlignment", testcApicustomTypeLifecycleAndAlignment},
   {"cApi.callableAndClassTypeTags", testcApicallableAndClassTypeTags},
   {"cApi.nullArguments", testcApinullArguments},
 };

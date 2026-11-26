@@ -344,11 +344,14 @@ size_t msStrOpCount(const char* s, size_t sLen, const char* sub, size_t subLen) 
 
 static size_t msStrOpSplitCount(const char* s, size_t sLen, const char* sep, size_t sepLen,
     int64_t maxPieces) {
-  if (maxPieces == 0 || (sLen == 0 && sepLen == 0)) {
+  if (maxPieces == 0) {
     return 0;
   }
   if (maxPieces == 1) {
     return 1;
+  }
+  if (sLen == 0 && sepLen == 0) {
+    return 0;
   }
   if (sepLen == 0) {
     size_t runeCount = msUtf8RuneCount(s, sLen);

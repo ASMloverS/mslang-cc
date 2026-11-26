@@ -1,5 +1,6 @@
 #include "object/ms_ctype.h"
 
+#include <stdalign.h>
 #include <string.h>
 
 #include "core/ms_memory.h"
@@ -38,15 +39,22 @@ struct MsCType* msCTypeFind(MsState* L, const char* name) {
   return NULL;
 }
 
+size_t msCInstanceDataOffset(void) {
+  const size_t minimumAlignment = 16;
+  size_t alignment = alignof(max_align_t) > minimumAlignment ? alignof(max_align_t) : minimumAlignment;
+  return (sizeof(struct MsCInstance) + alignment - 1) / alignment * alignment;
+}
+
 struct MsObject* msNewCInstance(MsState* L, struct MsCType* type) {
   if (L == NULL || type == NULL) {
     return NULL;
   }
-  if (type->instanceSize > SIZE_MAX - sizeof(struct MsCInstance)) {
+  size_t dataOffset = msCInstanceDataOffset();
+  if (type->instanceSize > SIZE_MAX - dataOffset) {
     msStateSetOom(L);
     return NULL;
   }
-  size_t size = sizeof(struct MsCInstance) + type->instanceSize;
+  size_t size = dataOffset + type->instanceSize;
   struct MsCInstance* instance = (struct MsCInstance*)msObjectAlloc(&L->heap, MS_TYPE_C_TYPE, size);
   if (instance == NULL) {
     msStateSetOom(L);
@@ -54,7 +62,7 @@ struct MsObject* msNewCInstance(MsState* L, struct MsCType* type) {
   }
   instance->header.type = (struct MsType*)type;
   if (type->instanceSize > 0) {
-    memset((unsigned char*)instance + sizeof(*instance), 0, type->instanceSize);
+    memset((unsigned char*)instance + dataOffset, 0, type->instanceSize);
   }
   return (struct MsObject*)instance;
 }
@@ -64,7 +72,7 @@ void* msCInstanceData(MsObject* instance) {
   if (instance == NULL || msObjectTag(instance) != MS_TYPE_C_TYPE) {
     return NULL;
   }
-  return (unsigned char*)instance + sizeof(struct MsCInstance);
+  return (unsigned char*)instance + msCInstanceDataOffset();
 }
 
 struct MsObject* msCTypeMethod(MsState* L, struct MsCType* type, const struct MsString* name) {
