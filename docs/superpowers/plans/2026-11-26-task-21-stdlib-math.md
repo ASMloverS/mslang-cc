@@ -301,7 +301,7 @@ git commit -m "✨ feat(math): add powers and logarithms"
 - Modify: `stdlib/ms_std_math.c`
 - Test: `tests/ms/stdlib/math/{trig,predicates}.ms` and associated errors
 
-- [ ] **Step 1: Implement trigonometric wrappers**
+- [x] **Step 1: Implement trigonometric wrappers**
 
 Require one numeric argument for `sin`, `cos`, `tan`, `asin`, `acos`, and `atan`, and two for `atan2(y, x)`. Guard asin/acos with:
 
@@ -314,11 +314,11 @@ if (x < -1.0 || x > 1.0) {
 
 Use `atan2(y, x)` in that argument order and box all results with `msNewFloat`.
 
-- [ ] **Step 2: Implement special-value predicates**
+- [x] **Step 2: Implement special-value predicates**
 
 Require exactly one numeric argument for each predicate, extract through the common double helper, and return `msNewBool` from `isnan(value)`, `isinf(value) != 0`, and `isfinite(value)`. Register the exact script spellings `isNaN`, `isInf`, and `isFinite`.
 
-- [ ] **Step 3: Build and run focused tests**
+- [x] **Step 3: Build and run focused tests**
 
 ```bash
 cmake --build build
@@ -331,7 +331,7 @@ python run_tests.py --filter "stdlib/math/errors_type_is_nan_string.ms"
 
 Expected: every selected fixture passes, including int predicate inputs and infinities.
 
-- [ ] **Step 4: Commit trigonometry and predicates**
+- [x] **Step 4: Commit trigonometry and predicates**
 
 ```bash
 git add stdlib/ms_std_math.c

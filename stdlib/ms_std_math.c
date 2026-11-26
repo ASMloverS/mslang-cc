@@ -211,6 +211,58 @@ static MsObject* msStdMathLog10(MsState* L, int64_t argc, MsObject** argv) {
   return msStdMathLogUnary(L, argc, argv, "log10", log10);
 }
 
+static MsObject* msStdMathSin(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathUnary(L, argc, argv, "sin", sin);
+}
+
+static MsObject* msStdMathCos(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathUnary(L, argc, argv, "cos", cos);
+}
+
+static MsObject* msStdMathTan(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathUnary(L, argc, argv, "tan", tan);
+}
+
+static MsObject* msStdMathAtan(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathUnary(L, argc, argv, "atan", atan);
+}
+
+static MsObject* msStdMathInverseTrig(MsState* L, int64_t argc, MsObject** argv, const char* name,
+    double (*operation)(double)) {
+  if (!mathCheckArity(L, argc, argv, 1, name)) {
+    return NULL;
+  }
+  double value;
+  if (!mathArgAsDouble(L, argv[0], &value)) {
+    return NULL;
+  }
+  if (value < -1.0 || value > 1.0) {
+    msRaiseValueError(L, "math.%s() domain error", name);
+    return NULL;
+  }
+  return msNewFloat(L, operation(value));
+}
+
+static MsObject* msStdMathAsin(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathInverseTrig(L, argc, argv, "asin", asin);
+}
+
+static MsObject* msStdMathAcos(MsState* L, int64_t argc, MsObject** argv) {
+  return msStdMathInverseTrig(L, argc, argv, "acos", acos);
+}
+
+static MsObject* msStdMathAtan2(MsState* L, int64_t argc, MsObject** argv) {
+  if (!mathCheckArity(L, argc, argv, 2, "atan2")) {
+    return NULL;
+  }
+  double y;
+  double x;
+  if (!mathArgAsDouble(L, argv[0], &y) || !mathArgAsDouble(L, argv[1], &x)) {
+    return NULL;
+  }
+  return msNewFloat(L, atan2(y, x));
+}
+
 static MsObject* msStdMathPredicate(MsState* L, int64_t argc, MsObject** argv, const char* name, int kind) {
   if (!mathCheckArity(L, argc, argv, 1, name)) {
     return NULL;
@@ -237,7 +289,12 @@ static MsObject* msStdMathIsFinite(MsState* L, int64_t argc, MsObject** argv) {
 
 static const MsMethodDef msStdMathMethods[] = {
   {"abs", msStdMathAbs, "abs(x) -> number"},
+  {"acos", msStdMathAcos, "acos(x) -> float"},
+  {"asin", msStdMathAsin, "asin(x) -> float"},
+  {"atan", msStdMathAtan, "atan(x) -> float"},
+  {"atan2", msStdMathAtan2, "atan2(y, x) -> float"},
   {"ceil", msStdMathCeil, "ceil(x) -> number"},
+  {"cos", msStdMathCos, "cos(x) -> float"},
   {"exp", msStdMathExp, "exp(x) -> float"},
   {"floor", msStdMathFloor, "floor(x) -> number"},
   {"isFinite", msStdMathIsFinite, "isFinite(x) -> bool"},
@@ -247,7 +304,9 @@ static const MsMethodDef msStdMathMethods[] = {
   {"log10", msStdMathLog10, "log10(x) -> float"},
   {"log2", msStdMathLog2, "log2(x) -> float"},
   {"pow", msStdMathPow, "pow(x, y) -> float"},
+  {"sin", msStdMathSin, "sin(x) -> float"},
   {"sqrt", msStdMathSqrt, "sqrt(x) -> float"},
+  {"tan", msStdMathTan, "tan(x) -> float"},
   {"trunc", msStdMathTrunc, "trunc(x) -> number"},
   {NULL, NULL, NULL},
 };
