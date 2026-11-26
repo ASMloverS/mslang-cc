@@ -67,6 +67,15 @@ static bool mathArgAsDouble(MsState* L, MsObject* arg, double* out) {
   return false;
 }
 
+static bool mathArgAsInt64(MsState* L, MsObject* arg, int64_t* out) {
+  if (msTypeOf(arg) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "math function requires an int");
+    return false;
+  }
+  *out = msAsInt(L, arg);
+  return true;
+}
+
 static MsObject* msStdMathRound(MsState* L, int64_t argc, MsObject** argv, const char* name,
     double (*operation)(double)) {
   if (!mathCheckArity(L, argc, argv, 1, name)) {
@@ -263,6 +272,82 @@ static MsObject* msStdMathAtan2(MsState* L, int64_t argc, MsObject** argv) {
   return msNewFloat(L, atan2(y, x));
 }
 
+static uint64_t mathAbsMagnitude(int64_t value) {
+  return value < 0 ? (uint64_t)(-(value + 1)) + 1 : (uint64_t)value;
+}
+
+static uint64_t mathGcdMagnitude(uint64_t left, uint64_t right) {
+  while (right != 0) {
+    uint64_t remainder = left % right;
+    left = right;
+    right = remainder;
+  }
+  return left;
+}
+
+static MsObject* msStdMathGcd(MsState* L, int64_t argc, MsObject** argv) {
+  if (!mathCheckArity(L, argc, argv, 2, "gcd")) {
+    return NULL;
+  }
+  int64_t left;
+  int64_t right;
+  if (!mathArgAsInt64(L, argv[0], &left) || !mathArgAsInt64(L, argv[1], &right)) {
+    return NULL;
+  }
+  uint64_t result = mathGcdMagnitude(mathAbsMagnitude(left), mathAbsMagnitude(right));
+  if (result > (uint64_t)INT64_MAX) {
+    msRaiseValueError(L, "math.gcd() result overflows int64");
+    return NULL;
+  }
+  return msNewInt(L, (int64_t)result);
+}
+
+static MsObject* msStdMathLcm(MsState* L, int64_t argc, MsObject** argv) {
+  if (!mathCheckArity(L, argc, argv, 2, "lcm")) {
+    return NULL;
+  }
+  int64_t left;
+  int64_t right;
+  if (!mathArgAsInt64(L, argv[0], &left) || !mathArgAsInt64(L, argv[1], &right)) {
+    return NULL;
+  }
+  if (left == 0 || right == 0) {
+    return msNewInt(L, 0);
+  }
+  uint64_t leftMagnitude = mathAbsMagnitude(left);
+  uint64_t rightMagnitude = mathAbsMagnitude(right);
+  uint64_t divisor = mathGcdMagnitude(leftMagnitude, rightMagnitude);
+  uint64_t quotient = leftMagnitude / divisor;
+  if (quotient > (uint64_t)INT64_MAX / rightMagnitude) {
+    msRaiseValueError(L, "math.lcm() result overflows int64");
+    return NULL;
+  }
+  return msNewInt(L, (int64_t)(quotient * rightMagnitude));
+}
+
+static MsObject* msStdMathFactorial(MsState* L, int64_t argc, MsObject** argv) {
+  if (!mathCheckArity(L, argc, argv, 1, "factorial")) {
+    return NULL;
+  }
+  int64_t value;
+  if (!mathArgAsInt64(L, argv[0], &value)) {
+    return NULL;
+  }
+  if (value < 0) {
+    msRaiseValueError(L, "math.factorial() requires a non-negative int");
+    return NULL;
+  }
+  if (value > 20) {
+    msRaiseValueError(L, "math.factorial() result overflows int64");
+    return NULL;
+  }
+  int64_t result = 1;
+  for (int64_t i = 2; i <= value; ++i) {
+    result *= i;
+  }
+  return msNewInt(L, result);
+}
+
 static MsObject* msStdMathPredicate(MsState* L, int64_t argc, MsObject** argv, const char* name, int kind) {
   if (!mathCheckArity(L, argc, argv, 1, name)) {
     return NULL;
@@ -296,10 +381,13 @@ static const MsMethodDef msStdMathMethods[] = {
   {"ceil", msStdMathCeil, "ceil(x) -> number"},
   {"cos", msStdMathCos, "cos(x) -> float"},
   {"exp", msStdMathExp, "exp(x) -> float"},
+  {"factorial", msStdMathFactorial, "factorial(n) -> int"},
   {"floor", msStdMathFloor, "floor(x) -> number"},
+  {"gcd", msStdMathGcd, "gcd(a, b) -> int"},
   {"isFinite", msStdMathIsFinite, "isFinite(x) -> bool"},
   {"isInf", msStdMathIsInf, "isInf(x) -> bool"},
   {"isNaN", msStdMathIsNaN, "isNaN(x) -> bool"},
+  {"lcm", msStdMathLcm, "lcm(a, b) -> int"},
   {"log", msStdMathLog, "log(x, base) -> float"},
   {"log10", msStdMathLog10, "log10(x) -> float"},
   {"log2", msStdMathLog2, "log2(x) -> float"},

@@ -344,7 +344,7 @@ git commit -m "✨ feat(math): add trigonometry and predicates"
 - Modify: `stdlib/ms_std_math.c`
 - Test: `tests/ms/stdlib/math/int_funcs.ms`, integer type/domain/overflow errors, `gc_pressure.ms`
 
-- [ ] **Step 1: Add the unsigned magnitude and gcd helpers**
+- [x] **Step 1: Add the unsigned magnitude and gcd helpers**
 
 ```c
 static uint64_t mathAbsMagnitude(int64_t value) {
@@ -363,15 +363,15 @@ static uint64_t mathGcdMagnitude(uint64_t left, uint64_t right) {
 
 Extract both gcd arguments as int64, compute the unsigned gcd, and reject a result greater than `INT64_MAX` with ValueError before boxing.
 
-- [ ] **Step 2: Implement overflow-safe lcm**
+- [x] **Step 2: Implement overflow-safe lcm**
 
 Return int zero if either input is zero. Otherwise compute `leftMagnitude / gcd * rightMagnitude`, but before multiplying reject `leftMagnitude / gcd > (uint64_t)INT64_MAX / rightMagnitude`. This check keeps both the uint64 multiplication and the final int64 result representable. Box the non-negative result as int.
 
-- [ ] **Step 3: Implement factorial**
+- [x] **Step 3: Implement factorial**
 
 Require one int. Raise ValueError for negative input or input greater than 20. Initialize a signed int64 result to one and multiply from 2 through n; the accepted range guarantees no overflow. Register gcd/lcm/factorial with their exact signatures.
 
-- [ ] **Step 4: Run integer, GC, full math, and regression suites**
+- [x] **Step 4: Run integer, GC, full math, and regression suites**
 
 ```bash
 cmake --build build
@@ -387,7 +387,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: all math fixtures and all pre-existing scripts/CTests pass without root-depth or memory failures.
 
-- [ ] **Step 5: Commit integer math support**
+- [x] **Step 5: Commit integer math support**
 
 ```bash
 git add stdlib/ms_std_math.c
