@@ -3,8 +3,10 @@
 import argparse
 import difflib
 import os
+import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -45,17 +47,60 @@ def expected_exit_code(script: Path) -> int:
     return int(companion.read_text(encoding="utf-8").strip())
 
 
-def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
-    """Runs one script and returns its pass status and failure details."""
-    expected_exit = expected_exit_code(script)
-    result = subprocess.run(
-        [str(mslang), str(script)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+def companion_lines(script: Path, suffix: str) -> list[str]:
+    """Returns the lines in an optional companion file."""
+    companion = script.with_suffix(suffix)
+    if not companion.is_file():
+        return []
+    return companion.read_text(encoding="utf-8").splitlines()
+
+
+def test_command(mslang: Path, script: Path) -> list[str]:
+    """Builds the command for a script, eval, or REPL fixture."""
+    if script.with_suffix(".cliargs").is_file():
+        command = [str(mslang)]
+        for line in companion_lines(script, ".cliargs"):
+            command.extend(shlex.split(line))
+        return command
+    if script.with_suffix(".stdin").is_file():
+        return [str(mslang)]
+    return [str(mslang), str(script)]
+
+
+def test_environment(script: Path, temporary_dir: Path) -> dict[str, str]:
+    """Merges fixture environment overrides into the inherited environment."""
+    environment = os.environ.copy()
+    for line in companion_lines(script, ".env"):
+        if not line:
+            continue
+        key, value = line.split("=", maxsplit=1)
+        environment[key] = value.replace("{tmp}", str(temporary_dir))
+    return environment
+
+
+def validate_history(path: Path) -> list[str]:
+    """Checks history existence, size, and consecutive duplicate entries."""
+    if not path.is_file():
+        return [f"history file not created: {path}"]
+    lines = path.read_text(encoding="utf-8").splitlines()
+    failures: list[str] = []
+    if not lines:
+        failures.append(f"history file is empty: {path}")
+    if len(lines) > 1000:
+        failures.append(f"history has {len(lines)} lines, expected at most 1000")
+    for previous, current in zip(lines, lines[1:]):
+        if previous == current:
+            failures.append(f"history has consecutive duplicate entry: {current!r}")
+            break
+    return failures
+
+
+def validate_result(
+    result: subprocess.CompletedProcess[str],
+    script: Path,
+    expected_exit: int,
+) -> list[str]:
+    """Checks one process result against its exit, stdout, and stderr files."""
     failures: list[str] = []
     if result.returncode != expected_exit:
         failures.append(
@@ -79,10 +124,69 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
         expected_error = error_companion.read_text(encoding="utf-8").strip()
         if expected_error not in result.stderr:
             failures.append(
-                f"stderr: expected substring {expected_error!r}, got {result.stderr!r}"
+                f"stderr: expected substring {expected_error!r}, "
+                f"got {result.stderr!r}"
             )
     if failures and result.stderr:
         failures.append(f"stderr:\n{result.stderr}")
+    return failures
+
+
+def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
+    """Runs one fixture and returns its pass status and failure details."""
+    expected_exit = expected_exit_code(script)
+    command = test_command(mslang, script)
+    stdin_companion = script.with_suffix(".stdin")
+    input_data = (
+        stdin_companion.read_text(encoding="utf-8")
+        if stdin_companion.is_file()
+        else None
+    )
+    failures: list[str] = []
+    with tempfile.TemporaryDirectory(dir=REPO_ROOT / "build") as temp_dir:
+        temporary_dir = Path(temp_dir)
+        environment = test_environment(script, temporary_dir)
+        history_setting = environment.get("MSLANG_HISTORY")
+        temp_text = str(temporary_dir)
+        default_history = temporary_dir / ".mslang_history"
+        uses_temp_home = any(
+            environment.get(key) == temp_text
+            for key in ("HOME", "USERPROFILE")
+        )
+        history_path: Path | None = None
+        check_disabled_history = False
+        run_count = 1
+        if history_setting:
+            history_path = Path(history_setting)
+            run_count = 2
+        elif history_setting == "" and environment.get("HOME") == temp_text:
+            check_disabled_history = True
+        elif history_setting is None and uses_temp_home:
+            history_path = default_history
+            run_count = 2
+
+        for run_index in range(run_count):
+            result = subprocess.run(
+                command,
+                input=input_data,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                cwd=REPO_ROOT,
+                env=environment,
+            )
+            run_failures = validate_result(result, script, expected_exit)
+            if history_path is not None:
+                run_failures.extend(validate_history(history_path))
+            if check_disabled_history and default_history.exists():
+                run_failures.append(
+                    f"disabled history file was created: {default_history}"
+                )
+            failures.extend(
+                f"run {run_index + 1}: {failure}" for failure in run_failures
+            )
     return not failures, "\n".join(failures)
 
 

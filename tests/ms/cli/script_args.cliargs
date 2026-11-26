@@ -1,0 +1,1 @@
+tests/ms/cli/script_args.ms alpha "beta gamma" -x
