@@ -353,14 +353,17 @@ void msReplDestroy(struct MsRepl* repl) {
 
 int msReplRun(struct MsRepl* repl) {
   MsResult result = MS_OK;
-  if (repl->historyPath == NULL) {
-    result = msReplResolveHistoryPath(repl);
-  }
-  if (result == MS_OK) {
-    result = msReplLoadHistory(repl);
-  }
-  if (result != MS_OK) {
-    return msReplOom();
+  if (!repl->historyLoaded) {
+    if (repl->historyPath == NULL) {
+      result = msReplResolveHistoryPath(repl);
+    }
+    if (result == MS_OK) {
+      result = msReplLoadHistory(repl);
+    }
+    if (result != MS_OK) {
+      return msReplOom();
+    }
+    repl->historyLoaded = true;
   }
 
   while (true) {

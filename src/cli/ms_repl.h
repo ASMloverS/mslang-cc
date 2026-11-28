@@ -24,6 +24,7 @@ struct MsRepl {
   size_t historyCount;
   size_t historyCap;
   char* historyPath;
+  bool historyLoaded;
   char* buffer;
   size_t bufferLen;
   size_t bufferCap;
