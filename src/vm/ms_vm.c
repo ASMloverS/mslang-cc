@@ -143,6 +143,125 @@ void msVmRootPop(MsState* L) {
   msGcRootPop(L);
 }
 
+static const struct MsTryBlock* msVmFindTryBlock(const struct MsProto* proto, int pc) {
+  if (proto == NULL || pc < 0) {
+    return NULL;
+  }
+  const struct MsTryBlock* best = NULL;
+  uint32_t bestWidth = UINT32_MAX;
+  for (int i = 0; i < proto->tryBlocksLen; ++i) {
+    const struct MsTryBlock* entry = &proto->tryBlocks[i];
+    if ((uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd) {
+      continue;
+    }
+    uint32_t width = entry->pcEnd - entry->pcStart;
+    if (best == NULL || width < bestWidth) {
+      best = entry;
+      bestWidth = width;
+    }
+  }
+  return best;
+}
+
+static void msVmRestoreRoots(MsState* L, size_t rootDepth) {
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
+}
+
+static MsResult msVmRaiseAt(MsState* L, struct MsCoroutine* co, int stopAt,
+    struct MsObject* value, bool reraise) {
+  size_t rootDepth = L->gc.rootCount;
+  if (value == NULL || msVmRootPush(L, value) != MS_OK) {
+    return MS_ERROR_OOM;
+  }
+  struct MsObject* exceptionObject = value;
+  if (!reraise && msExceptionFromObject(L, value) == NULL) {
+    if (msObjectTag(value) == MS_TYPE_CLASS
+        && msExceptionIsExceptionClass(L, (const struct MsClass*)value)) {
+      struct MsCallArgs args = {0};
+      if (msExceptionInstantiate(L, (struct MsClass*)value, &args, &exceptionObject) != MS_OK) {
+        msVmRestoreRoots(L, rootDepth);
+        return msStateErrorResult(L);
+      }
+    } else {
+      struct MsObject* message = (struct MsObject*)msStringFromCStr(&L->heap,
+          "raised object must be BaseException or an exception class");
+      exceptionObject = msExceptionNew(L, msExceptionTypeOf(L, MS_EXC_TYPE_ERROR), message);
+      if (exceptionObject == NULL) {
+        msVmRestoreRoots(L, rootDepth);
+        return msStateErrorResult(L);
+      }
+    }
+  }
+  if (msExceptionFromObject(L, exceptionObject) == NULL) {
+    msVmRestoreRoots(L, rootDepth);
+    return msVmRuntimeError(L, "invalid pending exception");
+  }
+  if (exceptionObject != value && msVmRootPush(L, exceptionObject) != MS_OK) {
+    msVmRestoreRoots(L, rootDepth);
+    return MS_ERROR_OOM;
+  }
+
+  while (co->frameCount > stopAt) {
+    struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+    co->stackTop = frame->baseIndex + frame->proto->localCount;
+    const struct MsTryBlock* entry = msVmFindTryBlock(frame->proto, frame->pc - 1);
+    if (entry != NULL) {
+      uint16_t slot = MS_NO_SLOT;
+      int target = -1;
+      if (entry->handlerPc != MS_PROTO_PC_NONE) {
+        slot = entry->excSlot;
+        target = (int)entry->handlerPc;
+      } else if (entry->finallyPc != MS_PROTO_PC_NONE) {
+        slot = entry->pendingSlot;
+        target = (int)entry->finallyPc;
+      }
+      if (slot != MS_NO_SLOT && slot < frame->proto->localCount && target >= 0) {
+        co->stack[frame->baseIndex + slot] = exceptionObject;
+        frame->pc = target;
+        msStateClearError(L);
+        msVmRestoreRoots(L, rootDepth);
+        return MS_OK;
+      }
+    }
+    msUpvalueClose(co, co->stack + frame->baseIndex);
+    co->stackTop = frame->baseIndex - 1;
+    --co->frameCount;
+  }
+  L->error = exceptionObject;
+  L->errorResult = MS_ERROR_RUNTIME;
+  msVmRestoreRoots(L, rootDepth);
+  return MS_ERROR_RUNTIME;
+}
+
+MsResult msVmRaise(MsState* L, struct MsCoroutine* co, struct MsObject* value) {
+  if (L == NULL || co == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  return msVmRaiseAt(L, co, 0, value, false);
+}
+
+MsResult msVmRaiseFmt(MsState* L, struct MsCoroutine* co, MsExceptionId id, const char* fmt, ...) {
+  if (L == NULL || co == NULL || fmt == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  va_list args;
+  va_start(args, fmt);
+  msStateRaiseV(L, "", NULL, fmt, args);
+  va_end(args);
+  if (msStateErrorResult(L) != MS_OK) {
+    return msStateErrorResult(L);
+  }
+  struct MsObject* message = L->error;
+  struct MsObject* exception = msExceptionNew(L, msExceptionTypeOf(L, id), message);
+  msStateClearError(L);
+  if (exception == NULL) {
+    return msStateErrorResult(L);
+  }
+  return msVmRaise(L, co, exception);
+}
+
 static void msVmRootRestore(MsState* L, size_t rootCount) {
   while (L->gc.rootCount > rootCount) {
     msGcRootPop(L);
@@ -1884,6 +2003,17 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         result = msVmPropagatedErrorAt(L, frame);
         break;
       }
+      case MS_OP_RAISE:
+      case MS_OP_RERAISE: {
+        int slot = msOpDecodeA(instr);
+        if (slot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "exception local index out of bounds");
+          break;
+        }
+        struct MsObject* exception = co->stack[frame->baseIndex + slot];
+        result = msVmRaiseAt(L, co, stopAt, exception, msOpDecodeOp(instr) == MS_OP_RERAISE);
+        break;
+      }
       case MS_OP_PRINT_EXPR: {
         int frameIndex = co->frameCount - 1;
         result = msVmPrintExpr(L, co, frameIndex);
@@ -1907,7 +2037,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         break;
     }
     if (result != MS_OK) {
-      if (result == MS_ERROR_RUNTIME) {
+      if (result == MS_ERROR_RUNTIME && msExceptionFromObject(L, L->error) == NULL) {
         result = msVmWrapErrorAt(L, frame);
       }
       msVmDiscardFrames(co, stopAt);

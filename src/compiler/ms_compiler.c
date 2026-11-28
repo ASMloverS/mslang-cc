@@ -1795,6 +1795,29 @@ static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node)
   }
 }
 
+static void msCompilerCompileRaise(struct MsCompiler* c, const struct MsAst* node) {
+  int slot = msCompilerAllocHiddenLocal(c);
+  if (slot < 0) {
+    return;
+  }
+  msCompilerCompileExpr(c, node->as.raiseStmt.value);
+  msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)slot, 0, -1);
+  if (node->as.raiseStmt.fromValue != NULL && c->sticky == MS_OK) {
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)slot, 0, 1);
+    msCompilerCompileExpr(c, node->as.raiseStmt.fromValue);
+    struct MsString* name = msCompilerNameFromSlice(c, "__cause__", 9);
+    if (name != NULL) {
+      int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
+      if (index < 0) {
+        msCompilerSyncBuilder(c);
+      } else {
+        msCompilerEmitABC(c, MS_OP_SET_ATTR, 0, (uint16_t)index, -2);
+      }
+    }
+  }
+  msCompilerEmitABC(c, MS_OP_RAISE, (uint8_t)slot, 0, 0);
+}
+
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
@@ -1869,6 +1892,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_RETURN:
       msCompilerCompileReturn(c, node);
+      break;
+    case MS_AST_RAISE:
+      msCompilerCompileRaise(c, node);
       break;
     case MS_AST_FUNC_DECL:
       msCompilerCompileFunction(c, node);

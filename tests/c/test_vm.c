@@ -57,6 +57,7 @@ MS_TEST(vm, stateLifecycleGlobalsAndErrors) {
   }
 
   int initialGlobals = L->globalsLen;
+  int expectedGlobalsCap = L->globalsCap;
   MS_ASSERT_TRUE(msNewNil(L) == msNewNil(L));
   MS_ASSERT_TRUE(msNewBool(L, true) == msNewBool(L, true));
   MS_ASSERT_TRUE(msNewBool(L, false) != msNewBool(L, true));
@@ -80,7 +81,10 @@ MS_TEST(vm, stateLifecycleGlobalsAndErrors) {
     MS_ASSERT_EQ(MS_OK, msStateSetGlobal(L, globalName, answer));
   }
   MS_ASSERT_EQ(initialGlobals + 10, L->globalsLen);
-  MS_ASSERT_EQ(32, L->globalsCap);
+  while (expectedGlobalsCap < L->globalsLen) {
+    expectedGlobalsCap *= 2;
+  }
+  MS_ASSERT_EQ(expectedGlobalsCap, L->globalsCap);
   MS_ASSERT_TRUE(msStateGetGlobal(L, name) == answer);
   MS_ASSERT_TRUE(msStateGetGlobal(L, msStringFromCStr(&L->heap, "global_0")) == answer);
   MS_ASSERT_EQ(MS_OK, msStateSetGlobal(L, name, ratio));
@@ -691,6 +695,49 @@ MS_TEST(vm, coroutineLifecycleAndNilReturn) {
   MS_ASSERT_TRUE(fixture.result == msNewNil(fixture.L));
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(1, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, raiseStoresExceptionAndRestoresEntry) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* exception = msExceptionNew(fixture.L,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR), msHeapNil(&fixture.L->heap));
+  MS_ASSERT_TRUE(exception != NULL);
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RAISE, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(fixture.L));
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR)));
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  struct MsProto* callerProto = msVmTestRawProto();
+  MS_ASSERT_TRUE(callerProto != NULL);
+  MS_ASSERT_EQ(MS_OK, msVmPushFrame(fixture.L, &fixture.co, callerProto, 0, NULL));
+  exception = msExceptionNew(fixture.L, msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR),
+      msHeapNil(&fixture.L->heap));
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RAISE, 0, 0));
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&fixture.builder, &fixture.proto));
+  MS_ASSERT_EQ(MS_OK, msVmPushFrame(fixture.L, &fixture.co, fixture.proto, 0, NULL));
+  int entryTop = fixture.co.stackTop;
+  fixture.status = msVmRun(fixture.L, &fixture.co, 1);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(1, fixture.co.frameCount);
+  MS_ASSERT_EQ(entryTop, fixture.co.stackTop);
+  msProtoFree(callerProto);
   msVmFixtureDestroy(&fixture);
 }
 
@@ -3772,6 +3819,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.FunctionBindArgsVarArgAllocationFailuresPropagate", testvmfunctionBindArgsVarArgAllocationFailuresPropagate},
   {"Vm.SlowOperatorSemantics", testvmslowOperatorSemantics},
   {"Vm.CoroutineLifecycleAndNilReturn", testvmcoroutineLifecycleAndNilReturn},
+  {"Vm.RaiseStoresExceptionAndRestoresEntry", testvmraiseStoresExceptionAndRestoresEntry},
   {"Vm.BooleanConstantsLoad", testvmbooleanConstantsLoad},
   {"Vm.PushFrameBuildsWindowAndGrows", testvmpushFrameBuildsWindowAndGrows},
   {"Vm.PushFrameValidatesArgumentsAndLimits", testvmpushFrameValidatesArgumentsAndLimits},

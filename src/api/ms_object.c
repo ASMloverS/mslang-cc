@@ -224,7 +224,7 @@ double msAsFloat(MsState* L, MsObject* obj) {
 }
 
 const char* msAsCString(MsState* L, MsObject* obj) {
-  if (L != NULL && obj != NULL && msObjectTag(obj) == MS_TYPE_INSTANCE) {
+  if (L != NULL && obj != NULL && msObjectTag(obj) == MS_INTERNAL_TYPE_INSTANCE) {
     struct MsException* exception = msExceptionFromObject(L, obj);
     if (exception != NULL) {
       struct MsObject* text = msExceptionStr(L, exception);

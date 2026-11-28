@@ -53,6 +53,15 @@ MS_TEST(cApi, syntaxAndRuntimeResults) {
   MS_ASSERT_TRUE(message != NULL && strstr(message, "broken.ms") != NULL);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalString(L, "assert(false)\n"));
   MS_ASSERT_EQ(MS_OK, msEvalString(L, "assert(true)\n"));
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, "raise ValueError(\"x\")\n", "raise.ms"));
+  error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  MS_ASSERT_EQ(MS_TYPE_INSTANCE, msTypeOf(error));
+  message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL);
+  if (message != NULL) {
+    MS_ASSERT_EQ(0, strcmp(message, "ValueError: x"));
+  }
   msCloseState(L);
 }
 
