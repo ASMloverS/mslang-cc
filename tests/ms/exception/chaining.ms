@@ -42,4 +42,16 @@ try {
     invalidCount += 1
 }
 assert(invalidCount == 2)
+
+validationContext := ValueError("validation context")
+try {
+    try {
+        raise validationContext
+    } except ValueError {
+        ValueError("too", "many")
+    }
+} except TypeError as e {
+    assert(e.__context__ == validationContext)
+    assert(e.traceback != nil)
+}
 print("ok: chaining")

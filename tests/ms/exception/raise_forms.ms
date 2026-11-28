@@ -52,4 +52,28 @@ try {
     invalidCount += 1
 }
 assert(invalidCount == 4)
+
+cause := ValueError("class cause")
+classFromCaught := false
+try {
+    raise ValueError from cause
+} except ValueError as e {
+    assert(e.__cause__ == cause)
+    classFromCaught = true
+}
+assert(classFromCaught)
+
+try {
+    raise 42 from cause
+} except TypeError as e {
+    assert(e.traceback != nil)
+    invalidCount += 1
+}
+try {
+    ValueError("a", "b")
+} except TypeError as e {
+    assert(e.traceback != nil)
+    invalidCount += 1
+}
+assert(invalidCount == 6)
 print("ok: raise_forms")

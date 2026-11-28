@@ -16,6 +16,8 @@
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
+MS_API const char* msAsCString(MsState* L, MsObject* obj);
+
 static struct MsObject* msTestGcCFunction(MsState* L, int64_t argc, struct MsObject** argv) {
   MS_UNUSED(argc);
   MS_UNUSED(argv);
@@ -865,6 +867,24 @@ MS_TEST(gc, exceptionCyclesAndTracebackAreTraversed) {
   msCloseState(L);
 }
 
+MS_TEST(gc, errorGetFormattingRootsException) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, "raise ValueError(\"rooted\")\n", "rooted.ms"));
+  MsObject* error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  L->gc.thresholdBytes = 0;
+  const char* message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL);
+  if (message != NULL) {
+    MS_ASSERT_EQ(0, strcmp(message, "ValueError: rooted"));
+  }
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
   {"gc.stateConfigurationThresholds", testgcstateConfigurationThresholds},
@@ -891,6 +911,7 @@ static const MsTestCase msTestCases[] = {
   {"gc.functionsSurviveAcrossEvaluations", testgcfunctionsSurviveAcrossEvaluations},
   {"gc.compilationProtectsConstantsUnderPressure", testgccompilationProtectsConstantsUnderPressure},
   {"gc.exceptionCyclesAndTracebackAreTraversed", testgcexceptionCyclesAndTracebackAreTraversed},
+  {"gc.errorGetFormattingRootsException", testgcerrorGetFormattingRootsException},
 };
 
 MS_TEST_MAIN(msTestCases)

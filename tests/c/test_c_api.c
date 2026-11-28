@@ -782,6 +782,32 @@ MS_TEST(cApi, nullArguments) {
   msCloseState(L);
 }
 
+MS_TEST(cApi, exceptionFormattingAndLegacyMessagesSurviveGc) {
+  MsConfig config = {.gcThresholdBytes = 1};
+  MsState* L = msNewStateWithConfig(&config);
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, "raise ValueError(\"rooted\")\n", "rooted.ms"));
+  MsObject* error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  const char* message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL);
+  if (message != NULL) {
+    MS_ASSERT_EQ(0, strcmp(message, "ValueError: rooted"));
+  }
+
+  const char* source =
+      "try {\n"
+      "    assert(false, \"a long legacy assertion message that cannot be interned by the runtime\")\n"
+      "} except AssertionError as e {\n"
+      "    assert(e.message == \"a long legacy assertion message that cannot be interned by the runtime\")\n"
+      "}\n";
+  MS_ASSERT_EQ(MS_OK, msEvalStringAs(L, source, "legacy-gc.ms"));
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
   {"cApi.publicSurfaceAndLifecycle", testcApipublicSurfaceAndLifecycle},
   {"cApi.evalAndGlobals", testcApievalAndGlobals},
@@ -798,6 +824,8 @@ static const MsTestCase msTestCases[] = {
   {"cApi.customTypeLifecycleAndAlignment", testcApicustomTypeLifecycleAndAlignment},
   {"cApi.callableAndClassTypeTags", testcApicallableAndClassTypeTags},
   {"cApi.nullArguments", testcApinullArguments},
+  {"cApi.exceptionFormattingAndLegacyMessagesSurviveGc",
+      testcApiexceptionFormattingAndLegacyMessagesSurviveGc},
 };
 
 MS_TEST_MAIN(msTestCases)

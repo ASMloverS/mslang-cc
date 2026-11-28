@@ -2077,25 +2077,19 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
 
 static void msCompilerCompileRaise(struct MsCompiler* c, const struct MsAst* node) {
   int slot = msCompilerAllocHiddenLocal(c);
-  if (slot < 0) {
+  int causeSlot = msCompilerAllocHiddenLocal(c);
+  if (slot < 0 || causeSlot < 0) {
     return;
   }
   msCompilerCompileExpr(c, node->as.raiseStmt.value);
   msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)slot, 0, -1);
+  uint16_t encodedCause = 0;
   if (node->as.raiseStmt.fromValue != NULL && c->sticky == MS_OK) {
-    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)slot, 0, 1);
     msCompilerCompileExpr(c, node->as.raiseStmt.fromValue);
-    struct MsString* name = msCompilerNameFromSlice(c, "__cause__", 9);
-    if (name != NULL) {
-      int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)name);
-      if (index < 0) {
-        msCompilerSyncBuilder(c);
-      } else {
-        msCompilerEmitABC(c, MS_OP_SET_ATTR, 0, (uint16_t)index, -2);
-      }
-    }
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)causeSlot, 0, -1);
+    encodedCause = (uint16_t)causeSlot + 1;
   }
-  msCompilerEmitABC(c, MS_OP_RAISE, (uint8_t)slot, 0, 0);
+  msCompilerEmitABC(c, MS_OP_RAISE, (uint8_t)slot, encodedCause, 0);
 }
 
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node) {
@@ -2246,6 +2240,21 @@ static struct MsFuncCtx* msCompilerPushFunc(struct MsCompiler* c, const struct M
   return fn;
 }
 
+static bool msCompilerHasJumpToEnd(const struct MsFuncCtx* fn) {
+  int codeLen = fn->builder.proto.codeLen;
+  for (int pc = 0; pc < codeLen; ++pc) {
+    uint32_t instruction = fn->builder.proto.code[pc];
+    if (msOpFormatOf(msOpDecodeOp(instruction)) != MS_OPFMT_SAX) {
+      continue;
+    }
+    int64_t target = (int64_t)pc + 1 + msOpDecodeSAx(instruction);
+    if (target == codeLen) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
   struct MsFuncCtx* fn = c->fn;
   struct MsProto* proto = NULL;
@@ -2253,7 +2262,8 @@ static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
   if (c->sticky == MS_OK) {
     int codeLen = fn->builder.proto.codeLen;
     if (codeLen == 0
-        || msOpDecodeOp(fn->builder.proto.code[codeLen - 1]) != MS_OP_RETURN) {
+        || msOpDecodeOp(fn->builder.proto.code[codeLen - 1]) != MS_OP_RETURN
+        || msCompilerHasJumpToEnd(fn)) {
       msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
       msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
     }

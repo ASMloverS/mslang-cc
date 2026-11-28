@@ -53,4 +53,22 @@ try {
 }
 assert(len(readers) == 1)
 assert(readers[0]() == "updated")
+
+handlerReaders := []
+func closeBeforeHandler() {
+    try {
+        value := "first"
+        func readHandlerValue() {
+            return value
+        }
+        handlerReaders.append(readHandlerValue)
+        raise ValueError("handler")
+    } except ValueError as e {
+        pass
+    }
+}
+
+closeBeforeHandler()
+assert(len(handlerReaders) == 1)
+assert(handlerReaders[0]() == "first")
 print("ok: propagation")

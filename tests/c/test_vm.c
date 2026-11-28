@@ -37,6 +37,13 @@ static struct MsObject* msVmTestCAddOne(MsState* L, int64_t argc, struct MsObjec
   return msNewInt(L, msIntWordValue(argv[0]) + 1);
 }
 
+static struct MsObject* msVmTestCRaiseInt(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_UNUSED(argc);
+  MS_UNUSED(argv);
+  msRaise(L, msNewInt(L, 42));
+  return NULL;
+}
+
 static struct MsProto* msVmTestRawProto(void) {
   struct MsProtoBuilder builder;
   msProtoBuilderInit(&builder);
@@ -738,6 +745,27 @@ MS_TEST(vm, raiseStoresExceptionAndRestoresEntry) {
   MS_ASSERT_EQ(1, fixture.co.frameCount);
   MS_ASSERT_EQ(entryTop, fixture.co.stackTop);
   msProtoFree(callerProto);
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  fixture.status = msVmRaiseFmt(fixture.L, &fixture.co, MS_EXC_VALUE_ERROR, "bad %d", 3);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR)));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "ValueError: bad 3"));
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  struct MsObject* invalidRaise = msNewCFunction(fixture.L,
+      msStringFromCStr(&fixture.L->heap, "invalidRaise"), msVmTestCRaiseInt);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, invalidRaise));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_TYPE_ERROR)));
   msVmFixtureDestroy(&fixture);
 }
 

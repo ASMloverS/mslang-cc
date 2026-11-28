@@ -113,6 +113,19 @@ func nestedReturn(trace) {
 nestedTrace := []
 assert(nestedReturn(nestedTrace) == ["inner-return", "outer-return"])
 
+func fallthroughAfterReturn(shouldReturn) {
+    try {
+        if shouldReturn {
+            return "returned"
+        }
+    } finally {
+        pass
+    }
+}
+
+assert(fallthroughAfterReturn(true) == "returned")
+assert(fallthroughAfterReturn(false) is nil)
+
 func overrideReturn() {
     try {
         return "try"
