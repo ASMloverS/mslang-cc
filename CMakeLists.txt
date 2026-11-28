@@ -115,6 +115,7 @@ endif()
 
 add_executable(mslang-cli
     src/cli/main.c
+    src/cli/ms_cli_error.c
     src/cli/ms_repl.c
     src/platform/ms_terminal.c)
 target_link_libraries(mslang-cli PRIVATE mslang)

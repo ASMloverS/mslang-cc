@@ -2028,18 +2028,18 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
     }
     msCompilerPatchListDestroy(&matched);
     msCompilerCompileExceptBody(c, clause, excSlot);
+    struct MsTryBlock handlerGuard = {
+      .pcStart = (uint32_t)clauseStart,
+      .pcEnd = (uint32_t)msCompilerCurrentPc(c),
+      .handlerPc = MS_PROTO_PC_NONE,
+      .finallyPc = finallyPc >= 0 ? (uint32_t)finallyPc : MS_PROTO_PC_NONE,
+      .excSlot = (uint16_t)excSlot,
+      .pendingSlot = context.finallyBlock != NULL ? (uint16_t)pendingSlot : MS_NO_SLOT,
+    };
+    if (msProtoAddTryBlockEntry(&c->fn->builder, &handlerGuard) != MS_OK) {
+      msCompilerSyncBuilder(c);
+    }
     if (context.finallyBlock != NULL) {
-      struct MsTryBlock handlerGuard = {
-        .pcStart = (uint32_t)clauseStart,
-        .pcEnd = (uint32_t)msCompilerCurrentPc(c),
-        .handlerPc = MS_PROTO_PC_NONE,
-        .finallyPc = (uint32_t)finallyPc,
-        .excSlot = (uint16_t)excSlot,
-        .pendingSlot = (uint16_t)pendingSlot,
-      };
-      if (msProtoAddTryBlockEntry(&c->fn->builder, &handlerGuard) != MS_OK) {
-        msCompilerSyncBuilder(c);
-      }
       msCompilerCompileFinallyCopy(c, &context);
     }
     int exit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);

@@ -9,6 +9,7 @@
 #include <mslang/state.h>
 #include <mslang/version.h>
 
+#include "cli/ms_cli_error.h"
 #include "cli/ms_repl.h"
 
 enum {
@@ -89,12 +90,6 @@ static int resultExitCode(MsResult result) {
     case MS_ERROR_OOM: return MS_EXIT_OOM;
     default: return MS_EXIT_RUNTIME;
   }
-}
-
-static void cliPrintError(MsState* L) {
-  MsObject* error = msErrorGet(L);
-  const char* message = error == NULL ? NULL : msAsCString(L, error);
-  fprintf(stderr, "%s\n", message == NULL ? "mslang: evaluation failed" : message);
 }
 
 static MsResult cliSetOsArgs(MsState* L, const struct MsCliOptions* options, char** argv) {
@@ -218,9 +213,10 @@ int main(int argc, char** argv) {
         ? msEvalStringAs(L, options.source, "<command-line>")
         : msEvalFile(L, options.source);
   }
+  int exitCode = resultExitCode(result);
   if (result != MS_OK) {
-    cliPrintError(L);
+    exitCode = msCliReportError(L, result, false);
   }
   msCloseState(L);
-  return resultExitCode(result);
+  return exitCode;
 }

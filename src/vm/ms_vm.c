@@ -154,7 +154,8 @@ static const struct MsTryBlock* msVmFindTryBlock(const struct MsProto* proto, in
   uint32_t bestWidth = UINT32_MAX;
   for (int i = 0; i < proto->tryBlocksLen; ++i) {
     const struct MsTryBlock* entry = &proto->tryBlocks[i];
-    if ((uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd) {
+    if ((uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd
+        || (entry->handlerPc == MS_PROTO_PC_NONE && entry->finallyPc == MS_PROTO_PC_NONE)) {
       continue;
     }
     uint32_t width = entry->pcEnd - entry->pcStart;
@@ -164,6 +165,33 @@ static const struct MsTryBlock* msVmFindTryBlock(const struct MsProto* proto, in
     }
   }
   return best;
+}
+
+static struct MsObject* msVmActiveException(MsState* L, struct MsCoroutine* co) {
+  if (co->frameCount == 0) {
+    return NULL;
+  }
+  struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+  const struct MsTryBlock* best = NULL;
+  uint32_t bestWidth = UINT32_MAX;
+  int pc = frame->pc - 1;
+  for (int i = 0; i < frame->proto->tryBlocksLen; ++i) {
+    const struct MsTryBlock* entry = &frame->proto->tryBlocks[i];
+    if (entry->handlerPc != MS_PROTO_PC_NONE || entry->excSlot == MS_NO_SLOT
+        || pc < 0 || (uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd) {
+      continue;
+    }
+    uint32_t width = entry->pcEnd - entry->pcStart;
+    if (best == NULL || width < bestWidth) {
+      best = entry;
+      bestWidth = width;
+    }
+  }
+  if (best == NULL || best->excSlot >= frame->proto->localCount) {
+    return NULL;
+  }
+  struct MsObject* active = co->stack[frame->baseIndex + best->excSlot];
+  return msExceptionFromObject(L, active) == NULL ? NULL : active;
 }
 
 static void msVmRestoreRoots(MsState* L, size_t rootDepth) {
@@ -204,6 +232,21 @@ static MsResult msVmRaiseAt(MsState* L, struct MsCoroutine* co, int stopAt,
   if (exceptionObject != value && msVmRootPush(L, exceptionObject) != MS_OK) {
     msVmRestoreRoots(L, rootDepth);
     return MS_ERROR_OOM;
+  }
+  struct MsException* exception = msExceptionFromObject(L, exceptionObject);
+  if (!reraise && msObjectTag(exception->traceback) == MS_TYPE_NIL) {
+    if (msObjectTag(exception->cause) == MS_TYPE_NIL) {
+      struct MsObject* active = msVmActiveException(L, co);
+      if (active != NULL && active != exceptionObject) {
+        exception->context = active;
+      }
+    }
+    MsResult captureResult = msExceptionCaptureTraceback(L, co, exception);
+    if (captureResult != MS_OK) {
+      msStateSetOom(L);
+      msVmRestoreRoots(L, rootDepth);
+      return captureResult;
+    }
   }
 
   while (co->frameCount > stopAt) {

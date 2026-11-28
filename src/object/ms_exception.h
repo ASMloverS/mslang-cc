@@ -69,5 +69,9 @@ bool msExceptionSetAttr(MsState* L, struct MsException* exception, const struct 
     struct MsObject* value, MsResult* result);
 bool msExceptionDelAttr(MsState* L, struct MsException* exception, const struct MsString* name);
 bool msExceptionHasAttr(const struct MsException* exception, const struct MsString* name);
+MsResult msExceptionCaptureTraceback(MsState* L, struct MsCoroutine* co,
+    struct MsException* exception);
+void msExceptionPrintUncaught(MsState* L, struct MsObject* object, FILE* out);
+bool msExceptionSystemExitCode(MsState* L, struct MsObject* object, FILE* out, int* exitCode);
 
 #endif  // MSLANG_SRC_OBJECT_MS_EXCEPTION_H_

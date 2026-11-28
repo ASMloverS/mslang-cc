@@ -4,6 +4,8 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_dict.h"
+#include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
@@ -309,4 +311,178 @@ bool msExceptionDelAttr(MsState* L, struct MsException* exception, const struct 
 bool msExceptionHasAttr(const struct MsException* exception, const struct MsString* name) {
   struct MsObject* ignored = NULL;
   return msExceptionGetAttr((struct MsException*)exception, name, &ignored);
+}
+
+static void msExceptionRestoreRoots(MsState* L, size_t rootDepth) {
+  while (L->gc.rootCount > rootDepth) {
+    msGcRootPop(L);
+  }
+}
+
+static MsResult msExceptionDictPut(MsState* L, struct MsDict* dict, const char* keyText,
+    struct MsObject* value) {
+  size_t rootDepth = L->gc.rootCount;
+  if (value == NULL || msGcRootPush(L, value) != MS_OK) {
+    return MS_ERROR_OOM;
+  }
+  struct MsString* key = msStringFromCStr(&L->heap, keyText);
+  MsResult result = key == NULL ? MS_ERROR_OOM : msGcRootPush(L, (struct MsObject*)key);
+  if (result == MS_OK) {
+    result = msDictSetValue(L, dict, (struct MsObject*)key, value);
+  }
+  msExceptionRestoreRoots(L, rootDepth);
+  return result;
+}
+
+MsResult msExceptionCaptureTraceback(MsState* L, struct MsCoroutine* co,
+    struct MsException* exception) {
+  MS_ASSERT(L != NULL && co != NULL && exception != NULL);
+  if (msObjectTag(exception->traceback) != MS_TYPE_NIL) {
+    return MS_OK;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* listObject = msNewList(L, co->frameCount);
+  if (listObject == NULL || msGcRootPush(L, listObject) != MS_OK) {
+    msExceptionRestoreRoots(L, rootDepth);
+    return MS_ERROR_OOM;
+  }
+  MsResult result = MS_OK;
+  for (int i = co->frameCount - 1; i >= 0 && result == MS_OK; --i) {
+    struct MsCallFrame* frame = &co->frames[i];
+    struct MsObject* dictObject = msNewDict(L);
+    if (dictObject == NULL || msGcRootPush(L, dictObject) != MS_OK) {
+      result = MS_ERROR_OOM;
+      break;
+    }
+    struct MsDict* dict = (struct MsDict*)dictObject;
+    struct MsObject* file = frame->proto->sourceFile != NULL
+        ? (struct MsObject*)frame->proto->sourceFile
+        : (struct MsObject*)msStringFromCStr(&L->heap, "<unknown>");
+    result = msExceptionDictPut(L, dict, "file", file);
+    struct MsObject* line = (struct MsObject*)msIntNew(&L->heap,
+        (int64_t)msProtoLineAt(frame->proto, frame->pc - 1));
+    if (result == MS_OK) {
+      result = msExceptionDictPut(L, dict, "line", line);
+    }
+    struct MsObject* function = NULL;
+    if (frame->function == NULL || frame->proto->name == NULL) {
+      function = (struct MsObject*)msStringFromCStr(&L->heap, "<module>");
+    } else {
+      function = (struct MsObject*)frame->proto->name;
+    }
+    if (result == MS_OK) {
+      result = msExceptionDictPut(L, dict, "function", function);
+    }
+    if (result == MS_OK) {
+      result = msListAppendValue(L, (struct MsList*)listObject, dictObject);
+    }
+    msGcRootPop(L);
+  }
+  if (result == MS_OK) {
+    exception->traceback = listObject;
+  }
+  msExceptionRestoreRoots(L, rootDepth);
+  return result;
+}
+
+static struct MsObject* msExceptionDictGet(MsState* L, const struct MsDict* dict, const char* keyText) {
+  struct MsString* key = msStringFromCStr(&L->heap, keyText);
+  if (key == NULL) {
+    return NULL;
+  }
+  return msDictGetValue(L, (struct MsDict*)dict, (struct MsObject*)key);
+}
+
+static void msExceptionPrintTraceback(MsState* L, struct MsException* exception, FILE* out) {
+  if (msObjectTag(exception->traceback) != MS_TYPE_LIST) {
+    return;
+  }
+  struct MsList* list = (struct MsList*)exception->traceback;
+  fputs("Traceback (most recent call last):\n", out);
+  for (int64_t i = msListLen(list) - 1; i >= 0; --i) {
+    struct MsObject* item = list->items[i];
+    if (msObjectTag(item) != MS_TYPE_DICT) {
+      continue;
+    }
+    struct MsDict* dict = (struct MsDict*)item;
+    struct MsObject* file = msExceptionDictGet(L, dict, "file");
+    struct MsObject* line = msExceptionDictGet(L, dict, "line");
+    struct MsObject* function = msExceptionDictGet(L, dict, "function");
+    if (file == NULL || line == NULL || function == NULL
+        || msObjectTag(file) != MS_TYPE_STRING || msObjectTag(line) != MS_TYPE_INT
+        || msObjectTag(function) != MS_TYPE_STRING) {
+      continue;
+    }
+    fprintf(out, "  File \"%s\", line %lld, in %s\n", msStringData((struct MsString*)file),
+        (long long)msIntWordValue(line), msStringData((struct MsString*)function));
+  }
+}
+
+static void msExceptionPrintChain(MsState* L, struct MsException* exception, FILE* out,
+    struct MsException** seen, int depth) {
+  if (depth >= 64) {
+    fputs("exception chain is too deep\n", out);
+    return;
+  }
+  for (int i = 0; i < depth; ++i) {
+    if (seen[i] == exception) {
+      fputs("exception chain contains a cycle\n", out);
+      return;
+    }
+  }
+  seen[depth] = exception;
+  bool hasCause = msObjectTag(exception->cause) != MS_TYPE_NIL;
+  struct MsObject* linked = hasCause ? exception->cause : exception->context;
+  struct MsException* parent = msExceptionFromObject(L, linked);
+  if (parent != NULL) {
+    msExceptionPrintChain(L, parent, out, seen, depth + 1);
+    fputs(hasCause
+        ? "\nThe above exception was the direct cause of the following exception:\n\n"
+        : "\nDuring handling of the above exception, another exception occurred:\n\n", out);
+  }
+  msExceptionPrintTraceback(L, exception, out);
+  struct MsObject* text = msExceptionStr(L, exception);
+  if (text != NULL) {
+    fprintf(out, "%s\n", msStringData((struct MsString*)text));
+  }
+}
+
+void msExceptionPrintUncaught(MsState* L, struct MsObject* object, FILE* out) {
+  if (L == NULL || object == NULL || out == NULL) {
+    return;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  if (msGcRootPush(L, object) != MS_OK) {
+    return;
+  }
+  struct MsException* exception = msExceptionFromObject(L, object);
+  if (exception != NULL) {
+    struct MsException* seen[64];
+    msExceptionPrintChain(L, exception, out, seen, 0);
+  } else {
+    const char* message = msStateErrorMessage(L);
+    fputs(message == NULL ? "mslang: evaluation failed\n" : message, out);
+  }
+  msExceptionRestoreRoots(L, rootDepth);
+}
+
+bool msExceptionSystemExitCode(MsState* L, struct MsObject* object, FILE* out, int* exitCode) {
+  if (L == NULL || object == NULL || exitCode == NULL
+      || !msExceptionIsA(L, object, msExceptionTypeOf(L, MS_EXC_SYSTEM_EXIT))) {
+    return false;
+  }
+  struct MsException* exception = msExceptionFromObject(L, object);
+  if (msObjectTag(exception->message) == MS_TYPE_INT) {
+    *exitCode = (int)msIntWordValue(exception->message);
+  } else if (msObjectTag(exception->message) == MS_TYPE_STRING) {
+    struct MsString* message = (struct MsString*)exception->message;
+    if (out != NULL) {
+      fwrite(msStringData(message), 1, msStringByteLen(message), out);
+      fputc('\n', out);
+    }
+    *exitCode = 1;
+  } else {
+    *exitCode = 0;
+  }
+  return true;
 }

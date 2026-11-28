@@ -10,6 +10,7 @@
 #include <mslang/error.h>
 #include <mslang/object.h>
 
+#include "cli/ms_cli_error.h"
 #include "compiler/ms_compiler.h"
 #include "core/ms_diag.h"
 #include "core/ms_memory.h"
@@ -385,12 +386,6 @@ static void msReplSaveHistory(struct MsRepl* repl) {
   fclose(file);
 }
 
-static void msReplPrintError(MsState* L) {
-  MsObject* error = msErrorGet(L);
-  const char* message = error == NULL ? NULL : msAsCString(L, error);
-  fprintf(stderr, "%s\n", message == NULL ? "mslang: evaluation failed" : message);
-}
-
 static MsResult msReplEval(struct MsRepl* repl) {
   return msEvalSourceWithFlags(repl->L, repl->buffer, repl->bufferLen, "<repl>", MS_COMPILE_REPL);
 }
@@ -471,7 +466,11 @@ int msReplRun(struct MsRepl* repl) {
         return msReplOom();
       }
       if (result != MS_OK) {
-        msReplPrintError(repl->L);
+        int exitCode = msCliReportError(repl->L, result, true);
+        if (exitCode >= 0) {
+          msReplSaveHistory(repl);
+          return exitCode;
+        }
       }
     }
     msReplClearBuffer(repl);
