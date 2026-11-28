@@ -62,6 +62,15 @@ MS_TEST(cApi, syntaxAndRuntimeResults) {
   if (message != NULL) {
     MS_ASSERT_EQ(0, strcmp(message, "ValueError: x"));
   }
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, "1 / 0\n", "divide.ms"));
+  error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  MS_ASSERT_EQ(MS_TYPE_INSTANCE, msTypeOf(error));
+  message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL);
+  if (message != NULL) {
+    MS_ASSERT_EQ(0, strcmp(message, "ZeroDivisionError: division by zero"));
+  }
   msCloseState(L);
 }
 

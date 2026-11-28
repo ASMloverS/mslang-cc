@@ -140,10 +140,21 @@ MsResult msStateSetGlobal(MsState* L, const struct MsString* name, struct MsObje
 }
 
 const char* msStateErrorMessage(const MsState* L) {
-  if (L->error == NULL || msObjectTag(L->error) != MS_TYPE_STRING) {
+  if (L->error == NULL) {
     return NULL;
   }
-  return msStringData((const struct MsString*)L->error);
+  if (msObjectTag(L->error) == MS_TYPE_STRING) {
+    return msStringData((const struct MsString*)L->error);
+  }
+  struct MsException* exception = msExceptionFromObject((MsState*)L, L->error);
+  if (exception == NULL) {
+    return NULL;
+  }
+  if (msObjectTag(exception->legacyMessage) == MS_TYPE_STRING) {
+    return msStringData((const struct MsString*)exception->legacyMessage);
+  }
+  struct MsObject* text = msExceptionStr((MsState*)L, exception);
+  return text == NULL ? NULL : msStringData((const struct MsString*)text);
 }
 
 MsResult msStateErrorResult(const MsState* L) {

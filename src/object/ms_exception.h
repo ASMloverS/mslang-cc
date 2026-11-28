@@ -51,6 +51,7 @@ struct MsException {
   struct MsObject* context;
   struct MsObject* traceback;
   struct MsObject* stringCache;
+  struct MsObject* legacyMessage;
 };
 
 MsResult msExceptionInitTypes(MsState* L);

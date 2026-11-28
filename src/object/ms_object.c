@@ -178,6 +178,9 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
         if (result == MS_OK) {
           result = msGcMarkValue(gc, exception->stringCache);
         }
+        if (result == MS_OK) {
+          result = msGcMarkValue(gc, exception->legacyMessage);
+        }
       }
       break;
     }

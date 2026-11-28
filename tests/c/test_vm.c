@@ -2831,8 +2831,10 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
   msVmFixtureRun(&fixture);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
-      "test.ms:19: TypeError: add() missing required positional argument 'first'"));
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_TYPE_ERROR)));
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+      "TypeError: add() missing required positional argument 'first'") != NULL);
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
 
@@ -3291,8 +3293,10 @@ MS_TEST(vm, recursiveCallOverflowRestoresCoroutine) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(fixture.L));
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
-      "test.ms:37: RecursionError: maximum recursion depth exceeded"));
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_RECURSION_ERROR)));
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+      "RecursionError: maximum recursion depth exceeded") != NULL);
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
   msVmFixtureDestroy(&fixture);

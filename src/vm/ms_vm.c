@@ -241,6 +241,7 @@ static MsResult msVmRaiseAt(MsState* L, struct MsCoroutine* co, int stopAt,
         exception->context = active;
       }
     }
+    msStateClearError(L);
     MsResult captureResult = msExceptionCaptureTraceback(L, co, exception);
     if (captureResult != MS_OK) {
       msStateSetOom(L);
@@ -279,6 +280,66 @@ static MsResult msVmRaiseAt(MsState* L, struct MsCoroutine* co, int stopAt,
   L->errorResult = MS_ERROR_RUNTIME;
   msVmRestoreRoots(L, rootDepth);
   return MS_ERROR_RUNTIME;
+}
+
+static MsResult msVmRaiseLegacyAt(MsState* L, struct MsCoroutine* co, int stopAt) {
+  struct MsLegacyException {
+    const char* prefix;
+    MsExceptionId id;
+  };
+  static const struct MsLegacyException mappings[] = {
+    {"AssertionError", MS_EXC_ASSERTION_ERROR},
+    {"ZeroDivisionError", MS_EXC_ZERO_DIVISION_ERROR},
+    {"NotImplementedError", MS_EXC_NOT_IMPLEMENTED_ERROR},
+    {"RecursionError", MS_EXC_RECURSION_ERROR},
+    {"AttributeError", MS_EXC_ATTRIBUTE_ERROR},
+    {"OverflowError", MS_EXC_OVERFLOW_ERROR},
+    {"IndexError", MS_EXC_INDEX_ERROR},
+    {"KeyError", MS_EXC_KEY_ERROR},
+    {"NameError", MS_EXC_NAME_ERROR},
+    {"TypeError", MS_EXC_TYPE_ERROR},
+    {"ValueError", MS_EXC_VALUE_ERROR},
+    {"OSError", MS_EXC_OS_ERROR},
+    {"RuntimeError", MS_EXC_RUNTIME_ERROR},
+    {"ImportError", MS_EXC_IMPORT_ERROR},
+    {"StopIteration", MS_EXC_STOP_ITERATION},
+  };
+  const char* message = msStateErrorMessage(L);
+  if (message == NULL) {
+    message = "operation failed";
+  }
+  const char* body = message;
+  if (msVmMessageHasLocation(message)) {
+    body = strstr(message, ": ") + 2;
+  }
+  MsExceptionId id = MS_EXC_RUNTIME_ERROR;
+  for (size_t i = 0; i < MS_ARRAY_LEN(mappings); ++i) {
+    size_t len = strlen(mappings[i].prefix);
+    if (strncmp(body, mappings[i].prefix, len) == 0 && body[len] == ':') {
+      id = mappings[i].id;
+      body += len + 1;
+      if (body[0] == ' ') {
+        ++body;
+      }
+      break;
+    }
+  }
+  if (id == MS_EXC_RUNTIME_ERROR) {
+    if (strcmp(body, "division by zero") == 0 || strcmp(body, "modulo by zero") == 0) {
+      id = MS_EXC_ZERO_DIVISION_ERROR;
+    } else if (strncmp(body, "undefined name '", 16) == 0) {
+      id = MS_EXC_NAME_ERROR;
+    }
+  }
+  struct MsObject* text = (struct MsObject*)msStringFromCStr(&L->heap, body);
+  struct MsObject* exception = msExceptionNew(L, msExceptionTypeOf(L, id), text);
+  if (exception == NULL) {
+    return msStateErrorResult(L);
+  }
+  ((struct MsException*)exception)->legacyMessage = L->error;
+  L->error = exception;
+  L->errorResult = MS_ERROR_RUNTIME;
+  return msVmRaiseAt(L, co, stopAt, exception, false);
 }
 
 MsResult msVmRaise(MsState* L, struct MsCoroutine* co, struct MsObject* value) {
@@ -2112,7 +2173,10 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             continue;
           }
         } else {
-          result = msVmWrapErrorAt(L, frame);
+          result = msVmRaiseLegacyAt(L, co, stopAt);
+          if (result == MS_OK) {
+            continue;
+          }
         }
       }
       msVmDiscardFrames(co, stopAt);

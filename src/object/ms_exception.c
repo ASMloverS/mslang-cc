@@ -158,6 +158,7 @@ struct MsObject* msExceptionNew(MsState* L, struct MsClass* klass, struct MsObje
   exception->context = msHeapNil(&L->heap);
   exception->traceback = msHeapNil(&L->heap);
   exception->stringCache = msHeapNil(&L->heap);
+  exception->legacyMessage = msHeapNil(&L->heap);
   return (struct MsObject*)exception;
 }
 
