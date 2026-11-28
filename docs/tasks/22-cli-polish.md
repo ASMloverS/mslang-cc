@@ -131,6 +131,8 @@ int msReplRun(struct MsRepl* repl);
 
 行编辑说明：v0.1 的行读取基于 `fgets` 行缓冲，不提供光标编辑与方向键回调——原始模式终端输入属平台相关代码，依 [10-c-style.md](../language/10-c-style.md) §9 只能放在 `src/platform/`，而平台抽象层是任务 42（v0.3）。本任务交付的「历史记录」为：会话内历史容器 + 历史文件持久化 + 可供查询的内部 API（`ms_repl.c` 内）；方向键回调在任务 42 落地后接入同一历史容器。此与 §3「历史记录」特性的差距在此显式承认。
 
+历史文件采用逐条目的单行可逆编码：反斜杠 `\` 写为 `\\`，LF 写为 `\n`，CR 写为 `\r`，物理换行仅作条目分隔。加载时逆向解码为原始完整输入，再经同一会话历史追加入口应用空白过滤、连续去重和 1000 条上限；多行输入不会被拆成多条，保存—加载往返保持条目边界及 cap/dedup 语义。
+
 ### 5. 多行输入完整性判定
 
 规范要求「花括号未闭合时续行」。实现不复用手写括号计数，而是复用任务 03 的 lexer 对累积缓冲区做一次完整扫描，统计定界符配对深度：
@@ -177,25 +179,27 @@ static MsResult msCliExposeArgs(MsState* L, const struct MsCliOptions* opts, int
 
 ### 8. `run_tests.py` 同伴文件扩展
 
-为驱动 REPL 与 `-e` 测试，`run_tests.py`（任务 09 建立，本任务扩展，Python 代码继续遵守 PEP 8 + 全量类型标注 + `X | Y` 联合语法）在既有 `.out` / `.exit` 同伴文件之外新增三种：
+为驱动 REPL 与 `-e` 测试，`run_tests.py`（任务 09 建立，本任务扩展，Python 代码继续遵守 PEP 8 + 全量类型标注 + `X | Y` 联合语法）使用以下同伴文件：
 
 | 同伴文件 | 含义 |
 |---|---|
 | `<name>.stdin` | 存在时不传脚本路径，改为把文件内容喂给 `mslang` 的 stdin（REPL 模式） |
+| `<name>.stdin2` | 可选的历史用例第二次运行输入；存在时替代第二轮的 `.stdin`，用于以 EOF 验证首轮历史的加载与保存 |
 | `<name>.cliargs` | 存在时其内容按行（shlex 切分）完整构成 `mslang` 之后的 argv，脚本路径不再自动附加（用于 `-e`、带参脚本） |
 | `<name>.env` | `KEY=VALUE` 行，注入子进程环境（如 `MSLANG_HISTORY` 指向临时历史文件） |
+| `<name>.history` | 可选的历史文件期望全文；每轮运行后与实际历史逐字比对，覆盖编码、条目边界和重载结果 |
 
-三种可组合；`.out`（比对 stdout 全文）与 `.exit`（断言退出码）语义不变。stderr 不比对（错误消息格式属实现细节），负向用例以退出码断言。
+这些同伴文件可组合；`.out`（比对 stdout 全文）与 `.exit`（断言退出码）语义不变。默认不比对 stderr；存在 `.err` 时要求其文本为实际 stderr 的子串，负向用例同时以退出码断言。
 
 ## 实现步骤
 
-1. 扩展 `run_tests.py`：新增 `.stdin` / `.cliargs` / `.env` 同伴文件支持。验证：手工构造一个 `.stdin` 用例（空输入即 EOF），`mslang` 无参启动后读到 EOF 以退出码 0 结束，驱动器判通过。
+1. 扩展 `run_tests.py`：支持 `.stdin` / `.cliargs` / `.env`，并以可选 `.stdin2` / `.history` 驱动历史第二轮输入和逐轮全文断言。验证：手工构造一个 `.stdin` 用例（空输入即 EOF），`mslang` 无参启动后读到 EOF 以退出码 0 结束，驱动器判通过。
 2. 重构 `src/cli/main.c` 参数解析为 `msCliParseArgs`（第 2 节）：`-e`、`--help`、`test` 占位提示、脚本参数区截断。验证：`mslang -e "print(1+1)"` 输出 `2` 退出码 0；`mslang -e` 缺操作数退出码 64；任务 09 的全部脚本/退出码用例不回归。
 3. 实现 `msCliExposeArgs` 占位（第 7 节）。验证：带参脚本打印 `os["args"]` 与 `.out` 比对一致，三种模式 `args[0]` 正确。
 4. 建 `src/cli/ms_repl.{h,c}`：`struct MsRepl`、累积缓冲区管理（`msAlloc/msRealloc/msFree`）、`fgets` 行读取、TTY 判定与提示符门控（第 4 节）。验证：单行输入的 `.stdin` 用例通过（如 `print("hi")` 一行 + EOF）。
 5. 实现 `msReplInputComplete`（第 5 节，lexer 复用）。验证：未闭合 `{`/`[`/`(` 的多行用例、未闭合字符串立即报错不续行、深度为负立即报错。
 6. 接入 REPL 模式编译与 `MS_OP_PRINT_EXPR`（第 6 节，与任务 07/08 实现对齐假定接口）。验证：`1 + 1` 回显 `2`；`print(1)`（返回 nil）不回显；`_` 绑定与 nil 不改写 `_` 的用例。
-7. 历史记录：会话内容器（去重连续重复、超上限截断）+ 历史文件加载/保存（默认 `$HOME/.mslang_history`，`HOME` 缺失时退回 `USERPROFILE`；环境变量 `MSLANG_HISTORY` 覆盖，置空串则禁用）。验证：`.env` 注入临时历史路径的两用例：首次运行写文件、二次运行加载。
+7. 历史记录：会话内容器（去重连续重复、超上限截断）+ 历史文件加载/保存（默认 `$HOME/.mslang_history`，`HOME` 缺失时退回 `USERPROFILE`；环境变量 `MSLANG_HISTORY` 覆盖，置空串则禁用）；保存时将 `\`、LF、CR 可逆编码为单行，加载时逆转并保留多行条目边界。验证：`.env` 注入临时历史路径，两次运行覆盖保存与加载；`repl_history_multiline` 以 `.stdin2` / `.history` 验证多行编码往返和逐轮全文。
 8. `main.c` 接线 REPL 模式：无位置参数时构造 `MsReplConfig` 并 `msReplRun`，退出码透传。验证：任务 09 冒烟用例 + 本任务全部新增用例经 `python run_tests.py` 与 `ctest --test-dir build` 通过。
 9. 三平台（Win/Linux/macOS）× Debug/Release 构建验证；Debug（ASAN / `/RTC`）下无内存错误与泄漏（REPL 历史与缓冲区在 `msReplDestroy` 全数释放）。
 
@@ -206,11 +210,13 @@ static MsResult msCliExposeArgs(MsState* L, const struct MsCliOptions* opts, int
 | 用例 | 同伴文件 | 覆盖点 |
 |---|---|---|
 | `repl_smoke.ms` | `.stdin` `.out` | 无参进入 REPL；单行表达式回显（`1 + 1` → `2`）；`print` 正常输出；EOF 退出码 0；非 TTY 无提示符污染 stdout |
-| `repl_multiline.ms` | `.stdin` `.out` | 未闭合 `{`（dict 字面量）、`[`（list）、`(`（调用参数）跨行续读后正确求值；嵌套定界符；闭合后回显 |
+| `repl_multiline.ms` | `.stdin` `.out` | 未闭合 `{`（dict 字面量）、`[`（list）、`(`（调用与函数参数）跨行续读后正确求值；嵌套定界符；闭合后回显 |
+| `multiline_import.ms` | `.exit` `.err` | 多行 import 闭合定界符前的自动分号由 parser 接受，进入既定任务 07 未实现诊断而非闭合括号语法错误 |
 | `repl_multiline_abort.ms` | `.stdin` `.out` `.exit`(0) | 未闭合字符串不触发续行、按完整输入报语法错误（stderr 不比对）；深度为负（多余 `}`）同理；REPL 报错后继续接受后续输入 |
 | `repl_underscore.ms` | `.stdin` `.out` | `1 + 2` 后 `_` 为 `3`；`_ * 10` → `30`；返回 nil 的语句（`print` 调用）不回显且不改写 `_`；脚本显式写 `_` 后被下次回显覆盖 |
 | `repl_error_recovery.ms` | `.stdin` `.out` `.exit`(0) | 语法错误行、运行时错误行（如 `1 / 0` 若已定语义，或 `assert(false)`）后 REPL 继续；后续表达式回显正常 |
 | `repl_history.ms` | `.stdin` `.env` | `MSLANG_HISTORY` 指向临时文件：会话内输入写入历史文件；驱动器运行两次，第二次进程启动加载既有历史（经历史文件内容断言，由驱动器比对文件存在且非空） |
+| `repl_history_multiline.ms` | `.stdin` `.stdin2` `.env` `.history` | 多行函数输入保存为 `\n` 编码的单条历史；第二轮空输入触发加载—保存；每轮精确比对历史全文，验证条目边界、去重与上限语义不被持久化破坏 |
 | `eval_basic.ms` | `.cliargs`(`-e` + 片段) `.out` | `-e "print(1+1)"` 输出 `2`；片段中无回显（`1+1` 片段无输出） |
 | `eval_error.ms` | `.cliargs` `.exit` | 语法错误片段退出码 2；`assert(false)` 片段退出码 1；缺操作数退出码 64 |
 | `script_args.ms` | `.cliargs`(路径 + `a` `b c`) `.out` | 脚本打印 `os["args"]` 长度与逐元素内容：含路径为 `args[0]`、含空格参数原样保留 |
@@ -223,10 +229,11 @@ static MsResult msCliExposeArgs(MsState* L, const struct MsCliOptions* opts, int
 ## 本地验证与实现记录
 
 - 实现提交包括 `d136a63`（验收夹具）、`84faf3b`（`-e` 与参数）、`4de3692`（REPL 与表达式回显）、`3b13b79`（持久历史）。关键审查修复包括：`5ed9c22` 让 parser 在多行闭合定界符前接受自动分号；`acd34c8` 在 VM 可能重入/扩容后按索引恢复 `PRINT_EXPR` 的 frame；`edd584f`、`be9acc7`、`b9a7279` 分别处理历史容量溢出、重复加载和部分加载 OOM 清理。
+- 最终修复 `1726873` 补齐多行函数参数与 import 的自动分号处理，新增 `multiline_import` 回归；`65ded1e` 实现历史 `\`、LF、CR 的单行可逆编码与加载逆转，新增 `.stdin2` / `.history` 驱动及 `repl_history_multiline` 往返回归；`f1d4dca` 仅简化 `ms_repl` 状态处理，无行为变化。
 - 最终验收审计覆盖三种模式、退出码、无回显、参数边界、lexer 多行与 EOF、`_`/nil、历史规则和平台边界；任务 07 的 `MS_COMPILE_REPL` 与任务 08 的 `MS_OP_PRINT_EXPR` 假定接口均已对齐。收尾阶段未修改功能代码。
-- Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**250/250 脚本**。
+- Windows x64、MSVC 14.38.33130 最终整体终审：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**252/252 脚本**，CLI 聚焦测试均为 **22/22**。
 - `src/cli/ms_repl.h` 与 `src/platform/ms_terminal.h` 均经从 `build/` 内运行的 MSVC `/W4 /WX` 独立编译探针验证；临时探针源和对象已删除。构建产物检查与 `git diff --check` 通过。
-- 最终补充已将 `run_tests.py` 两条超长诊断按 PEP 8 拆行，全文件行宽检查无超过 79 列的行；三个参数夹具均以英文注释注明任务 36 交付正式 os 模块后迁移到 `os.args`。补充验证为 CLI **20/20**、参数相关 **3/3**、旧脚本 `smoke/hello.ms` **1/1**。
+- 最终补充已将 `run_tests.py` 两条超长诊断按 PEP 8 拆行，全文件行宽检查无超过 79 列的行；三个参数夹具均以英文注释注明任务 36 交付正式 os 模块后迁移到 `os.args`。
 - 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与全量测试不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。三平台验收项因此保留未勾选。未执行合并、分支删除或 Worktree 清理。
 
 ## 验收标准
@@ -234,10 +241,10 @@ static MsResult msCliExposeArgs(MsState* L, const struct MsCliOptions* opts, int
 - [x] `mslang`（无参数）进入 REPL：脚本化 stdin 驱动下表达式回显、`print` 输出、EOF 以退出码 0 结束，且 stdout 无提示符污染。
 - [x] REPL 多行输入：`{`/`[`/`(` 未闭合时以 `... ` 续行（交互模式），闭合后整体求值；未闭合字符串与多余闭符号不续行、报编译错误后 REPL 继续。
 - [x] 上次结果绑定 `_`：非 nil 表达式结果打印并写入全局 `_`；nil 不打印、不改写 `_`。
-- [x] 历史记录：会话内历史去重与上限截断；历史文件在退出时保存、启动时加载；`MSLANG_HISTORY` 环境变量覆盖路径、置空禁用。
+- [x] 历史记录：会话内历史去重与上限截断；历史文件在退出时保存、启动时加载；每条以 `\`、LF、CR 的单行可逆编码保持多行条目边界，加载逆转后仍应用 cap/dedup；`MSLANG_HISTORY` 环境变量覆盖路径、置空禁用。
 - [x] `mslang -e "print(1+1)"` 输出 `2`、退出码 0；`-e` 无回显；语法/运行时错误分别退出码 2/1；缺操作数与未知选项退出码 64；`mslang test` 提示尚未支持并退出码 64。
 - [x] 脚本参数经占位 `os` 全局暴露：`os["args"][0]` 为脚本路径 / `"-e"` / `""`，尾随参数原样（含空格）；文档与测试均已注明任务 36 完成后切换到正式 `os.args`。
 - [x] `src/cli/ms_repl.h` guard 为 `MSLANG_SRC_CLI_MS_REPL_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`）。
-- [x] `run_tests.py` 支持 `.stdin` / `.cliargs` / `.env` 同伴文件且遵守仓库 Python 规范；`python run_tests.py` 与 `ctest --test-dir build` 全数通过，任务 09 既有用例无回归。
+- [x] `run_tests.py` 支持 `.stdin` / `.cliargs` / `.env` 及可选 `.stdin2` / `.history` 同伴文件且遵守仓库 Python 规范；`python run_tests.py` 与 `ctest --test-dir build` 全数通过，任务 09 既有用例无回归。
 - [ ] 三平台 Debug/Release 构建通过，Debug（ASAN / `/RTC`）无内存错误与泄漏；构建产物只落在 `build/`。
 - [x] 无 TBD/TODO 占位；与任务 07/08 的假定接口（`MS_COMPILE_REPL`、`MS_OP_PRINT_EXPR` 语义）在实现时已对齐对应任务文档。
