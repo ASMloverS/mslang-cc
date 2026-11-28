@@ -147,6 +147,21 @@ func overrideException() {
 
 assert(overrideException() == "replacement")
 
+handlerTrace := []
+try {
+    try {
+        raise ValueError("handler original")
+    } except ValueError {
+        handlerTrace.append("except-raise")
+        raise TypeError("handler replacement")
+    } finally {
+        handlerTrace.append("finally-handler")
+    }
+} except TypeError {
+    handlerTrace.append("outer-handler")
+}
+assert(handlerTrace == ["except-raise", "finally-handler", "outer-handler"])
+
 nestedExceptionTrace := []
 try {
     try {

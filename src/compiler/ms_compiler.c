@@ -1856,11 +1856,17 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
   int normalExit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
   msCompilerPatchListAppend(c, &exits, normalExit);
 
+  int finallyPc = context.finallyBlock != NULL ? msCompilerCurrentPc(c) : -1;
+  if (context.finallyBlock != NULL) {
+    msCompilerCompileFinallyCopy(c, &context);
+    msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)pendingSlot, 0, 0);
+  }
+
   bool hasExcepts = node->as.tryStmt.excepts.count > 0;
   int handlerPc = hasExcepts ? msCompilerCurrentPc(c) : -1;
-  int noMatchFinally = -1;
   for (size_t clauseIndex = 0; clauseIndex < node->as.tryStmt.excepts.count && c->sticky == MS_OK;
       ++clauseIndex) {
+    int clauseStart = msCompilerCurrentPc(c);
     const struct MsAst* clause = node->as.tryStmt.excepts.items[clauseIndex];
     const struct MsAstList* types = &clause->as.exceptClause.typeExprs;
     size_t typeCount = types->count;
@@ -1896,6 +1902,17 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
     msCompilerPatchListDestroy(&matched);
     msCompilerCompileExceptBody(c, clause, excSlot);
     if (context.finallyBlock != NULL) {
+      struct MsTryBlock handlerGuard = {
+        .pcStart = (uint32_t)clauseStart,
+        .pcEnd = (uint32_t)msCompilerCurrentPc(c),
+        .handlerPc = MS_PROTO_PC_NONE,
+        .finallyPc = (uint32_t)finallyPc,
+        .excSlot = (uint16_t)excSlot,
+        .pendingSlot = (uint16_t)pendingSlot,
+      };
+      if (msProtoAddTryBlockEntry(&c->fn->builder, &handlerGuard) != MS_OK) {
+        msCompilerSyncBuilder(c);
+      }
       msCompilerCompileFinallyCopy(c, &context);
     }
     int exit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
@@ -1906,16 +1923,10 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
   if (hasExcepts) {
     if (context.finallyBlock != NULL) {
       msCompilerEmitABC(c, MS_OP_MOVE, (uint8_t)pendingSlot, (uint16_t)excSlot, 0);
-      noMatchFinally = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+      msCompilerEmitBackEdge(c, finallyPc);
     } else {
       msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)excSlot, 0, 0);
     }
-  }
-  int finallyPc = context.finallyBlock != NULL ? msCompilerCurrentPc(c) : -1;
-  if (context.finallyBlock != NULL) {
-    msCompilerPatchToCurrent(c, noMatchFinally, baseDepth);
-    msCompilerCompileFinallyCopy(c, &context);
-    msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)pendingSlot, 0, 0);
   }
   for (int i = 0; i < exits.count; ++i) {
     msCompilerPatchToCurrent(c, exits.pcs[i], baseDepth);
