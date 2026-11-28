@@ -115,10 +115,14 @@ def validate_history(path: Path) -> list[str]:
     if not lines:
         failures.append(f"history file is empty: {path}")
     if len(lines) > 1000:
-        failures.append(f"history has {len(lines)} lines, expected at most 1000")
+        failures.append(
+            f"history has {len(lines)} lines, expected at most 1000"
+        )
     for previous, current in zip(lines, lines[1:]):
         if previous == current:
-            failures.append(f"history has consecutive duplicate entry: {current!r}")
+            failures.append(
+                f"history has consecutive duplicate entry: {current!r}"
+            )
             break
     return failures
 
