@@ -208,6 +208,9 @@ static MsResult msReplHistoryReserve(struct MsRepl* repl, size_t needed) {
       newCap = repl->config.historyMax;
     }
   }
+  if (newCap > SIZE_MAX / sizeof(*repl->history)) {
+    return MS_ERROR_OOM;
+  }
   char** history = msRealloc(repl->history, newCap * sizeof(*history));
   if (history == NULL) {
     return MS_ERROR_OOM;
