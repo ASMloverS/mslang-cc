@@ -940,14 +940,15 @@ MS_TEST(parser, whileStmt) {
 }
 
 MS_TEST(parser, tryExceptFinally) {
-  msTestExpectDump("try { 1 } except IOError as e { 2 } except { 3 } finally { 4 }",
+  msTestExpectDump("try { 1 } except (TypeError, KeyError) as e { 2 } except { 3 } finally { 4 }",
       "MS_AST_SOURCE_FILE\n"
       "  MS_AST_TRY\n"
       "    MS_AST_BLOCK\n"
       "      MS_AST_EXPR_STMT\n"
       "        MS_AST_INT \"1\"\n"
       "    MS_AST_EXCEPT_CLAUSE as=\"e\"\n"
-      "      MS_AST_IDENT \"IOError\"\n"
+      "      MS_AST_IDENT \"TypeError\"\n"
+      "      MS_AST_IDENT \"KeyError\"\n"
       "      MS_AST_BLOCK\n"
       "        MS_AST_EXPR_STMT\n"
       "          MS_AST_INT \"2\"\n"

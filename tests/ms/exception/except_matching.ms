@@ -33,7 +33,13 @@ assert(catches(LookupError, KeyError("key")))
 assert(catches(OSError, FileNotFoundError("missing")))
 assert(catches(ValueError, UnicodeError("unicode")))
 assert(catches(RuntimeError, RecursionError("deep")))
-assert(not catches(ValueError, TypeError("type")))
+negativePropagated := false
+try {
+    catches(ValueError, TypeError("type"))
+} except TypeError {
+    negativePropagated = true
+}
+assert(negativePropagated)
 
 multiTypeCount := 0
 try {

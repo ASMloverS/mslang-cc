@@ -406,6 +406,9 @@ static void dumpNode(const struct MsAst* node, FILE* out, int depth) {
       if (node->as.exceptClause.typeExpr != NULL) {
         dumpNode(node->as.exceptClause.typeExpr, out, depth + 1);
       }
+      if (node->as.exceptClause.typeExprs.count > 0) {
+        dumpList(out, &node->as.exceptClause.typeExprs, depth + 1);
+      }
       dumpNode(node->as.exceptClause.body, out, depth + 1);
       return;
     case MS_AST_WITH:

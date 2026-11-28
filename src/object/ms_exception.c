@@ -62,6 +62,21 @@ static bool msExceptionMessageValid(MsState* L, const struct MsClass* klass,
       && klass == msExceptionTypeOf(L, MS_EXC_SYSTEM_EXIT);
 }
 
+static void msExceptionTypeError(MsState* L, const char* fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  msStateRaiseV(L, "", NULL, fmt, args);
+  va_end(args);
+  if (msStateErrorResult(L) != MS_ERROR_RUNTIME) {
+    return;
+  }
+  struct MsObject* message = L->error;
+  struct MsObject* exception = msExceptionNew(L, msExceptionTypeOf(L, MS_EXC_TYPE_ERROR), message);
+  if (exception != NULL) {
+    L->error = exception;
+  }
+}
+
 MsResult msExceptionInitTypes(MsState* L) {
   MS_ASSERT(L != NULL);
   msGcDisable(L);
@@ -124,7 +139,7 @@ struct MsObject* msExceptionNew(MsState* L, struct MsClass* klass, struct MsObje
   if (L == NULL || !msExceptionIsExceptionClass(L, klass)
       || !msExceptionMessageValid(L, klass, message)) {
     if (L != NULL && msStateErrorResult(L) == MS_OK) {
-      msRaiseTypeError(L, "invalid exception type or message");
+      msExceptionTypeError(L, "invalid exception type or message");
     }
     return NULL;
   }
@@ -152,19 +167,19 @@ bool msExceptionIsA(MsState* L, struct MsObject* object, struct MsClass* klass) 
 MsResult msExceptionInstantiate(MsState* L, struct MsClass* klass,
     const struct MsCallArgs* args, struct MsObject** out) {
   if (out == NULL) {
-    msRaiseTypeError(L, "exception constructor requires a return slot");
+    msExceptionTypeError(L, "exception constructor requires a return slot");
     return msStateErrorResult(L);
   }
   *out = NULL;
   if (args == NULL || args->posLen < 0 || args->kwLen != 0 || args->posLen > 1
       || (args->posLen > 0 && args->pos == NULL)) {
-    msRaiseTypeError(L, "%s() takes at most one positional argument",
+    msExceptionTypeError(L, "%s() takes at most one positional argument",
         msStringData(klass->name));
     return msStateErrorResult(L);
   }
   struct MsObject* message = args->posLen == 0 ? msHeapNil(&L->heap) : args->pos[0];
   if (!msExceptionMessageValid(L, klass, message)) {
-    msRaiseTypeError(L, "%s() message must be str or nil", msStringData(klass->name));
+    msExceptionTypeError(L, "%s() message must be str or nil", msStringData(klass->name));
     return msStateErrorResult(L);
   }
   *out = msExceptionNew(L, klass, message);
@@ -243,7 +258,7 @@ bool msExceptionSetAttr(MsState* L, struct MsException* exception, const struct 
   *result = MS_OK;
   if (msExceptionNameIs(name, "message")) {
     if (!msExceptionMessageValid(L, exception->instance.klass, value)) {
-      msRaiseTypeError(L, "exception message must be str or nil");
+      msExceptionTypeError(L, "exception message must be str or nil");
       *result = msStateErrorResult(L);
       return true;
     }
@@ -253,7 +268,7 @@ bool msExceptionSetAttr(MsState* L, struct MsException* exception, const struct 
   }
   if (msExceptionNameIs(name, "__cause__") || msExceptionNameIs(name, "__context__")) {
     if (msObjectTag(value) != MS_TYPE_NIL && msExceptionFromObject(L, value) == NULL) {
-      msRaiseTypeError(L, "exception chain must be BaseException or nil");
+      msExceptionTypeError(L, "exception chain must be BaseException or nil");
       *result = msStateErrorResult(L);
       return true;
     }

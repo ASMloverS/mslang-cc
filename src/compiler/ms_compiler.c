@@ -42,6 +42,12 @@ struct MsLoopContext {
   int breakScopeDepth;
 };
 
+struct MsTryContext {
+  struct MsTryContext* parent;
+  const struct MsAst* finallyBlock;
+  bool disabled;
+};
+
 struct MsFuncCtx {
   struct MsFuncCtx* parent;
   struct MsProtoBuilder builder;
@@ -54,6 +60,7 @@ struct MsFuncCtx {
   struct MsLoopContext* loops;
   int loopDepth;
   int loopCap;
+  struct MsTryContext* tryContext;
   int stackDepth;
   int stackMax;
   bool isModule;
@@ -1795,6 +1802,140 @@ static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node)
   }
 }
 
+static void msCompilerCompileFinallyCopy(struct MsCompiler* c, struct MsTryContext* context) {
+  bool disabled = context->disabled;
+  context->disabled = true;
+  msCompilerCompileStmt(c, context->finallyBlock);
+  context->disabled = disabled;
+}
+
+static void msCompilerCompileExceptBody(struct MsCompiler* c, const struct MsAst* clause, int excSlot) {
+  int oldDepth = c->fn->scope.scopeDepth;
+  msCompilerPushScope(c);
+  if (c->fn->scope.scopeDepth == oldDepth) {
+    return;
+  }
+  if (clause->as.exceptClause.name != NULL) {
+    struct MsString* name = msCompilerNameFromSlice(c, clause->as.exceptClause.name,
+        clause->as.exceptClause.nameLen);
+    if (name != NULL) {
+      int slot = msCompilerDeclareLocal(c, name);
+      if (slot >= 0) {
+        msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)excSlot, 0, 1);
+        msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)slot, 0, -1);
+      }
+    }
+  }
+  const struct MsAst* body = clause->as.exceptClause.body;
+  for (size_t i = 0; i < body->as.block.count && c->sticky == MS_OK; ++i) {
+    msCompilerCompileStmt(c, body->as.block.items[i]);
+  }
+  msCompilerPopScope(c);
+}
+
+static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node) {
+  int baseDepth = c->fn->stackDepth;
+  int excSlot = msCompilerAllocHiddenLocal(c);
+  int pendingSlot = msCompilerAllocHiddenLocal(c);
+  int typeSlot = msCompilerAllocHiddenLocal(c);
+  if (excSlot < 0 || pendingSlot < 0 || typeSlot < 0) {
+    return;
+  }
+  struct MsTryContext context = {
+    .parent = c->fn->tryContext,
+    .finallyBlock = node->as.tryStmt.finallyBlock,
+  };
+  c->fn->tryContext = &context;
+  struct MsJumpPatchList exits = {0};
+  int tryStart = msCompilerCurrentPc(c);
+  msCompilerCompileStmt(c, node->as.tryStmt.body);
+  int tryEnd = msCompilerCurrentPc(c);
+  if (context.finallyBlock != NULL) {
+    msCompilerCompileFinallyCopy(c, &context);
+  }
+  int normalExit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+  msCompilerPatchListAppend(c, &exits, normalExit);
+
+  bool hasExcepts = node->as.tryStmt.excepts.count > 0;
+  int handlerPc = hasExcepts ? msCompilerCurrentPc(c) : -1;
+  int noMatchFinally = -1;
+  for (size_t clauseIndex = 0; clauseIndex < node->as.tryStmt.excepts.count && c->sticky == MS_OK;
+      ++clauseIndex) {
+    const struct MsAst* clause = node->as.tryStmt.excepts.items[clauseIndex];
+    const struct MsAstList* types = &clause->as.exceptClause.typeExprs;
+    size_t typeCount = types->count;
+    if (clause->as.exceptClause.typeExpr != NULL || typeCount == 0) {
+      typeCount = 1;
+    }
+    struct MsJumpPatchList matched = {0};
+    int nextClause = -1;
+    for (size_t typeIndex = 0; typeIndex < typeCount && c->sticky == MS_OK; ++typeIndex) {
+      if (clause->as.exceptClause.typeExpr == NULL && types->count == 0) {
+        msCompilerEmitConstObject(c,
+            (struct MsObject*)msExceptionTypeOf(c->state, MS_EXC_EXCEPTION));
+      } else {
+        const struct MsAst* typeExpr = types->count > 0
+            ? types->items[typeIndex]
+            : clause->as.exceptClause.typeExpr;
+        msCompilerCompileExpr(c, typeExpr);
+      }
+      msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)typeSlot, 0, -1);
+      msCompilerEmitABC(c, MS_OP_EXCEPTION_MATCH, (uint8_t)excSlot, (uint16_t)typeSlot, 1);
+      if (typeIndex + 1 < typeCount) {
+        int nextType = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP_IF_FALSE);
+        int match = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+        msCompilerPatchListAppend(c, &matched, match);
+        msCompilerPatchToCurrent(c, nextType, baseDepth);
+      } else {
+        nextClause = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP_IF_FALSE);
+      }
+    }
+    for (int i = 0; i < matched.count; ++i) {
+      msCompilerPatchToCurrent(c, matched.pcs[i], baseDepth);
+    }
+    msCompilerPatchListDestroy(&matched);
+    msCompilerCompileExceptBody(c, clause, excSlot);
+    if (context.finallyBlock != NULL) {
+      msCompilerCompileFinallyCopy(c, &context);
+    }
+    int exit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    msCompilerPatchListAppend(c, &exits, exit);
+    msCompilerPatchToCurrent(c, nextClause, baseDepth);
+  }
+
+  if (hasExcepts) {
+    if (context.finallyBlock != NULL) {
+      msCompilerEmitABC(c, MS_OP_MOVE, (uint8_t)pendingSlot, (uint16_t)excSlot, 0);
+      noMatchFinally = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    } else {
+      msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)excSlot, 0, 0);
+    }
+  }
+  int finallyPc = context.finallyBlock != NULL ? msCompilerCurrentPc(c) : -1;
+  if (context.finallyBlock != NULL) {
+    msCompilerPatchToCurrent(c, noMatchFinally, baseDepth);
+    msCompilerCompileFinallyCopy(c, &context);
+    msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)pendingSlot, 0, 0);
+  }
+  for (int i = 0; i < exits.count; ++i) {
+    msCompilerPatchToCurrent(c, exits.pcs[i], baseDepth);
+  }
+  msCompilerPatchListDestroy(&exits);
+  struct MsTryBlock entry = {
+    .pcStart = (uint32_t)tryStart,
+    .pcEnd = (uint32_t)tryEnd,
+    .handlerPc = hasExcepts ? (uint32_t)handlerPc : MS_PROTO_PC_NONE,
+    .finallyPc = finallyPc >= 0 ? (uint32_t)finallyPc : MS_PROTO_PC_NONE,
+    .excSlot = hasExcepts ? (uint16_t)excSlot : MS_NO_SLOT,
+    .pendingSlot = context.finallyBlock != NULL ? (uint16_t)pendingSlot : MS_NO_SLOT,
+  };
+  if (msProtoAddTryBlockEntry(&c->fn->builder, &entry) != MS_OK) {
+    msCompilerSyncBuilder(c);
+  }
+  c->fn->tryContext = context.parent;
+  c->fn->stackDepth = baseDepth;
+}
+
 static void msCompilerCompileRaise(struct MsCompiler* c, const struct MsAst* node) {
   int slot = msCompilerAllocHiddenLocal(c);
   if (slot < 0) {
@@ -1875,6 +2016,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_FOR:
       msCompilerCompileFor(c, node);
+      break;
+    case MS_AST_TRY:
+      msCompilerCompileTry(c, node);
       break;
     case MS_AST_GLOBAL:
       msCompilerCompileGlobal(c, node);

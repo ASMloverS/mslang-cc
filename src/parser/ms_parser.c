@@ -1390,9 +1390,24 @@ static struct MsAst* parseTry(struct MsParser* p) {
       return NULL;
     }
     if (!parserCheck(p, MS_TOKEN_LEFT_BRACE)) {
-      clause->as.exceptClause.typeExpr = parsePrecedence(p, MS_PREC_EXPR);
-      if (clause->as.exceptClause.typeExpr == NULL) {
-        return NULL;
+      if (parserMatch(p, MS_TOKEN_LEFT_PAREN)) {
+        do {
+          struct MsAst* typeExpr = parsePrecedence(p, MS_PREC_EXPR);
+          if (typeExpr == NULL) {
+            return NULL;
+          }
+          if (!msAstListPush(p->arena, &clause->as.exceptClause.typeExprs, typeExpr)) {
+            parserErrorAt(p, &exceptKw, 0, "out of memory");
+            return NULL;
+          }
+        } while (parserMatch(p, MS_TOKEN_COMMA));
+        parserConsume(p, MS_TOKEN_RIGHT_PAREN, "expected ')' after exception types, got %s",
+            msTokenTypeName(p->current.type));
+      } else {
+        clause->as.exceptClause.typeExpr = parsePrecedence(p, MS_PREC_EXPR);
+        if (clause->as.exceptClause.typeExpr == NULL) {
+          return NULL;
+        }
       }
       if (parserMatch(p, MS_TOKEN_KW_AS)) {
         parserConsume(p, MS_TOKEN_IDENTIFIER, "expected identifier after 'as', got %s",

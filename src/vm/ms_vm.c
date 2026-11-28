@@ -70,6 +70,9 @@ static MsResult msVmWrapErrorAt(MsState* L, const struct MsCallFrame* frame) {
 }
 
 static MsResult msVmPropagatedErrorAt(MsState* L, const struct MsCallFrame* frame) {
+  if (msExceptionFromObject(L, L->error) != NULL) {
+    return MS_ERROR_RUNTIME;
+  }
   return msVmWrapErrorAt(L, frame);
 }
 
@@ -2003,6 +2006,28 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         result = msVmPropagatedErrorAt(L, frame);
         break;
       }
+      case MS_OP_EXCEPTION_MATCH: {
+        int excSlot = msOpDecodeA(instr);
+        int typeSlot = msOpDecodeBx(instr);
+        if (excSlot >= frame->proto->localCount || typeSlot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "exception match local index out of bounds");
+          break;
+        }
+        if (!msVmCanPush(co, frame, windowEnd)) {
+          result = msVmErrorAt(L, frame, "evaluation stack overflow");
+          break;
+        }
+        struct MsObject* exception = co->stack[frame->baseIndex + excSlot];
+        struct MsObject* type = co->stack[frame->baseIndex + typeSlot];
+        if (msObjectTag(type) != MS_TYPE_CLASS
+            || !msExceptionIsExceptionClass(L, (const struct MsClass*)type)) {
+          result = msVmErrorAt(L, frame, "except requires an exception class");
+          break;
+        }
+        bool matched = msExceptionIsA(L, exception, (struct MsClass*)type);
+        co->stack[co->stackTop++] = msHeapBool(&L->heap, matched);
+        break;
+      }
       case MS_OP_RAISE:
       case MS_OP_RERAISE: {
         int slot = msOpDecodeA(instr);
@@ -2037,8 +2062,15 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         break;
     }
     if (result != MS_OK) {
-      if (result == MS_ERROR_RUNTIME && msExceptionFromObject(L, L->error) == NULL) {
-        result = msVmWrapErrorAt(L, frame);
+      if (result == MS_ERROR_RUNTIME) {
+        if (msExceptionFromObject(L, L->error) != NULL) {
+          result = msVmRaiseAt(L, co, stopAt, L->error, true);
+          if (result == MS_OK) {
+            continue;
+          }
+        } else {
+          result = msVmWrapErrorAt(L, frame);
+        }
       }
       msVmDiscardFrames(co, stopAt);
       co->stackTop = entryTop;
