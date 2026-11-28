@@ -1,0 +1,1 @@
+-e 'assert(os["args"][0] == "-e"); assert(os["args"][1] == "alpha"); assert(os["args"][2] == "beta gamma"); print("eval args ok")' alpha "beta gamma"

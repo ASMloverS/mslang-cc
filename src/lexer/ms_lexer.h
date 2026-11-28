@@ -116,17 +116,17 @@ struct MsLexer {
 // Initializes lexer over [source, sourceLen). source and chunkName must
 // outlive the lexer; neither is copied. diags receives lexical errors
 // (cap 20 per file). A UTF-8 BOM is reported (E101) and skipped.
-void msLexerInit(struct MsLexer* lexer, const char* source, size_t sourceLen,
+MS_API void msLexerInit(struct MsLexer* lexer, const char* source, size_t sourceLen,
     const char* chunkName, struct MsDiagList* diags);
 
 // Releases lexer-internal state. Does not free source, chunkName, or diags.
-void msLexerDestroy(struct MsLexer* lexer);
+MS_API void msLexerDestroy(struct MsLexer* lexer);
 
 // Produces the next token into out.
 // Returns MS_OK on a normal token (including MS_TOKEN_INVALID placeholders
 // for recoverable errors); returns MS_ERROR_SYNTAX once the diagnostic cap
 // is reached, with out set to MS_TOKEN_EOF, signalling the caller to abort.
-MsResult msLexerNext(struct MsLexer* lexer, struct MsToken* out);
+MS_API MsResult msLexerNext(struct MsLexer* lexer, struct MsToken* out);
 
 // Returns the type of the next token without consuming it (1-token
 // lookahead, cached). Never fails visibly: an error-limit state reports

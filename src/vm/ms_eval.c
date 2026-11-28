@@ -89,7 +89,8 @@ static void msEvalSetDiagnostics(MsState* L, const struct MsDiagList* diags) {
   msFree(message);
 }
 
-MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName) {
+MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
+    const char* chunkName, uint32_t flags) {
   if (L == NULL) {
     return MS_ERROR_RUNTIME;
   }
@@ -115,7 +116,7 @@ MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const ch
   msLexerInit(&lexer, source, sourceLen, chunkName, &diags);
   msAstArenaInit(&arena);
   msParserInit(&parser, &lexer, &arena, &diags);
-  msCompilerInit(&compiler, &L->heap, &diags, chunkName, MS_COMPILE_DEFAULT);
+  msCompilerInit(&compiler, &L->heap, &diags, chunkName, flags);
   msCompilerSetState(&compiler, L);
 
   result = msParserParse(&parser, &root);
@@ -159,6 +160,10 @@ MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const ch
     }
   }
   return result;
+}
+
+MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName) {
+  return msEvalSourceWithFlags(L, source, sourceLen, chunkName, MS_COMPILE_DEFAULT);
 }
 
 MsResult msEvalFile(MsState* L, const char* path) {

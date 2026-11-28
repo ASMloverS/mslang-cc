@@ -1,0 +1,2 @@
+usage: mslang [-e <snippet> [args...] | <script.ms> [args...]]
+       mslang [--version | --help]

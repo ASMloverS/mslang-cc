@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/ms_common.h"
@@ -14,6 +15,7 @@
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
 #include "object/ms_string.h"
+#include "vm/ms_builtin.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
@@ -1018,6 +1020,57 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
   return MS_OK;
 }
 
+static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, int frameIndex) {
+  const struct MsCallFrame* frame = &co->frames[frameIndex];
+  if (!msVmCanPop(co, frame)) {
+    return msVmErrorAt(L, frame, "evaluation stack underflow");
+  }
+  struct MsObject* value = co->stack[co->stackTop - 1];
+  if (msObjectTag(value) == MS_TYPE_NIL) {
+    --co->stackTop;
+    return MS_OK;
+  }
+
+  struct MsString* name = msStringFromCStr(&L->heap, "_");
+  if (name == NULL) {
+    msStateSetOom(L);
+    --co->stackTop;
+    return MS_ERROR_OOM;
+  }
+  MsResult result = msVmRootPush(L, (struct MsObject*)name);
+  if (result != MS_OK) {
+    --co->stackTop;
+    return msVmPropagatedErrorAt(L, frame);
+  }
+  struct MsObject* text = msObjectStr(L, value);
+  frame = &co->frames[frameIndex];
+  if (text == NULL) {
+    msVmRootPop(L);
+    --co->stackTop;
+    return msVmPropagatedErrorAt(L, frame);
+  }
+  result = msVmRootPush(L, text);
+  if (result != MS_OK) {
+    msVmRootPop(L);
+    --co->stackTop;
+    return msVmPropagatedErrorAt(L, frame);
+  }
+
+  result = msStateSetGlobal(L, name, value);
+  if (result == MS_OK) {
+    const struct MsString* string = (const struct MsString*)text;
+    size_t len = msStringByteLen(string);
+    if ((len > 0 && fwrite(msStringData(string), 1, len, stdout) != len)
+        || fputc('\n', stdout) == EOF) {
+      result = msVmErrorAt(L, frame, "failed to write expression result");
+    }
+  }
+  msVmRootPop(L);
+  msVmRootPop(L);
+  --co->stackTop;
+  return result == MS_OK ? MS_OK : msVmPropagatedErrorAt(L, frame);
+}
+
 MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
   int entryFrames = co->frameCount;
   int entryTop = co->stackTop;
@@ -1822,6 +1875,12 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
         msRaiseTypeError(L, "'%s' object is not callable", msStringData(typeName));
         result = msVmPropagatedErrorAt(L, frame);
+        break;
+      }
+      case MS_OP_PRINT_EXPR: {
+        int frameIndex = co->frameCount - 1;
+        result = msVmPrintExpr(L, co, frameIndex);
+        frame = &co->frames[frameIndex];
         break;
       }
       case MS_OP_RETURN: {

@@ -2,6 +2,7 @@
 #define MSLANG_SRC_VM_MS_STATE_INTERNAL_H_
 
 #include <stdarg.h>
+#include <stdint.h>
 
 #include <mslang/error.h>
 #include <mslang/state.h>
@@ -34,6 +35,8 @@ struct MsState {
 };
 
 MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName);
+MS_API MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
+    const char* chunkName, uint32_t flags);
 struct MsObject* msStateGetGlobal(MsState* L, const struct MsString* name);
 MsResult msStateSetGlobal(MsState* L, const struct MsString* name, struct MsObject* value);
 const char* msStateErrorMessage(const MsState* L);

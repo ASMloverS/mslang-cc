@@ -1,0 +1,47 @@
+[
+1,
+2,
+]
+print(
+"call"
+)
+({
+"a": 1,
+})
+[
+1,
+{
+"b": 2,
+},
+]
+func printPair() {
+    print("first")
+    print("second")
+}
+printPair()
+[
+1, // list comment
+2,
+]
+print( // call comment
+"commented call"
+)
+print((
+1
+))
+x := [10]
+print(x[
+0
+])
+print([
+1
+])
+print({
+"a": 1
+})
+func identity(
+    a
+) {
+    return a
+}
+print(identity(3))
