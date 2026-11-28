@@ -203,9 +203,12 @@ const struct MsProto* msProtoConstProto(const struct MsProto* proto, int index) 
   return (const struct MsProto*)value;
 }
 
-MsResult msProtoAddTryBlock(struct MsProtoBuilder* b, uint32_t pcStart, uint32_t pcEnd,
-    uint32_t handlerPc, uint32_t finallyPc) {
+MsResult msProtoAddTryBlockEntry(struct MsProtoBuilder* b, const struct MsTryBlock* entry) {
   if (b->error != MS_OK) {
+    return b->error;
+  }
+  if (entry == NULL) {
+    b->error = MS_ERROR_SYNTAX;
     return b->error;
   }
   if (b->proto.tryBlocksLen == b->tryCap
@@ -213,12 +216,7 @@ MsResult msProtoAddTryBlock(struct MsProtoBuilder* b, uint32_t pcStart, uint32_t
     b->error = MS_ERROR_OOM;
     return MS_ERROR_OOM;
   }
-  struct MsTryBlock* block = &b->proto.tryBlocks[b->proto.tryBlocksLen];
-  block->pcStart = pcStart;
-  block->pcEnd = pcEnd;
-  block->handlerPc = handlerPc;
-  block->finallyPc = finallyPc;
-  ++b->proto.tryBlocksLen;
+  b->proto.tryBlocks[b->proto.tryBlocksLen++] = *entry;
   return MS_OK;
 }
 
@@ -333,6 +331,14 @@ static void msProtoDumpPc(uint32_t pc, char* buf, size_t bufSize) {
   }
 }
 
+static void msProtoDumpSlot(uint16_t slot, char* buf, size_t bufSize) {
+  if (slot == MS_NO_SLOT) {
+    snprintf(buf, bufSize, "-");
+  } else {
+    snprintf(buf, bufSize, "%u", (unsigned)slot);
+  }
+}
+
 void msProtoDump(const struct MsProto* proto, FILE* out) {
   fprintf(out, "== proto ==\n");
   fprintf(out, "name=%s\n", proto->name != NULL ? "#name" : "-");
@@ -381,10 +387,14 @@ void msProtoDump(const struct MsProto* proto, FILE* out) {
     const struct MsTryBlock* block = &proto->tryBlocks[i];
     char handler[16];
     char finally[16];
+    char exc[16];
+    char pending[16];
     msProtoDumpPc(block->handlerPc, handler, sizeof(handler));
     msProtoDumpPc(block->finallyPc, finally, sizeof(finally));
-    fprintf(out, "[%u, %u) handler=%s finally=%s\n",
-        (unsigned)block->pcStart, (unsigned)block->pcEnd, handler, finally);
+    msProtoDumpSlot(block->excSlot, exc, sizeof(exc));
+    msProtoDumpSlot(block->pendingSlot, pending, sizeof(pending));
+    fprintf(out, "[%u, %u) handler=%s finally=%s exc=%s pending=%s\n",
+        (unsigned)block->pcStart, (unsigned)block->pcEnd, handler, finally, exc, pending);
   }
   fprintf(out, "lines[%d]:\n", proto->linesLen);
   for (int i = 0; i < proto->linesLen; ++i) {
