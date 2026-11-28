@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.1 | ⬜ | [09 最小可运行解释器](09-minimal-interpreter.md) |
+| v0.1 | ✅ | [09 最小可运行解释器](09-minimal-interpreter.md) |
 
 ## 任务目标
 
@@ -220,15 +220,25 @@ static MsResult msCliExposeArgs(MsState* L, const struct MsCliOptions* opts, int
 
 覆盖点汇总：三种模式分派、`-e` 全分支、REPL 回显/续行/错误恢复/`_`/历史、args 三模式、退出码、非 TTY 行为。`--version` / `--help` 已由任务 09 覆盖或在 `eval_error` 同批断言（退出码 0 + 输出非空，由驱动器 `.out` 比对）。
 
+## 本地验证与实现记录
+
+- 实现提交包括 `d136a63`（验收夹具）、`84faf3b`（`-e` 与参数）、`4de3692`（REPL 与表达式回显）、`3b13b79`（持久历史）。关键审查修复包括：`5ed9c22` 让 parser 在多行闭合定界符前接受自动分号；`acd34c8` 在 VM 可能重入/扩容后按索引恢复 `PRINT_EXPR` 的 frame；`edd584f`、`be9acc7`、`b9a7279` 分别处理历史容量溢出、重复加载和部分加载 OOM 清理。
+- 最终验收审计覆盖三种模式、退出码、无回显、参数边界、lexer 多行与 EOF、`_`/nil、历史规则和平台边界；任务 07 的 `MS_COMPILE_REPL` 与任务 08 的 `MS_OP_PRINT_EXPR` 假定接口均已对齐。收尾阶段未修改功能代码。
+- Windows x64、MSVC 14.38.33130：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**250/250 脚本**。
+- `src/cli/ms_repl.h` 与 `src/platform/ms_terminal.h` 均经从 `build/` 内运行的 MSVC `/W4 /WX` 独立编译探针验证；临时探针源和对象已删除。构建产物检查与 `git diff --check` 通过。
+- 遗留风格问题：`run_tests.py:118` 和 `run_tests.py:121` 分别为 81、84 列，超过 PEP 8 的 79 列限制。按收尾职责未修改代码，对应验收项保留未勾选，交由最终审查处理；同伴文件功能和全部运行测试已通过。
+- 参数行为与三种 `args[0]` 均已通过测试，但 `tests/ms/cli/` 的脚本/同伴文件没有注明任务 36 后切换到正式 `os.args`，因此对应验收项也保留未勾选，交由最终审查补充。
+- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与全量测试不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。三平台验收项因此保留未勾选。未执行合并、分支删除或 Worktree 清理。
+
 ## 验收标准
 
-- [ ] `mslang`（无参数）进入 REPL：脚本化 stdin 驱动下表达式回显、`print` 输出、EOF 以退出码 0 结束，且 stdout 无提示符污染。
-- [ ] REPL 多行输入：`{`/`[`/`(` 未闭合时以 `... ` 续行（交互模式），闭合后整体求值；未闭合字符串与多余闭符号不续行、报编译错误后 REPL 继续。
-- [ ] 上次结果绑定 `_`：非 nil 表达式结果打印并写入全局 `_`；nil 不打印、不改写 `_`。
-- [ ] 历史记录：会话内历史去重与上限截断；历史文件在退出时保存、启动时加载；`MSLANG_HISTORY` 环境变量覆盖路径、置空禁用。
-- [ ] `mslang -e "print(1+1)"` 输出 `2`、退出码 0；`-e` 无回显；语法/运行时错误分别退出码 2/1；缺操作数与未知选项退出码 64；`mslang test` 提示尚未支持并退出码 64。
+- [x] `mslang`（无参数）进入 REPL：脚本化 stdin 驱动下表达式回显、`print` 输出、EOF 以退出码 0 结束，且 stdout 无提示符污染。
+- [x] REPL 多行输入：`{`/`[`/`(` 未闭合时以 `... ` 续行（交互模式），闭合后整体求值；未闭合字符串与多余闭符号不续行、报编译错误后 REPL 继续。
+- [x] 上次结果绑定 `_`：非 nil 表达式结果打印并写入全局 `_`；nil 不打印、不改写 `_`。
+- [x] 历史记录：会话内历史去重与上限截断；历史文件在退出时保存、启动时加载；`MSLANG_HISTORY` 环境变量覆盖路径、置空禁用。
+- [x] `mslang -e "print(1+1)"` 输出 `2`、退出码 0；`-e` 无回显；语法/运行时错误分别退出码 2/1；缺操作数与未知选项退出码 64；`mslang test` 提示尚未支持并退出码 64。
 - [ ] 脚本参数经占位 `os` 全局暴露：`os["args"][0]` 为脚本路径 / `"-e"` / `""`，尾随参数原样（含空格）；文档与测试均已注明任务 36 完成后切换到正式 `os.args`。
-- [ ] `src/cli/ms_repl.h` guard 为 `MSLANG_SRC_CLI_MS_REPL_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`）。
+- [x] `src/cli/ms_repl.h` guard 为 `MSLANG_SRC_CLI_MS_REPL_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`）。
 - [ ] `run_tests.py` 支持 `.stdin` / `.cliargs` / `.env` 同伴文件且遵守仓库 Python 规范；`python run_tests.py` 与 `ctest --test-dir build` 全数通过，任务 09 既有用例无回归。
 - [ ] 三平台 Debug/Release 构建通过，Debug（ASAN / `/RTC`）无内存错误与泄漏；构建产物只落在 `build/`。
-- [ ] 无 TBD/TODO 占位；与任务 07/08 的假定接口（`MS_COMPILE_REPL`、`MS_OP_PRINT_EXPR` 语义）在实现时已对齐对应任务文档。
+- [x] 无 TBD/TODO 占位；与任务 07/08 的假定接口（`MS_COMPILE_REPL`、`MS_OP_PRINT_EXPR` 语义）在实现时已对齐对应任务文档。

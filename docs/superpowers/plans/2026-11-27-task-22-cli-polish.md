@@ -36,7 +36,7 @@ Run all commands from the Worktree root. Configure static Debug in `build/`, sta
 - Modify: `run_tests.py`
 - Create: `tests/ms/cli/*.ms` and `.stdin`/`.cliargs`/`.env`/`.out`/`.exit`/`.err` companions
 
-- [ ] **Step 1: Extend the test driver**
+- [x] **Step 1: Extend the test driver**
 
 Add `shlex` and `tempfile` imports. Add fully annotated helpers with these contracts:
 
@@ -56,7 +56,7 @@ def validate_history(path: Path) -> list[str]:
 
 Use `shlex.split(line)` per `.cliargs` line, `cwd=REPO_ROOT`, inherited environment, and `.stdin` text as `input=`. When `.env` uses `{tmp}`, create `TemporaryDirectory(dir=REPO_ROOT / "build")` and clean up. A non-empty `MSLANG_HISTORY` selects a two-run custom-path check; an empty value selects a one-run check that no default history appears; an otherwise unset override with temporary HOME/USERPROFILE selects a two-run default-path check. Preserve existing `.out`, `.err`, and `.exit` checks on every run.
 
-- [ ] **Step 2: Add eval, option, and argument fixtures**
+- [x] **Step 2: Add eval, option, and argument fixtures**
 
 Create empty placeholder `.ms` files with `pass` where `.cliargs` replaces execution. Use these exact invocations and expectations:
 
@@ -85,7 +85,7 @@ usage: mslang [-e <snippet> [args...] | <script.ms> [args...]]
        mslang [--version | --help]
 ```
 
-- [ ] **Step 3: Add REPL fixtures**
+- [x] **Step 3: Add REPL fixtures**
 
 Create these exact stdin sequences and expected stdout:
 
@@ -104,7 +104,7 @@ repl_args:        "assert(os[\"args\"][0] == \"\")\nprint(\"repl args ok\")\n"
 
 Extend `repl_multiline` with a dict and nested list/dict input, adding their normal `print` representations to `.out`. These fixtures specifically verify that unclosed delimiters continue but unclosed strings and negative depth do not.
 
-- [ ] **Step 4: Add persistent history fixture**
+- [x] **Step 4: Add persistent history fixture**
 
 `repl_history.env` contains `MSLANG_HISTORY={tmp}/history.txt`. Its stdin contains expressions `0` through `1000`, one per line, followed by a duplicate `1000`; no `.out` is needed. The two-run driver check verifies 1000-entry truncation, consecutive deduplication, saving, and reloading. Generate the exact source with:
 
@@ -114,7 +114,7 @@ python -c 'from pathlib import Path; Path("tests/ms/cli/repl_history.stdin").wri
 
 Add `repl_history_default` with stdin `print("default")\n`, stdout `default\n`, and `.env` entries `HOME={tmp}` and `USERPROFILE={tmp}`; the driver validates `{tmp}/.mslang_history` after two runs. Add `repl_history_disabled` with stdin `print("disabled")\n`, stdout `disabled\n`, and `.env` entries `MSLANG_HISTORY=` and `HOME={tmp}`; the driver asserts that `{tmp}/.mslang_history` does not exist.
 
-- [ ] **Step 5: Run the suite and confirm expected red behavior**
+- [x] **Step 5: Run the suite and confirm expected red behavior**
 
 Run:
 
@@ -125,7 +125,7 @@ python run_tests.py --filter "cli/*.ms"
 
 Expected: existing binary still builds; `-e`, args, REPL, help, and history fixtures fail because the current CLI only accepts one script path. Record the first diagnostic. Do not add placeholder globals or fake output.
 
-- [ ] **Step 6: Commit test infrastructure and acceptance fixtures**
+- [x] **Step 6: Commit test infrastructure and acceptance fixtures**
 
 ```bash
 git add run_tests.py tests/ms/cli
@@ -138,7 +138,7 @@ git commit -m "✅ test(cli): add task 22 acceptance fixtures"
 - Modify: `src/cli/main.c`
 - Test: `tests/ms/cli/{eval_*,cli_*,script_args,test_command}*`
 
-- [ ] **Step 1: Add the options model and parser**
+- [x] **Step 1: Add the options model and parser**
 
 Use the existing exit constants and this internal model:
 
@@ -161,7 +161,7 @@ struct MsCliOptions {
 
 `msCliParseArgs` returns a mode for successful parsing and `-1` for a usage error. `--help` and `--version` reject trailing arguments. `-e` requires `argv[2]`; all later items are args. A first `test` positional prints the task 34 stub. Any other leading `-` option is an error. A script consumes the remaining argv without further option parsing.
 
-- [ ] **Step 2: Add common error reporting and evaluation dispatch**
+- [x] **Step 2: Add common error reporting and evaluation dispatch**
 
 Keep `resultExitCode`; add a helper that takes the current error with `msErrorGet`, writes its string to stderr, and leaves the state clear. EVAL calls:
 
@@ -171,11 +171,11 @@ MsResult result = msEvalStringAs(L, opts.source, "<command-line>");
 
 SCRIPT retains the existing file preflight and `msEvalFile`. HELP prints the exact usage to stdout; VERSION preserves `mslang 0.1.0` output. REPL dispatch remains a stub returning usage only until Task 3, so do not run REPL fixtures in this task's green command.
 
-- [ ] **Step 3: Construct `os["args"]` with root discipline**
+- [x] **Step 3: Construct `os["args"]` with root discipline**
 
 Implement `static MsResult msCliExposeArgs(...)`. Use `msNewList`, `msNewString`, `msListAppend`, `msNewDict`, `msDictSet`, and `msSetGlobal`. Root the list and dict for their whole lifetimes; root each newly created string/key before the next allocating API. Select `args[0]` from the mode and append `argv[argsIndex..]`. On every failure pop exactly the roots pushed and return `MS_ERROR_OOM` while the state retains its diagnostic.
 
-- [ ] **Step 4: Build and run focused green/regression tests**
+- [x] **Step 4: Build and run focused green/regression tests**
 
 ```bash
 cmake --build build
@@ -188,7 +188,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: all selected non-REPL fixtures pass; all existing CTests except the aggregate script test's expected new REPL failures pass. Run the full script driver only to confirm remaining failures are exclusively REPL/history fixtures.
 
-- [ ] **Step 5: Commit CLI execution support**
+- [x] **Step 5: Commit CLI execution support**
 
 ```bash
 git add src/cli/main.c
@@ -202,7 +202,7 @@ git commit -m "✨ feat(cli): add eval mode and script arguments"
 - Modify: `src/cli/main.c`, `src/vm/ms_eval.c`, `src/vm/ms_state_internal.h`, `src/vm/ms_vm.c`, `CMakeLists.txt`
 - Test: non-history `tests/ms/cli/repl_*`
 
-- [ ] **Step 1: Add self-contained REPL and terminal interfaces**
+- [x] **Step 1: Add self-contained REPL and terminal interfaces**
 
 Use the required guard and public shapes from the task document:
 
@@ -215,7 +215,7 @@ int msReplRun(struct MsRepl* repl);
 
 `msPlatformIsTerminal(FILE* file)` returns false for NULL and otherwise uses `_isatty(_fileno(...))` on Windows or `isatty(fileno(...))` elsewhere. Keep all platform conditionals in `ms_terminal.c`. Add `src/` privately to the CLI include path and add REPL/terminal sources to `mslang-cli`.
 
-- [ ] **Step 2: Add flags-aware internal evaluation**
+- [x] **Step 2: Add flags-aware internal evaluation**
 
 Declare and implement:
 
@@ -226,7 +226,7 @@ MsResult msEvalSourceWithFlags(
 
 Move the existing body there and pass `flags` to `msCompilerInit`. Keep `msEvalSource` as a wrapper passing `MS_COMPILE_DEFAULT`; all public API behavior stays unchanged. REPL calls the new function with `MS_COMPILE_REPL` and chunk `<repl>`.
 
-- [ ] **Step 3: Implement `MS_OP_PRINT_EXPR`**
+- [x] **Step 3: Implement `MS_OP_PRINT_EXPR`**
 
 Check stack underflow. Leave the value on the stack during allocation, return immediately for nil after popping, and for other values:
 
@@ -238,13 +238,13 @@ struct MsObject* text = msObjectStr(L, value);
 
 Root `name` and `text` across subsequent operations, call `msStateSetGlobal`, write the string bytes and newline with `fwrite`, and pop the expression value on every successful path. Raise a runtime error on output failure. Include `vm/ms_builtin.h` and `object/ms_string.h` as required.
 
-- [ ] **Step 4: Implement dynamic input and lexer completeness**
+- [x] **Step 4: Implement dynamic input and lexer completeness**
 
 Use a 4096-byte `fgets` chunk and `msAlloc/msRealloc/msFree` for accumulation. Append until newline or EOF; at EOF evaluate any remaining buffer once even if delimiters are open. `msReplInputComplete` returns `MsResult` plus a bool out-parameter, initializes a temporary diag list, scans tokens, and returns complete on any diagnostic or negative depth. Only positive depth at lexer EOF continues.
 
 Skip evaluation for pure whitespace. For each non-empty complete input, print the error through the CLI-independent REPL helper, continue after syntax/runtime errors, and return 3 after OOM. Interactive prompts come only from `msPlatformIsTerminal(in) && msPlatformIsTerminal(out)`.
 
-- [ ] **Step 5: Wire no-argument mode and run focused tests**
+- [x] **Step 5: Wire no-argument mode and run focused tests**
 
 Initialize the REPL config with `>>> `, `... `, history limit 1000, and NULL history path for this task. Destroy the REPL before closing the state. Run:
 
@@ -263,7 +263,7 @@ python run_tests.py --filter "smoke/*.ms"
 
 Expected: all selected tests pass, `-e` still has no expression echo, and script behavior is unchanged.
 
-- [ ] **Step 6: Commit REPL execution**
+- [x] **Step 6: Commit REPL execution**
 
 ```bash
 git add CMakeLists.txt src/cli src/platform src/vm/ms_eval.c src/vm/ms_state_internal.h src/vm/ms_vm.c
@@ -276,19 +276,19 @@ git commit -m "✨ feat(cli): add multiline repl and expression echo"
 - Modify: `src/cli/ms_repl.c`, `src/cli/main.c`
 - Test: `tests/ms/cli/repl_history.*`
 
-- [ ] **Step 1: Resolve history configuration**
+- [x] **Step 1: Resolve history configuration**
 
 In the REPL module, resolve `MSLANG_HISTORY` first, including empty-string disable; otherwise try `HOME` then `USERPROFILE` and append `/.mslang_history`. Allocate the resolved path with `msAlloc`. Keep the supplied config history path authoritative when non-NULL. Wire main to pass NULL so environment resolution occurs in one place.
 
-- [ ] **Step 2: Implement bounded in-memory history**
+- [x] **Step 2: Implement bounded in-memory history**
 
 Implement helpers to duplicate strings, append with consecutive deduplication, evict the oldest entry above `historyMax`, and free all entries. Add complete non-whitespace inputs before evaluation regardless of success. Loading uses the same append helper so files are normalized to the same cap/dedup rules.
 
-- [ ] **Step 3: Load and save without making I/O fatal**
+- [x] **Step 3: Load and save without making I/O fatal**
 
 Load at run start with `fopen(path, "rb")`; missing/unreadable files are ignored. Strip CRLF and append each line. Save with `fopen(path, "wb")` at EOF and write every entry plus `\n`; ignore open/write errors. Allocation failures return OOM. `msReplDestroy` releases buffer, path, history entries, and array.
 
-- [ ] **Step 4: Run history and complete CLI tests**
+- [x] **Step 4: Run history and complete CLI tests**
 
 ```bash
 cmake --build build
@@ -300,7 +300,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: history passes on both runs with at most 1000 non-consecutive-duplicate entries; all CLI and pre-existing scripts pass; all 18 CTests pass.
 
-- [ ] **Step 5: Commit persistent history**
+- [x] **Step 5: Commit persistent history**
 
 ```bash
 git add src/cli/main.c src/cli/ms_repl.c
@@ -313,11 +313,11 @@ git commit -m "✨ feat(cli): persist bounded repl history"
 - Modify: `docs/tasks/22-cli-polish.md`, `docs/tasks/README.md`, this plan
 - Test: complete Debug, Release, shared Debug, and hygiene checks
 
-- [ ] **Step 1: Audit acceptance coverage and update records**
+- [x] **Step 1: Audit acceptance coverage and update records**
 
 Compare every task 22 checkbox with source and fixtures. Confirm exact include guard, no new public evaluation API, all three args forms, no script/`-e` echo, nil preservation, EOF error recovery, history disable/path rules, and platform isolation. Mark completion only after local tests pass and explicitly leave Linux, macOS, and ASAN unverified.
 
-- [ ] **Step 2: Run final build and test matrix**
+- [x] **Step 2: Run final build and test matrix**
 
 ```bash
 cmake --build build
@@ -338,11 +338,11 @@ git status --short
 
 Expected: all three configurations pass every CTest and script. Compile `src/cli/ms_repl.h` and `src/platform/ms_terminal.h` standalone with MSVC `/W4 /WX` from `build/`, using `/Fo` and `/Fd` below `build/`.
 
-- [ ] **Step 3: Perform specification and code review**
+- [x] **Step 3: Perform specification and code review**
 
 Review the complete diff from `a6daeb1`. Check argument boundaries, every root pop, GC reachability in PRINT_EXPR, stack deltas, EOF with partial input, lexer diag cleanup, long-line growth overflow, history cap/dedup/load/save, environment disable, stdout/stderr and exit codes. Fix each in-scope defect with a failing regression first, rerun affected suites, and commit using the prescribed gitmoji format. Run the requested code-review and simplification workflows after implementation stabilizes.
 
-- [ ] **Step 4: Commit completion records**
+- [x] **Step 4: Commit completion records**
 
 ```bash
 git add docs/tasks docs/superpowers/plans/2026-11-27-task-22-cli-polish.md
@@ -352,3 +352,13 @@ git commit -m "📝 docs(cli): complete task 22"
 - [ ] **Step 5: Merge and clean up after verification**
 
 From the main Worktree, confirm it is clean, merge `task-22-cli-polish` with a non-fast-forward merge commit named `🔧 chore(cli): merge task 22`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
+
+## Actual implementation and verification notes
+
+- Tasks 1–4 were completed in the isolated Worktree. The main implementation commits are `d136a63` (acceptance fixtures), `84faf3b` (eval mode and script arguments), `4de3692` (multiline REPL and expression echo), and `3b13b79` (persistent history). Test-driver isolation and companion handling were hardened in `15b4811` and `65e4a58`.
+- Review fixes preserved source newlines in `1d7e254`; hardened REPL I/O and VM re-entry in `acd34c8`, including refreshing `PRINT_EXPR` frames by index after allocations; and accepted automatic semicolons before multiline closing delimiters in `5ed9c22`. History allocation-capacity overflow was checked in `edd584f`, duplicate loading was prevented in `be9acc7`, and partially loaded history is cleared on OOM in `b9a7279`.
+- Final acceptance audit confirmed all three execution modes, exact argument boundaries, no script/`-e` echo, lexer-driven multiline handling, negative-depth and EOF recovery, `_`/nil behavior, history cap/deduplication/load/save/default/disable paths, the required header guards, platform isolation, and alignment with task 07's `MS_COMPILE_REPL` and task 08's `MS_OP_PRINT_EXPR` contracts. No functional source was changed during finalization.
+- Windows x64 MSVC 14.38.33130 results: static Debug (`/RTC1`), static Release, and shared Debug each configured/built successfully with **18/18 CTests** and **250/250 scripts**. Debug and shared Debug used `/W4 /WX`; ASAN was disabled in all three configurations.
+- `src/cli/ms_repl.h` and `src/platform/ms_terminal.h` each passed an actual standalone MSVC `/W4 /WX` compilation probe run from `build/`; temporary probe sources and objects were removed. `python tools/check_build_artifacts.py .` reported no artifacts outside `build/`, and `git diff --check` passed.
+- Residual concerns: `run_tests.py:118` and `run_tests.py:121`, introduced in `d136a63`, are 81 and 84 columns respectively and therefore do not meet PEP 8's 79-column limit. Also, the `tests/ms/cli/` scripts/companions do not note the task 36 transition from placeholder `os["args"]` to formal `os.args`, although the task document does. Finalization did not modify code or fixtures; these items remain for final review. All argument behavior, companion functionality, and runtime tests nevertheless pass.
+- Linux, macOS, and ASAN were not verified on this machine. `/RTC1` and the passing suites are not substitutes for ASAN or other-platform testing. No merge, branch deletion, or Worktree cleanup has been performed; Task 5 Step 5 remains pending.
