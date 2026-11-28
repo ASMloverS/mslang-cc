@@ -349,7 +349,7 @@ git add docs/tasks docs/superpowers/plans/2026-11-27-task-22-cli-polish.md
 git commit -m "📝 docs(cli): complete task 22"
 ```
 
-- [ ] **Step 5: Merge and clean up after verification**
+- [x] **Step 5: Merge and clean up after verification**
 
 From the main Worktree, confirm it is clean, merge `task-22-cli-polish` with a non-fast-forward merge commit named `🔧 chore(cli): merge task 22`, rerun Debug CTests/scripts and hygiene checks on `main`, then remove the task Worktree and delete the local branch. Do not push to a remote or delete any unrelated branch.
 
@@ -362,4 +362,5 @@ From the main Worktree, confirm it is clean, merge `task-22-cli-polish` with a n
 - Final Windows x64 MSVC 14.38.33130 review: static Debug (`/RTC1`), static Release, and shared Debug each passed **18/18 CTests**, **252/252 scripts**, and **22/22 focused CLI tests**. ASAN was disabled in all three configurations.
 - `src/cli/ms_repl.h` and `src/platform/ms_terminal.h` each passed an actual standalone MSVC `/W4 /WX` compilation probe run from `build/`; temporary probe sources and objects were removed. `python tools/check_build_artifacts.py .` reported no artifacts outside `build/`, and `git diff --check` passed.
 - Final acceptance follow-up also wrapped both overlong `run_tests.py` diagnostics without behavior or annotation changes and added English task 36 `os.args` migration notes to the three argument fixtures; no Python line exceeds 79 columns.
-- Linux, macOS, and ASAN were not verified on this machine. `/RTC1` and the passing suites are not substitutes for ASAN or other-platform testing. No merge, branch deletion, or Worktree cleanup has been performed; Task 5 Step 5 remains pending.
+- Linux, macOS, and ASAN were not verified on this machine. `/RTC1` and the passing suites are not substitutes for ASAN or other-platform testing.
+- The branch was merged into `main` with `88ddc07` (`🔧 chore(cli): merge task 22`). Post-merge Windows MSVC Debug verification passed **18/18 CTests** and **252/252 scripts**, followed by successful artifact and diff checks. The task branch and Worktree were removed after verification.

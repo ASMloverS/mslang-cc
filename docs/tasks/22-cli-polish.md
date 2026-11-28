@@ -234,7 +234,8 @@ static MsResult msCliExposeArgs(MsState* L, const struct MsCliOptions* opts, int
 - Windows x64、MSVC 14.38.33130 最终整体终审：静态 Debug（`/RTC1`）、静态 Release、共享 Debug 均完成配置与构建，三种配置均为 **18/18 CTests**、**252/252 脚本**，CLI 聚焦测试均为 **22/22**。
 - `src/cli/ms_repl.h` 与 `src/platform/ms_terminal.h` 均经从 `build/` 内运行的 MSVC `/W4 /WX` 独立编译探针验证；临时探针源和对象已删除。构建产物检查与 `git diff --check` 通过。
 - 最终补充已将 `run_tests.py` 两条超长诊断按 PEP 8 拆行，全文件行宽检查无超过 79 列的行；三个参数夹具均以英文注释注明任务 36 交付正式 os 模块后迁移到 `os.args`。
-- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与全量测试不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。三平台验收项因此保留未勾选。未执行合并、分支删除或 Worktree 清理。
+- 未在 Linux/macOS 上构建或运行，未运行 ASAN；`/RTC1` 与全量测试不等价于 ASAN，不能据此声明其他平台或 ASAN 已验证。三平台验收项因此保留未勾选。
+- 分支已通过 `88ddc07`（`🔧 chore(cli): merge task 22`）非快进合并到 `main`。主线复测为 **18/18 CTests**、**252/252 脚本**，构建产物与 diff 检查通过；任务 Worktree 和本地 `task-22-cli-polish` 分支已删除。
 
 ## 验收标准
 
