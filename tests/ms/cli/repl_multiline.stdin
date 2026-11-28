@@ -39,3 +39,9 @@ print([
 print({
 "a": 1
 })
+func identity(
+    a
+) {
+    return a
+}
+print(identity(3))

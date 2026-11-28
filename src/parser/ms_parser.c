@@ -1676,6 +1676,7 @@ static struct MsAst* parseImport(struct MsParser* p) {
         break;
       }
     }
+    parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_PAREN);
     parserConsume(p, MS_TOKEN_RIGHT_PAREN, "expected ')' after import list, got %s",
         msTokenTypeName(p->current.type));
   } else {
@@ -1791,6 +1792,7 @@ static struct MsAst* parseFuncDecl(struct MsParser* p, bool isAsync, bool isStat
   if (!parseParams(p, node)) {
     return NULL;
   }
+  parserMatchAutoSemicolonBefore(p, MS_TOKEN_RIGHT_PAREN);
   parserConsume(p, MS_TOKEN_RIGHT_PAREN, "expected ')' after parameters, got %s",
       msTokenTypeName(p->current.type));
   int savedLoopDepth = p->loopDepth;
