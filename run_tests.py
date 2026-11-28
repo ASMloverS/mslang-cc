@@ -127,6 +127,24 @@ def validate_history(path: Path) -> list[str]:
     return failures
 
 
+def validate_history_content(path: Path, expected: str) -> list[str]:
+    """Compares the complete history file with its expected text."""
+    if not path.is_file():
+        return []
+    actual = path.read_text(encoding="utf-8")
+    if actual == expected:
+        return []
+    diff = "".join(
+        difflib.unified_diff(
+            expected.splitlines(keepends=True),
+            actual.splitlines(keepends=True),
+            fromfile="expected history",
+            tofile="actual history",
+        )
+    )
+    return [f"history content difference:\n{diff}"]
+
+
 def validate_result(
     result: subprocess.CompletedProcess[str],
     script: Path,
@@ -177,6 +195,18 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
         if stdin_companion.is_file()
         else None
     )
+    stdin2_companion = script.with_suffix(".stdin2")
+    input_data2 = (
+        stdin2_companion.read_text(encoding="utf-8")
+        if stdin2_companion.is_file()
+        else None
+    )
+    history_companion = script.with_suffix(".history")
+    expected_history = (
+        history_companion.read_text(encoding="utf-8")
+        if history_companion.is_file()
+        else None
+    )
     failures: list[str] = []
     environment_companion = script.with_suffix(".env")
     environment_lines = companion_lines(script, ".env")
@@ -224,9 +254,14 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
             run_count = 2
 
         for run_index in range(run_count):
+            current_input = (
+                input_data2
+                if run_index == 1 and input_data2 is not None
+                else input_data
+            )
             result = subprocess.run(
                 command,
-                input=input_data,
+                input=current_input,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -238,6 +273,13 @@ def run_test(mslang: Path, script: Path) -> tuple[bool, str]:
             run_failures = validate_result(result, script, expected_exit)
             if history_path is not None:
                 run_failures.extend(validate_history(history_path))
+                if expected_history is not None:
+                    run_failures.extend(
+                        validate_history_content(
+                            history_path,
+                            expected_history,
+                        )
+                    )
             if (
                 check_disabled_history
                 and default_history is not None

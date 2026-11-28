@@ -221,12 +221,6 @@ static MsResult msReplHistoryReserve(struct MsRepl* repl, size_t needed) {
 }
 
 static MsResult msReplHistoryAppend(struct MsRepl* repl, const char* text, size_t len) {
-  if (len > 0 && text[len - 1] == '\n') {
-    --len;
-    if (len > 0 && text[len - 1] == '\r') {
-      --len;
-    }
-  }
   if (repl->config.historyMax == 0 || len == 0 || msReplIsWhitespace(text, len)) {
     return MS_OK;
   }
@@ -265,6 +259,16 @@ static MsResult msReplHistoryAppend(struct MsRepl* repl, const char* text, size_
   return MS_OK;
 }
 
+static MsResult msReplHistoryAppendInput(struct MsRepl* repl, const char* text, size_t len) {
+  if (len > 0 && text[len - 1] == '\n') {
+    --len;
+    if (len > 0 && text[len - 1] == '\r') {
+      --len;
+    }
+  }
+  return msReplHistoryAppend(repl, text, len);
+}
+
 static void msReplClearHistory(struct MsRepl* repl) {
   for (size_t i = 0; i < repl->historyCount; ++i) {
     msFree(repl->history[i]);
@@ -277,6 +281,41 @@ static void msReplClearBuffer(struct MsRepl* repl) {
   if (repl->buffer != NULL) {
     repl->buffer[0] = '\0';
   }
+}
+
+static size_t msReplDecodeHistoryLine(char* text, size_t len) {
+  if (len > 0 && text[len - 1] == '\n') {
+    --len;
+    if (len > 0 && text[len - 1] == '\r') {
+      --len;
+    }
+  }
+  size_t read = 0;
+  size_t written = 0;
+  while (read < len) {
+    if (text[read] == '\\' && read + 1 < len) {
+      char decoded = '\0';
+      switch (text[read + 1]) {
+        case '\\': decoded = '\\'; break;
+        case 'n': decoded = '\n'; break;
+        case 'r': decoded = '\r'; break;
+        default: break;
+      }
+      if (decoded != '\0') {
+        text[written++] = decoded;
+        read += 2;
+        continue;
+      }
+    }
+    text[written++] = text[read++];
+  }
+  text[written] = '\0';
+  return written;
+}
+
+static MsResult msReplLoadHistoryLine(struct MsRepl* repl) {
+  size_t len = msReplDecodeHistoryLine(repl->buffer, repl->bufferLen);
+  return msReplHistoryAppend(repl, repl->buffer, len);
 }
 
 static MsResult msReplLoadHistory(struct MsRepl* repl) {
@@ -296,7 +335,7 @@ static MsResult msReplLoadHistory(struct MsRepl* repl) {
       break;
     }
     if (strchr(chunk, '\n') != NULL) {
-      result = msReplHistoryAppend(repl, repl->buffer, repl->bufferLen);
+      result = msReplLoadHistoryLine(repl);
       msReplClearBuffer(repl);
       if (result != MS_OK) {
         break;
@@ -304,7 +343,7 @@ static MsResult msReplLoadHistory(struct MsRepl* repl) {
     }
   }
   if (result == MS_OK && !ferror(file) && repl->bufferLen > 0) {
-    result = msReplHistoryAppend(repl, repl->buffer, repl->bufferLen);
+    result = msReplLoadHistoryLine(repl);
   }
   msReplClearBuffer(repl);
   fclose(file);
@@ -312,6 +351,26 @@ static MsResult msReplLoadHistory(struct MsRepl* repl) {
     msReplClearHistory(repl);
   }
   return result;
+}
+
+static bool msReplWriteHistoryEntry(FILE* file, const char* text) {
+  for (size_t i = 0; text[i] != '\0'; ++i) {
+    const char* encoded = NULL;
+    switch (text[i]) {
+      case '\\': encoded = "\\\\"; break;
+      case '\n': encoded = "\\n"; break;
+      case '\r': encoded = "\\r"; break;
+      default: break;
+    }
+    if (encoded != NULL) {
+      if (fwrite(encoded, 1, 2, file) != 2) {
+        return false;
+      }
+    } else if (fwrite(text + i, 1, 1, file) != 1) {
+      return false;
+    }
+  }
+  return fwrite("\n", 1, 1, file) == 1;
 }
 
 static void msReplSaveHistory(struct MsRepl* repl) {
@@ -323,8 +382,7 @@ static void msReplSaveHistory(struct MsRepl* repl) {
     return;
   }
   for (size_t i = 0; i < repl->historyCount; ++i) {
-    size_t len = strlen(repl->history[i]);
-    if (fwrite(repl->history[i], 1, len, file) != len || fwrite("\n", 1, 1, file) != 1) {
+    if (!msReplWriteHistoryEntry(file, repl->history[i])) {
       break;
     }
   }
@@ -409,7 +467,7 @@ int msReplRun(struct MsRepl* repl) {
     }
 
     if (!msReplIsWhitespace(repl->buffer, repl->bufferLen)) {
-      result = msReplHistoryAppend(repl, repl->buffer, repl->bufferLen);
+      result = msReplHistoryAppendInput(repl, repl->buffer, repl->bufferLen);
       if (result == MS_OK) {
         result = msReplEval(repl);
       }
