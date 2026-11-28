@@ -64,8 +64,8 @@ MS_API int64_t msAsInt(MsState* L, MsObject* obj);
 // Converts obj to double. Inconvertible input raises TypeError and returns 0.0; check L's error state.
 MS_API double msAsFloat(MsState* L, MsObject* obj);
 
-// Returns a string object's internal NUL-terminated buffer, valid until the next allocation. Other types return NULL
-// and raise TypeError. The buffer remains owned by L and must not be freed.
+// Returns a string object's internal NUL-terminated buffer, valid until the next allocation. Exceptions return their
+// formatted TypeName: message text. Other types return NULL and raise TypeError. L owns the buffer; do not free it.
 MS_API const char* msAsCString(MsState* L, MsObject* obj);
 
 // Returns a string object's byte length, including bytes after embedded NULs. This query does not allocate.

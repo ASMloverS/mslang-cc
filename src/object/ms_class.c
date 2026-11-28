@@ -7,6 +7,7 @@
 #include "core/ms_memory.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
+#include "object/ms_exception.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_string.h"
@@ -150,6 +151,7 @@ struct MsObject* msNewClass(MsState* L, struct MsString* name) {
     return NULL;
   }
   klass->name = name;
+  klass->base = NULL;
   msNameTableInit(&klass->methods);
   msNameTableInit(&klass->statics);
   return (struct MsObject*)klass;
@@ -230,7 +232,12 @@ static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, stru
   }
   if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
     struct MsInstance* instance = (struct MsInstance*)obj;
-    struct MsObject* value = msNameTableGet(&instance->attrs, name);
+    struct MsObject* value = NULL;
+    struct MsException* exception = msExceptionFromObject(L, obj);
+    if (exception != NULL && msExceptionGetAttr(exception, name, &value)) {
+      return value;
+    }
+    value = msNameTableGet(&instance->attrs, name);
     if (value != NULL) {
       return value;
     }
@@ -319,6 +326,11 @@ MsResult msObjSetAttr(MsState* L, struct MsObject* obj, struct MsString* name,
     msRaiseRuntimeError(L, "cannot set attribute on class object");
     return msStateErrorResult(L);
   }
+  struct MsException* exception = msExceptionFromObject(L, obj);
+  MsResult result = MS_OK;
+  if (exception != NULL && msExceptionSetAttr(L, exception, name, value, &result)) {
+    return result;
+  }
   return msNameTableSet(L, &((struct MsInstance*)obj)->attrs, name, value);
 }
 
@@ -331,6 +343,10 @@ MsResult msObjDelAttr(MsState* L, struct MsObject* obj, struct MsString* name) {
   if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
     msRaiseRuntimeError(L, "cannot set attribute on class object");
     return msStateErrorResult(L);
+  }
+  struct MsException* exception = msExceptionFromObject(L, obj);
+  if (exception != NULL && msExceptionDelAttr(L, exception, name)) {
+    return MS_OK;
   }
   if (!msNameTableDelete(&((struct MsInstance*)obj)->attrs, name)) {
     msClassMissingAttr(L, obj, name);
@@ -382,6 +398,9 @@ static void msClassVisitTable(const struct MsNameTable* table, MsClassChildVisit
 static void msClassVisitClassChildren(const struct MsClass* klass, MsClassChildVisitor visitor,
     void* context) {
   visitor((struct MsObject*)klass->name, context);
+  if (klass->base != NULL) {
+    visitor((struct MsObject*)klass->base, context);
+  }
   msClassVisitTable(&klass->methods, visitor, context);
   msClassVisitTable(&klass->statics, visitor, context);
 }

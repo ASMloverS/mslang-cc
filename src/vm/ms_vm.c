@@ -532,6 +532,10 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
   if (cType != NULL) {
     return msVmInstantiateCType(L, cType, args, out);
   }
+  if (msObjectTag(callable) == MS_TYPE_CLASS
+      && msExceptionIsExceptionClass(L, (const struct MsClass*)callable)) {
+    return msExceptionInstantiate(L, (struct MsClass*)callable, args, out);
+  }
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
     if (result == MS_OK && *out == NULL) {
@@ -618,6 +622,9 @@ static MsResult msVmTailCallBoundFunction(MsState* L, struct MsCoroutine* co,
 
 static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
     const struct MsCallArgs* args, int base, struct MsObject** out) {
+  if (msExceptionIsExceptionClass(L, klass)) {
+    return msExceptionInstantiate(L, klass, args, out);
+  }
   struct MsObject* instance = msNewInstance(L, klass);
   if (instance == NULL) {
     return msStateErrorResult(L);

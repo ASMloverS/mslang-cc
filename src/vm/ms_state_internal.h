@@ -7,6 +7,7 @@
 #include <mslang/error.h>
 #include <mslang/state.h>
 
+#include "object/ms_exception.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
 #include "vm/ms_vm.h"
@@ -30,6 +31,7 @@ struct MsState {
   struct MsObject* listMethods[4];
   struct MsObject* dictMethods[6];
   struct MsObject* stringMethods[11];
+  struct MsClass* exceptionTypes[MS_EXC_COUNT];
   MsResult errorResult;
   int64_t cKeywordCount;
 };

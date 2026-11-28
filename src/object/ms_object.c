@@ -6,6 +6,7 @@
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
+#include "object/ms_exception.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_string.h"
@@ -160,6 +161,24 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
       struct MsMarkChildrenContext marking = {.gc = gc, .result = MS_OK};
       msClassVisitChildren(L, obj, msObjectMarkChild, &marking);
       result = marking.result;
+      struct MsException* exception = msExceptionFromObject(L, obj);
+      if (exception != NULL) {
+        if (result == MS_OK) {
+          result = msGcMarkValue(gc, exception->message);
+        }
+        if (result == MS_OK) {
+          result = msGcMarkValue(gc, exception->cause);
+        }
+        if (result == MS_OK) {
+          result = msGcMarkValue(gc, exception->context);
+        }
+        if (result == MS_OK) {
+          result = msGcMarkValue(gc, exception->traceback);
+        }
+        if (result == MS_OK) {
+          result = msGcMarkValue(gc, exception->stringCache);
+        }
+      }
       break;
     }
     case MS_TYPE_FUNCTION: {
@@ -222,6 +241,9 @@ size_t msObjSize(MsState* L, const struct MsObject* obj) {
       return msCInstanceDataOffset() + (type == NULL ? 0 : type->instanceSize);
     }
     case MS_TYPE_INSTANCE:
+      if (msExceptionFromObject(L, (struct MsObject*)obj) != NULL) {
+        return sizeof(struct MsException);
+      }
       return sizeof(struct MsInstance);
     case MS_TYPE_BOUND_METHOD:
       return sizeof(struct MsBoundMethod);
