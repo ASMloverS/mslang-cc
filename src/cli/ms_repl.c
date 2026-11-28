@@ -123,7 +123,7 @@ static MsResult msReplInputComplete(const char* source, size_t len, bool* outCom
       break;
     }
   }
-  if (msDiagListCount(&diags) == 0 && depth >= 0 && !complete) {
+  if (!complete) {
     complete = depth == 0;
   }
   msLexerDestroy(&lexer);
@@ -234,9 +234,6 @@ static MsResult msReplHistoryAppend(struct MsRepl* repl, const char* text, size_
     return MS_ERROR_OOM;
   }
   if (repl->historyCount < repl->config.historyMax) {
-    if (repl->historyCount == SIZE_MAX) {
-      return MS_ERROR_OOM;
-    }
     MsResult result = msReplHistoryReserve(repl, repl->historyCount + 1);
     if (result != MS_OK) {
       return result;
@@ -259,14 +256,18 @@ static MsResult msReplHistoryAppend(struct MsRepl* repl, const char* text, size_
   return MS_OK;
 }
 
-static MsResult msReplHistoryAppendInput(struct MsRepl* repl, const char* text, size_t len) {
+static size_t msReplTrimLineEnding(const char* text, size_t len) {
   if (len > 0 && text[len - 1] == '\n') {
     --len;
     if (len > 0 && text[len - 1] == '\r') {
       --len;
     }
   }
-  return msReplHistoryAppend(repl, text, len);
+  return len;
+}
+
+static MsResult msReplHistoryAppendInput(struct MsRepl* repl, const char* text, size_t len) {
+  return msReplHistoryAppend(repl, text, msReplTrimLineEnding(text, len));
 }
 
 static void msReplClearHistory(struct MsRepl* repl) {
@@ -284,12 +285,7 @@ static void msReplClearBuffer(struct MsRepl* repl) {
 }
 
 static size_t msReplDecodeHistoryLine(char* text, size_t len) {
-  if (len > 0 && text[len - 1] == '\n') {
-    --len;
-    if (len > 0 && text[len - 1] == '\r') {
-      --len;
-    }
-  }
+  len = msReplTrimLineEnding(text, len);
   size_t read = 0;
   size_t written = 0;
   while (read < len) {
