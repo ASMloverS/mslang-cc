@@ -363,7 +363,15 @@ static MsResult msVmRaiseFromAt(MsState* L, struct MsCoroutine* co, int stopAt,
   }
   MsResult result = MS_OK;
   if (msExceptionFromObject(L, cause) == NULL) {
-    result = msVmRaiseAt(L, co, stopAt, cause, false);
+    struct MsObject* text = (struct MsObject*)msStringFromCStr(&L->heap,
+        "exception cause must be a BaseException instance");
+    if (text == NULL || msVmRootPush(L, text) != MS_OK) {
+      result = MS_ERROR_OOM;
+    } else {
+      struct MsObject* typeError = msExceptionNew(L, msExceptionTypeOf(L, MS_EXC_TYPE_ERROR), text);
+      result = typeError == NULL ? msStateErrorResult(L)
+          : msVmRaiseAt(L, co, stopAt, typeError, false);
+    }
   } else if (msObjectTag(value) == MS_TYPE_CLASS
       && msExceptionIsExceptionClass(L, (const struct MsClass*)value)) {
     struct MsCallArgs args = {0};
@@ -2221,9 +2229,12 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
     if (result != MS_OK) {
       if (result == MS_ERROR_RUNTIME) {
         if (msExceptionFromObject(L, L->error) != NULL) {
-          result = msVmRaiseAt(L, co, stopAt, L->error, false);
-          if (result == MS_OK) {
-            continue;
+          MsOpCode errorOp = msOpDecodeOp(instr);
+          if (errorOp != MS_OP_RAISE && errorOp != MS_OP_RERAISE) {
+            result = msVmRaiseAt(L, co, stopAt, L->error, false);
+            if (result == MS_OK) {
+              continue;
+            }
           }
         } else if (L->error != NULL && msObjectTag(L->error) != MS_TYPE_STRING) {
           result = msVmRaiseAt(L, co, stopAt, L->error, false);

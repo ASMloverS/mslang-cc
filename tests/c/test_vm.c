@@ -767,6 +767,19 @@ MS_TEST(vm, raiseStoresExceptionAndRestoresEntry) {
   MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
       msExceptionTypeOf(fixture.L, MS_EXC_TYPE_ERROR)));
   msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  exception = msExceptionNew(fixture.L, msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR),
+      msHeapNil(&fixture.L->heap));
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RERAISE, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(MS_TYPE_NIL, msObjectTag(((struct MsException*)fixture.L->error)->traceback));
+  msVmFixtureDestroy(&fixture);
 }
 
 MS_TEST(vm, booleanConstantsLoad) {

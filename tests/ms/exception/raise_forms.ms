@@ -75,5 +75,11 @@ try {
     assert(e.traceback != nil)
     invalidCount += 1
 }
-assert(invalidCount == 6)
+try {
+    raise ValueError("value") from ValueError
+} except TypeError as e {
+    assert(e.traceback != nil)
+    invalidCount += 1
+}
+assert(invalidCount == 7)
 print("ok: raise_forms")
