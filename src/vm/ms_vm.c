@@ -70,8 +70,7 @@ static MsResult msVmWrapErrorAt(MsState* L, const struct MsCallFrame* frame) {
 }
 
 static MsResult msVmPropagatedErrorAt(MsState* L, const struct MsCallFrame* frame) {
-  if (msExceptionFromObject(L, L->error) != NULL
-      || (L->error != NULL && msObjectTag(L->error) != MS_TYPE_STRING)) {
+  if (L->error != NULL && msObjectTag(L->error) != MS_TYPE_STRING) {
     return MS_ERROR_RUNTIME;
   }
   return msVmWrapErrorAt(L, frame);

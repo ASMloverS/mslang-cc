@@ -339,7 +339,7 @@ static void msCompilerCompileBreak(struct MsCompiler* c) {
   }
   msCompilerEmitCloseUpvalsToDepth(c, loop->breakScopeDepth);
   int jump = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
-  msCompilerPatchListAppend(c, &c->fn->loops[c->fn->loopDepth - 1].breaks, jump);
+  msCompilerPatchListAppend(c, &loop->breaks, jump);
 }
 
 static void msCompilerCompileContinue(struct MsCompiler* c) {
@@ -1960,11 +1960,14 @@ static void msCompilerCompileExceptBody(struct MsCompiler* c, const struct MsAst
 
 static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node) {
   int baseDepth = c->fn->stackDepth;
-  int excSlot = msCompilerAllocHiddenLocal(c);
-  int pendingSlot = msCompilerAllocHiddenLocal(c);
-  int typeSlot = msCompilerAllocHiddenLocal(c);
-  int returnSlot = msCompilerAllocHiddenLocal(c);
-  if (excSlot < 0 || pendingSlot < 0 || typeSlot < 0 || returnSlot < 0) {
+  bool hasExcepts = node->as.tryStmt.excepts.count > 0;
+  bool hasFinally = node->as.tryStmt.finallyBlock != NULL;
+  int excSlot = hasExcepts ? msCompilerAllocHiddenLocal(c) : -1;
+  int pendingSlot = hasFinally ? msCompilerAllocHiddenLocal(c) : -1;
+  int typeSlot = hasExcepts ? msCompilerAllocHiddenLocal(c) : -1;
+  int returnSlot = hasFinally ? msCompilerAllocHiddenLocal(c) : -1;
+  if ((hasExcepts && (excSlot < 0 || typeSlot < 0))
+      || (hasFinally && (pendingSlot < 0 || returnSlot < 0))) {
     return;
   }
   struct MsTryContext context = {
@@ -1989,7 +1992,6 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
     msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)pendingSlot, 0, 0);
   }
 
-  bool hasExcepts = node->as.tryStmt.excepts.count > 0;
   int handlerPc = hasExcepts ? msCompilerCurrentPc(c) : -1;
   for (size_t clauseIndex = 0; clauseIndex < node->as.tryStmt.excepts.count && c->sticky == MS_OK;
       ++clauseIndex) {

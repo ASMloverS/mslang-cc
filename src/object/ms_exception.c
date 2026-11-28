@@ -3,9 +3,9 @@
 #include <string.h>
 
 #include "core/ms_common.h"
-#include "core/ms_memory.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
+#include "object/ms_str_op.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
@@ -212,24 +212,22 @@ struct MsObject* msExceptionStr(MsState* L, struct MsException* exception) {
     messageData = intBuffer;
     messageLen = (size_t)written;
   }
-  size_t separatorLen = messageLen == 0 ? 0 : 2;
-  if (typeLen > SIZE_MAX - separatorLen || typeLen + separatorLen > SIZE_MAX - messageLen) {
+  struct MsStrBuf text;
+  msStrBufInit(&text);
+  MsResult result = msStrBufPut(&text, msStringData(typeName), typeLen);
+  if (result == MS_OK && messageLen != 0) {
+    result = msStrBufPut(&text, ": ", 2);
+  }
+  if (result == MS_OK) {
+    result = msStrBufPut(&text, messageData, messageLen);
+  }
+  if (result != MS_OK) {
+    msStrBufFree(&text);
     msStateSetOom(L);
     return NULL;
   }
-  size_t len = typeLen + separatorLen + messageLen;
-  char* text = msAlloc(len + 1);
-  if (text == NULL) {
-    msStateSetOom(L);
-    return NULL;
-  }
-  memcpy(text, msStringData(typeName), typeLen);
-  if (separatorLen != 0) {
-    memcpy(text + typeLen, ": ", 2);
-    memcpy(text + typeLen + 2, messageData, messageLen);
-  }
-  struct MsString* string = msStringNew(&L->heap, text, len);
-  msFree(text);
+  struct MsString* string = msStringNew(&L->heap, text.data, text.len);
+  msStrBufFree(&text);
   if (string == NULL) {
     msStateSetOom(L);
     return NULL;
@@ -307,11 +305,6 @@ bool msExceptionDelAttr(MsState* L, struct MsException* exception, const struct 
     exception->traceback = nil;
   }
   return true;
-}
-
-bool msExceptionHasAttr(const struct MsException* exception, const struct MsString* name) {
-  struct MsObject* ignored = NULL;
-  return msExceptionGetAttr((struct MsException*)exception, name, &ignored);
 }
 
 static void msExceptionRestoreRoots(MsState* L, size_t rootDepth) {

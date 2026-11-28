@@ -42,7 +42,7 @@ struct MsProto {
   int paramCount;           // parameter count
   int localCount;           // register window size (first paramCount slots hold args)
   int stackSize;            // max eval stack depth (computed at compile time)
-  struct MsTryBlock* tryBlocks;  // exception table; NULL/0 until exceptions land (v0.2)
+  struct MsTryBlock* tryBlocks;  // exception table; NULL when tryBlocksLen is zero
   int tryBlocksLen;
   struct MsLineEntry* lines;     // pc -> line map
   int linesLen;

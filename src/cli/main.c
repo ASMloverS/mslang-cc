@@ -82,16 +82,6 @@ static int cliParseOptions(int argc, char** argv, struct MsCliOptions* options) 
   return 0;
 }
 
-static int resultExitCode(MsResult result) {
-  switch (result) {
-    case MS_OK: return MS_EXIT_OK;
-    case MS_ERROR_RUNTIME: return MS_EXIT_RUNTIME;
-    case MS_ERROR_SYNTAX: return MS_EXIT_SYNTAX;
-    case MS_ERROR_OOM: return MS_EXIT_OOM;
-    default: return MS_EXIT_RUNTIME;
-  }
-}
-
 static MsResult cliSetOsArgs(MsState* L, const struct MsCliOptions* options, char** argv) {
   int rootCount = 0;
   MsResult result = MS_ERROR_OOM;
@@ -213,7 +203,7 @@ int main(int argc, char** argv) {
         ? msEvalStringAs(L, options.source, "<command-line>")
         : msEvalFile(L, options.source);
   }
-  int exitCode = resultExitCode(result);
+  int exitCode = MS_EXIT_OK;
   if (result != MS_OK) {
     exitCode = msCliReportError(L, result, false);
   }
