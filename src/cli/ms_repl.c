@@ -265,6 +265,13 @@ static MsResult msReplHistoryAppend(struct MsRepl* repl, const char* text, size_
   return MS_OK;
 }
 
+static void msReplClearHistory(struct MsRepl* repl) {
+  for (size_t i = 0; i < repl->historyCount; ++i) {
+    msFree(repl->history[i]);
+  }
+  repl->historyCount = 0;
+}
+
 static void msReplClearBuffer(struct MsRepl* repl) {
   repl->bufferLen = 0;
   if (repl->buffer != NULL) {
@@ -301,6 +308,9 @@ static MsResult msReplLoadHistory(struct MsRepl* repl) {
   }
   msReplClearBuffer(repl);
   fclose(file);
+  if (result != MS_OK) {
+    msReplClearHistory(repl);
+  }
   return result;
 }
 
@@ -342,9 +352,7 @@ void msReplInit(struct MsRepl* repl, MsState* L, FILE* in, FILE* out,
 }
 
 void msReplDestroy(struct MsRepl* repl) {
-  for (size_t i = 0; i < repl->historyCount; ++i) {
-    msFree(repl->history[i]);
-  }
+  msReplClearHistory(repl);
   msFree(repl->history);
   msFree(repl->historyPath);
   msFree(repl->buffer);
