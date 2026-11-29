@@ -61,7 +61,7 @@ static bool msExceptionMessageValid(MsState* L, const struct MsClass* klass,
     return true;
   }
   return msObjectTag(message) == MS_TYPE_INT
-      && klass == msExceptionTypeOf(L, MS_EXC_SYSTEM_EXIT);
+      && msExceptionClassIsA(klass, msExceptionTypeOf(L, MS_EXC_SYSTEM_EXIT));
 }
 
 static void msExceptionTypeError(MsState* L, const char* fmt, ...) {
@@ -93,7 +93,11 @@ MsResult msExceptionInitTypes(MsState* L) {
     if (klass == NULL) {
       break;
     }
-    klass->base = def->parent < 0 ? NULL : L->exceptionTypes[def->parent];
+    if (def->parent < 0) {
+      klass->type.flags |= MS_TYPE_FLAG_EXCEPTION;
+    } else if (msClassSetBase(L, klass, &L->exceptionTypes[def->parent]->type) != MS_OK) {
+      break;
+    }
     L->exceptionTypes[def->id] = klass;
     if (msStateSetGlobal(L, name, (struct MsObject*)klass) != MS_OK) {
       break;
@@ -114,16 +118,12 @@ bool msExceptionClassIsA(const struct MsClass* klass, const struct MsClass* pare
   if (klass == NULL || parent == NULL) {
     return false;
   }
-  for (const struct MsClass* current = klass; current != NULL; current = current->base) {
-    if (current == parent) {
-      return true;
-    }
-  }
-  return false;
+  return msClassIsSubclass((const struct MsObject*)klass, (const struct MsObject*)parent);
 }
 
 bool msExceptionIsExceptionClass(MsState* L, const struct MsClass* klass) {
-  return L != NULL && msExceptionClassIsA(klass, msExceptionTypeOf(L, MS_EXC_BASE_EXCEPTION));
+  return L != NULL && klass != NULL && msClassIsUserDefined(L, (const struct MsObject*)klass)
+      && msExceptionClassIsA(klass, msExceptionTypeOf(L, MS_EXC_BASE_EXCEPTION));
 }
 
 struct MsException* msExceptionFromObject(MsState* L, struct MsObject* object) {
@@ -177,12 +177,12 @@ MsResult msExceptionInstantiate(MsState* L, struct MsClass* klass,
   if (args == NULL || args->posLen < 0 || args->kwLen != 0 || args->posLen > 1
       || (args->posLen > 0 && args->pos == NULL)) {
     msExceptionTypeError(L, "%s() takes at most one positional argument",
-        msStringData(klass->name));
+        msStringData(klass->type.name));
     return msStateErrorResult(L);
   }
   struct MsObject* message = args->posLen == 0 ? msHeapNil(&L->heap) : args->pos[0];
   if (!msExceptionMessageValid(L, klass, message)) {
-    msExceptionTypeError(L, "%s() message must be str or nil", msStringData(klass->name));
+    msExceptionTypeError(L, "%s() message must be str or nil", msStringData(klass->type.name));
     return msStateErrorResult(L);
   }
   *out = msExceptionNew(L, klass, message);
@@ -194,7 +194,7 @@ struct MsObject* msExceptionStr(MsState* L, struct MsException* exception) {
   if (msObjectTag(exception->stringCache) == MS_TYPE_STRING) {
     return exception->stringCache;
   }
-  const struct MsString* typeName = exception->instance.klass->name;
+  const struct MsString* typeName = exception->instance.klass->type.name;
   size_t typeLen = msStringByteLen(typeName);
   size_t messageLen = 0;
   const char* messageData = NULL;

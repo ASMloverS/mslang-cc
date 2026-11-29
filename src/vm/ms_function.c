@@ -21,6 +21,7 @@ struct MsObject* msNewFunction(MsState* L, struct MsProto* proto) {
   }
   function->proto = msProtoRef(proto);
   function->module = NULL;
+  function->homeClass = NULL;
   function->upvalues = NULL;
   function->upvalueCount = 0;
   function->defaults = NULL;

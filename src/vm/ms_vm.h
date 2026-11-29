@@ -51,6 +51,7 @@ MsResult msVmRaise(MsState* L, struct MsCoroutine* co, struct MsObject* value);
 MsResult msVmRaiseFmt(MsState* L, struct MsCoroutine* co, MsExceptionId id, const char* fmt, ...);
 MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
     const struct MsCallArgs* args, struct MsObject** out);
+struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs, struct MsObject* rhs);
 // Raw Proto calls require full ordinary arity and do not synthesize function-object defaults.
 MsResult msCallProto(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
     int argc, struct MsObject** argv, struct MsObject** out);

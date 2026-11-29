@@ -8,10 +8,13 @@
 
 #include "object/ms_object.h"
 
+struct MsClass;
+
 struct MsFunction {
   struct MsObjectHeader header;
   struct MsProto* proto;
   struct MsModule* module;
+  struct MsClass* homeClass;
   struct MsUpvalue** upvalues;
   int upvalueCount;
   struct MsObject** defaults;

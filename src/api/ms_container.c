@@ -1,5 +1,6 @@
 #include <mslang/container.h>
 
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_operator.h"
@@ -13,6 +14,13 @@ int64_t msLen(MsState* L, MsObject* container) {
   if (container == NULL) {
     msRaiseTypeError(L, "msLen() requires a container");
     return -1;
+  }
+  int64_t magicLength = -1;
+  if (msObjectLength(L, container, &magicLength) != MS_OK) {
+    return -1;
+  }
+  if (magicLength >= 0) {
+    return magicLength;
   }
   switch (msObjectTag(container)) {
     case MS_TYPE_STRING:

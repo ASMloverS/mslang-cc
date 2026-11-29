@@ -350,8 +350,8 @@ MS_TEST(compiler, binaryOpcodeMapping) {
   MS_ASSERT_EQ(MS_OP_NEG, msOpDecodeOp(msTestCodeAt(fix.proto, 1)));
   MS_ASSERT_EQ(MS_OP_INVERT, msOpDecodeOp(msTestCodeAt(fix.proto, 4)));
   MS_ASSERT_EQ(MS_OP_NOT, msOpDecodeOp(msTestCodeAt(fix.proto, 7)));
-  MS_ASSERT_EQ(MS_OP_LOAD_CONST, msOpDecodeOp(msTestCodeAt(fix.proto, 9)));
-  MS_ASSERT_EQ(MS_OP_ADD, msOpDecodeOp(msTestCodeAt(fix.proto, 11)));
+  MS_ASSERT_EQ(MS_OP_ADD, msOpDecodeOp(msTestCodeAt(fix.proto, 10)));
+  MS_ASSERT_EQ(1, msOpDecodeA(msTestCodeAt(fix.proto, 10)));
   msTestFixtureDestroy(&fix);
 }
 
@@ -1521,13 +1521,35 @@ MS_TEST(compiler, emptyClassShape) {
   msTestCompile(&fix, "class Empty { pass }", MS_COMPILE_DEFAULT);
   MS_ASSERT_EQ(MS_OK, fix.result);
   static const MsOpCode expected[] = {
-    MS_OP_LOAD_CONST, MS_OP_MAKE_CLASS, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+    MS_OP_LOAD_NIL, MS_OP_LOAD_CONST, MS_OP_MAKE_CLASS, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, expected, sizeof(expected) / sizeof(expected[0]));
-  uint32_t makeClass = msTestCodeAt(fix.proto, 1);
+  uint32_t makeClass = msTestCodeAt(fix.proto, 2);
   MS_ASSERT_EQ(0, msOpDecodeA(makeClass));
-  msTestConstAt(fix.proto, msOpDecodeBx(msTestCodeAt(fix.proto, 0)), MS_TYPE_INT);
+  msTestConstAt(fix.proto, msOpDecodeBx(msTestCodeAt(fix.proto, 1)), MS_TYPE_INT);
   msTestConstAt(fix.proto, msOpDecodeBx(makeClass), MS_TYPE_STRING);
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, superCallShape) {
+  MsTestFixture fix;
+  msTestCompile(&fix,
+      "class A { func value(self) { return 1 } }\n"
+      "class B < A { func value(self) { return super.value() } }\n",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* method = NULL;
+  for (int i = 0; fix.proto != NULL && i < fix.proto->constsLen; ++i) {
+    const struct MsProto* candidate = msProtoConstProto(fix.proto, i);
+    if (candidate != NULL) {
+      method = candidate;
+    }
+  }
+  MS_ASSERT_TRUE(method != NULL);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_LOCAL, MS_OP_LOAD_SUPER, MS_OP_CALL_METHOD, MS_OP_RETURN
+  };
+  msTestAssertOps(method, expected, sizeof(expected) / sizeof(expected[0]));
   msTestFixtureDestroy(&fix);
 }
 
@@ -1568,6 +1590,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.EmptyModule", testcompileremptyModule},
   {"Compiler.ImportFormsAndBindings", testcompilerimportFormsAndBindings},
   {"Compiler.EmptyClassShape", testcompileremptyClassShape},
+  {"Compiler.SuperCallShape", testcompilersuperCallShape},
   {"Compiler.ScalarLiteralsAndDedup", testcompilerscalarLiteralsAndDedup},
   {"Compiler.NumericLiteralBasesAndUnderscores", testcompilernumericLiteralBasesAndUnderscores},
   {"Compiler.StringLiteralDecoding", testcompilerstringLiteralDecoding},

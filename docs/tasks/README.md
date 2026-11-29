@@ -63,7 +63,7 @@
 | ✅ | 22 | v0.1 | [CLI 完善（REPL、-e）](22-cli-polish.md) |
 | ✅ | 23 | v0.2 | [异常系统](23-exceptions.md) |
 | ✅ | 24 | v0.2 | [模块系统与 import](24-modules-import.md) |
-| ⬜ | 25 | v0.2 | [class 继承与魔术方法](25-class-inheritance.md) |
+| ✅ | 25 | v0.2 | [class 继承与魔术方法](25-class-inheritance.md) |
 | ⬜ | 26 | v0.2 | [for-in 迭代协议](26-iteration-protocol.md) |
 | ⬜ | 27 | v0.2 | [推导式](27-comprehensions.md) |
 | ⬜ | 28 | v0.2 | [f-string](28-fstring.md) |

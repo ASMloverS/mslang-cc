@@ -214,7 +214,7 @@ static MsResult msVmRaiseAt(MsState* L, struct MsCoroutine* co, int stopAt,
     if (msObjectTag(value) == MS_TYPE_CLASS
         && msExceptionIsExceptionClass(L, (const struct MsClass*)value)) {
       struct MsCallArgs args = {0};
-      if (msExceptionInstantiate(L, (struct MsClass*)value, &args, &exceptionObject) != MS_OK) {
+      if (msVmCallObject(L, co, value, &args, &exceptionObject) != MS_OK) {
         msVmRestoreRoots(L, rootDepth);
         return msStateErrorResult(L);
       }
@@ -378,7 +378,7 @@ static MsResult msVmRaiseFromAt(MsState* L, struct MsCoroutine* co, int stopAt,
       && msExceptionIsExceptionClass(L, (const struct MsClass*)value)) {
     struct MsCallArgs args = {0};
     struct MsObject* exception = NULL;
-    result = msExceptionInstantiate(L, (struct MsClass*)value, &args, &exception);
+    result = msVmCallObject(L, co, value, &args, &exception);
     if (result == MS_OK) {
       ((struct MsException*)exception)->cause = cause;
       result = msVmRaiseAt(L, co, stopAt, exception, false);
@@ -803,6 +803,9 @@ static MsResult msVmInstantiateCType(MsState* L, struct MsCType* type, const str
   return result;
 }
 
+static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
+    const struct MsCallArgs* args, int base, struct MsObject** out);
+
 MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
     const struct MsCallArgs* args, struct MsObject** out) {
   if (out == NULL) {
@@ -816,9 +819,8 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
   if (cType != NULL) {
     return msVmInstantiateCType(L, cType, args, out);
   }
-  if (msObjectTag(callable) == MS_TYPE_CLASS
-      && msExceptionIsExceptionClass(L, (const struct MsClass*)callable)) {
-    return msExceptionInstantiate(L, (struct MsClass*)callable, args, out);
+  if (msObjectTag(callable) == MS_TYPE_CLASS && msClassIsUserDefined(L, callable)) {
+    return msVmInstantiateClass(L, co, (struct MsClass*)callable, args, 0, out);
   }
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
@@ -829,6 +831,15 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
       return msStateErrorResult(L);
     }
     return result;
+  }
+  if (msObjectTag(callable) == MS_TYPE_INSTANCE) {
+    struct MsBoundMethod method = {
+      .receiver = callable,
+      .callable = msMagicFind(L, callable, MS_MAGIC_CALL),
+    };
+    if (method.callable != NULL) {
+      return msVmCallBoundMethod(L, co, &method, args, out);
+    }
   }
   if (msObjectTag(callable) != MS_TYPE_FUNCTION) {
     const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
@@ -906,29 +917,43 @@ static MsResult msVmTailCallBoundFunction(MsState* L, struct MsCoroutine* co,
 
 static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
     const struct MsCallArgs* args, int base, struct MsObject** out) {
-  if (msExceptionIsExceptionClass(L, klass)) {
+  bool isException = msExceptionIsExceptionClass(L, klass);
+  struct MsObject* init = msClassFindMethod(klass, L->initName);
+  if (isException && init == NULL) {
     return msExceptionInstantiate(L, klass, args, out);
   }
-  struct MsObject* instance = msNewInstance(L, klass);
+  struct MsObject* instance = isException
+      ? (struct MsObject*)msExceptionNew(L, klass, msHeapNil(&L->heap))
+      : msNewInstance(L, klass);
   if (instance == NULL) {
     return msStateErrorResult(L);
   }
-  co->stack[base - 1] = instance;
-  struct MsObject* init = msClassFindMethod(klass, L->initName);
+  if (base > 0) {
+    co->stack[base - 1] = instance;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, instance) != MS_OK) {
+    return msStateErrorResult(L);
+  }
   if (init == NULL) {
+    MsResult result = MS_OK;
     if (args->posLen != 0 || args->kwLen != 0) {
-      msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->name));
-      return msStateErrorResult(L);
+      msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->type.name));
+      result = msStateErrorResult(L);
+    } else {
+      *out = instance;
     }
-    *out = instance;
-    return MS_OK;
+    msVmRootRestore(L, rootDepth);
+    return result;
   }
   if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    msVmRootRestore(L, rootDepth);
     return msVmOom(L);
   }
   int positionalCount = args->posLen + 1;
   struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
   if (positional == NULL) {
+    msVmRootRestore(L, rootDepth);
     return msVmOom(L);
   }
   positional[0] = instance;
@@ -941,11 +966,11 @@ static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct 
   struct MsObject* ignored = NULL;
   MsResult result = msVmCallObject(L, co, init, &initArgs, &ignored);
   msFree(positional);
-  if (result != MS_OK) {
-    return result;
+  if (result == MS_OK) {
+    *out = instance;
   }
-  *out = instance;
-  return MS_OK;
+  msVmRootRestore(L, rootDepth);
+  return result;
 }
 
 static void msVmDiscardFrames(struct MsCoroutine* co, int stopAt) {
@@ -1033,7 +1058,7 @@ static double msVmNumericValue(const struct MsObject* value) {
       : msFloatValue(value);
 }
 
-static struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs, struct MsObject* rhs) {
+struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs, struct MsObject* rhs) {
   if (msObjectTag(lhs) == MS_TYPE_INT && msObjectTag(rhs) == MS_TYPE_INT
       && msIntIsWord(lhs) && msIntIsWord(rhs)) {
     int64_t lhsValue = msIntWordValue(lhs);
@@ -1163,9 +1188,6 @@ static struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* l
 }
 
 static struct MsObject* msVmUnaryOp(MsState* L, MsOpCode op, struct MsObject* operand) {
-  if (op == MS_OP_NOT) {
-    return msNewBool(L, !msObjectIsTruthy(operand));
-  }
   if (msObjectTag(operand) == MS_TYPE_INT && msIntIsWord(operand)) {
     int64_t value = msIntWordValue(operand);
     if (op == MS_OP_NEG && value != INT64_MIN) {
@@ -1270,45 +1292,43 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
   if (co->stackTop < frame->baseIndex + frame->proto->localCount + 2) {
     return msVmErrorAt(L, frame, "evaluation stack underflow");
   }
-  struct MsObject* rhs = co->stack[--co->stackTop];
-  struct MsObject* lhs = co->stack[--co->stackTop];
+  struct MsObject* rhs = co->stack[co->stackTop - 1];
+  struct MsObject* lhs = co->stack[co->stackTop - 2];
   if (op == MS_OP_IS) {
+    co->stackTop -= 2;
     *out = lhs == rhs;
     return MS_OK;
   }
   if (op >= MS_OP_EQ && op <= MS_OP_GE && msVmIsNumeric(lhs) && msVmIsNumeric(rhs)) {
+    co->stackTop -= 2;
     *out = msVmCompareNumeric(op, lhs, rhs);
     return MS_OK;
   }
-  if (op == MS_OP_EQ || op == MS_OP_NE) {
-    bool equal = lhs == rhs || msObjectValueEquals(L, lhs, rhs);
-    if (msStateErrorResult(L) != MS_OK) {
-      return msVmPropagatedErrorAt(L, frame);
-    }
-    *out = op == MS_OP_EQ ? equal : !equal;
-    return MS_OK;
+  size_t rootDepth = L->gc.rootCount;
+  MsResult result = msVmRootPush(L, lhs);
+  if (result == MS_OK) {
+    result = msVmRootPush(L, rhs);
   }
+  if (result != MS_OK) {
+    msVmRootRestore(L, rootDepth);
+    return result;
+  }
+  co->stackTop -= 2;
   if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_LIST) {
     *out = msListContains(L, (struct MsList*)rhs, lhs);
-    if (msStateErrorResult(L) != MS_OK) {
-      return msVmPropagatedErrorAt(L, frame);
-    }
-    return MS_OK;
-  }
-  if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_DICT) {
+  } else if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_DICT) {
     *out = msDictContainsKey(L, (struct MsDict*)rhs, lhs);
-    if (msStateErrorResult(L) != MS_OK) {
-      return msVmPropagatedErrorAt(L, frame);
+  } else {
+    struct MsObject* value = msObjectBinaryOp(L, op, lhs, rhs);
+    if (value != NULL) {
+      *out = msBoolValue(value);
     }
-    return MS_OK;
   }
-
-  struct MsObject* value = msObjectBinaryOp(L, op, lhs, rhs);
-  if (value == NULL) {
-    return msVmPropagatedErrorAt(L, frame);
+  if (msStateErrorResult(L) != MS_OK) {
+    result = msVmPropagatedErrorAt(L, &co->frames[co->frameCount - 1]);
   }
-  *out = msBoolValue(value);
-  return MS_OK;
+  msVmRootRestore(L, rootDepth);
+  return result;
 }
 
 static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, int frameIndex) {
@@ -1608,6 +1628,22 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         break;
       }
       case MS_OP_ADD:
+        if (msOpDecodeA(instr) == 1) {
+          if (!msVmCanPop(co, frame)) {
+            result = msVmErrorAt(L, frame, "evaluation stack underflow");
+            break;
+          }
+          struct MsObject* operand = co->stack[--co->stackTop];
+          struct MsObject* value = msVmUnaryOp(L, MS_OP_ADD, operand);
+          frame = &co->frames[co->frameCount - 1];
+          if (value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stack[co->stackTop++] = value;
+          break;
+        }
+        // fallthrough
       case MS_OP_SUB:
       case MS_OP_MUL:
       case MS_OP_DIV:
@@ -1626,6 +1662,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         struct MsObject* rhs = co->stack[--co->stackTop];
         struct MsObject* lhs = co->stack[--co->stackTop];
         struct MsObject* value = msVmBinaryOp(L, msOpDecodeOp(instr), lhs, rhs);
+        frame = &co->frames[co->frameCount - 1];
         if (value == NULL) {
           result = msVmPropagatedErrorAt(L, frame);
           break;
@@ -1642,6 +1679,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         struct MsObject* operand = co->stack[--co->stackTop];
         struct MsObject* value = msVmUnaryOp(L, msOpDecodeOp(instr), operand);
+        frame = &co->frames[co->frameCount - 1];
         if (value == NULL) {
           result = msVmPropagatedErrorAt(L, frame);
           break;
@@ -1659,6 +1697,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
       case MS_OP_IN: {
         bool compared = false;
         result = msVmCompare(L, co, frame, msOpDecodeOp(instr), &compared);
+        frame = &co->frames[co->frameCount - 1];
         if (result == MS_OK) {
           co->stack[co->stackTop++] = msNewBool(L, compared);
         }
@@ -1677,6 +1716,7 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         struct MsObject* right = co->stack[co->stackTop - 1];
         bool compared = false;
         result = msVmCompare(L, co, frame, op, &compared);
+        frame = &co->frames[co->frameCount - 1];
         if (result != MS_OK) {
           break;
         }
@@ -1702,7 +1742,13 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         struct MsObject* condition = co->stack[--co->stackTop];
-        bool truthy = msObjectIsTruthy(condition);
+        bool truthy = false;
+        result = msObjectTruthy(L, condition, &truthy);
+        frame = &co->frames[co->frameCount - 1];
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
         MsOpCode op = msOpDecodeOp(instr);
         bool shouldJump = op == MS_OP_JUMP_IF_NIL
             ? msObjectTag(condition) == MS_TYPE_NIL
@@ -1735,17 +1781,25 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           result = msVmPropagatedErrorAt(L, frame);
           break;
         }
+        size_t rootDepth = L->gc.rootCount;
+        result = msVmRootPush(L, container);
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
         for (int i = 0; i < count; i += isDict ? 2 : 1) {
           if (isDict) {
             result = msDictSetValue(L, (struct MsDict*)container, co->stack[base + i], co->stack[base + i + 1]);
           } else {
             result = msListAppendValue(L, (struct MsList*)container, co->stack[base + i]);
           }
+          frame = &co->frames[co->frameCount - 1];
           if (result != MS_OK) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }
         }
+        msVmRootRestore(L, rootDepth);
         if (result != MS_OK) {
           break;
         }
@@ -1771,11 +1825,41 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         struct MsObject* target = co->stack[co->stackTop - required];
+        if (op != MS_OP_APPEND && msObjectTag(target) == MS_TYPE_INSTANCE) {
+          MsMagicId id = op == MS_OP_INDEX ? MS_MAGIC_GETITEM
+              : op == MS_OP_SET_INDEX ? MS_MAGIC_SETITEM : MS_MAGIC_DELITEM;
+          struct MsObject* arguments[2];
+          arguments[0] = co->stack[co->stackTop - required + 1];
+          int argc = 1;
+          if (op == MS_OP_SET_INDEX) {
+            arguments[1] = co->stack[co->stackTop - 1];
+            argc = 2;
+          }
+          struct MsObject* value = NULL;
+          result = msMagicCall(L, target, id, argc, arguments, &value);
+          frame = &co->frames[co->frameCount - 1];
+          if (result == MS_OK && value == NULL) {
+            msRaiseTypeError(L, "object is not subscriptable");
+            result = msStateErrorResult(L);
+          }
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          if (op == MS_OP_INDEX) {
+            co->stack[co->stackTop - 2] = value;
+            --co->stackTop;
+          } else {
+            co->stackTop -= required;
+          }
+          break;
+        }
         if (op != MS_OP_APPEND && msObjectTag(target) == MS_TYPE_DICT) {
           struct MsDict* dict = (struct MsDict*)target;
           struct MsObject* key = co->stack[co->stackTop - required + 1];
           if (op == MS_OP_INDEX) {
             struct MsObject* value = msDictGetValue(L, dict, key);
+            frame = &co->frames[co->frameCount - 1];
             if (value == NULL) {
               if (msStateErrorResult(L) == MS_OK) {
                 msRaiseRuntimeError(L, "KeyError");
@@ -1787,11 +1871,13 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             --co->stackTop;
           } else if (op == MS_OP_SET_INDEX) {
             result = msDictSetValue(L, dict, key, co->stack[co->stackTop - 1]);
+            frame = &co->frames[co->frameCount - 1];
             if (result == MS_OK) {
               co->stackTop -= 3;
             }
           } else {
             result = msDictDeleteKey(L, dict, key);
+            frame = &co->frames[co->frameCount - 1];
             if (result == MS_OK) {
               co->stackTop -= 2;
             }
@@ -1943,6 +2029,32 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         co->stack[co->stackTop++] = callable;
         break;
       }
+      case MS_OP_LOAD_SUPER: {
+        struct MsObject* nameObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (nameObject == NULL) {
+          break;
+        }
+        if (msObjectTag(nameObject) != MS_TYPE_STRING || !msVmCanPop(co, frame)
+            || !msVmCanPush(co, frame, windowEnd)) {
+          result = msVmErrorAt(L, frame, "invalid super load");
+          break;
+        }
+        struct MsFunction* function = frame->function;
+        struct MsType* base = function == NULL || function->homeClass == NULL
+            ? NULL : function->homeClass->type.base;
+        struct MsObject* callable = NULL;
+        if (base != NULL && (base->flags & MS_TYPE_FLAG_SCRIPT_CLASS) != 0) {
+          callable = msClassFindMethod((struct MsClass*)base, (struct MsString*)nameObject);
+        }
+        if (callable == NULL) {
+          msRaiseRuntimeError(L, "AttributeError: super method '%s' is not defined",
+              msStringData((struct MsString*)nameObject));
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stack[co->stackTop++] = callable;
+        break;
+      }
       case MS_OP_GET_ATTR:
       case MS_OP_SET_ATTR:
       case MS_OP_DEL_ATTR: {
@@ -2003,14 +2115,19 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         int64_t staticCount = msIntWordValue(co->stack[co->stackTop - 1]);
-        int64_t availablePairs = (int64_t)(co->stackTop - evaluationBase - 1) / 2;
+        int64_t availableSlots = co->stackTop - evaluationBase;
+        if (availableSlots < 2) {
+          result = msVmErrorAt(L, frame, "invalid class stack");
+          break;
+        }
+        int64_t availablePairs = (availableSlots - 2) / 2;
         if (staticCount < 0 || staticCount > availablePairs
             || (int64_t)methodCount > availablePairs - staticCount) {
           result = msVmErrorAt(L, frame, "invalid class stack");
           break;
         }
         int64_t pairCount = (int64_t)methodCount + staticCount;
-        int base = co->stackTop - (int)(2 * pairCount + 1);
+        int base = co->stackTop - (int)(2 * pairCount + 2);
         result = msVmEnsureStack(L, co, co->stackTop + 1);
         if (result != MS_OK) {
           break;
@@ -2021,14 +2138,30 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         co->stack[co->stackTop++] = klass;
-        int staticBase = base + 2 * methodCount;
+        struct MsObject* baseObject = co->stack[base];
+        if (msObjectTag(baseObject) != MS_TYPE_NIL) {
+          if (msObjectTag(baseObject) != MS_TYPE_CLASS) {
+            msRaiseTypeError(L, "base must be a class");
+            result = msStateErrorResult(L);
+          } else if (!msClassIsUserDefined(L, baseObject)) {
+            msRaiseTypeError(L, "built-in non-exception types cannot be base classes");
+            result = msStateErrorResult(L);
+          } else {
+            result = msClassSetBase(L, (struct MsClass*)klass, &((struct MsClass*)baseObject)->type);
+          }
+        }
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        int staticBase = base + 1 + 2 * methodCount;
         for (int64_t i = 0; i < pairCount && result == MS_OK; ++i) {
           int offset = (int)(2 * i);
           struct MsString* methodName = NULL;
           struct MsObject* function = NULL;
           if (i < methodCount) {
-            methodName = (struct MsString*)co->stack[base + offset];
-            function = co->stack[base + offset + 1];
+            methodName = (struct MsString*)co->stack[base + 1 + offset];
+            function = co->stack[base + 1 + offset + 1];
           } else {
             methodName = (struct MsString*)co->stack[staticBase + offset - 2 * methodCount];
             function = co->stack[staticBase + offset - 2 * methodCount + 1];
@@ -2047,6 +2180,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         if (result != MS_OK) {
           result = msVmPropagatedErrorAt(L, frame);
           break;
+        }
+        if (msClassFindMethod((struct MsClass*)klass, L->magicNames[MS_MAGIC_EQ]) != NULL
+            && msClassFindMethod((struct MsClass*)klass, L->magicNames[MS_MAGIC_HASH]) == NULL) {
+          fprintf(stderr, "warning: class '%s' defines __eq__ without __hash__; using identity hash\n",
+              msStringData((struct MsString*)nameObject));
         }
         co->stackTop = base;
         co->stack[co->stackTop++] = klass;
@@ -2171,9 +2309,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           }
           break;
         }
-        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD) {
+        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD || msObjectTag(callable) == MS_TYPE_INSTANCE) {
           struct MsObject* value = NULL;
-          result = msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, &args, &value);
+          result = msObjectTag(callable) == MS_TYPE_BOUND_METHOD
+              ? msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, &args, &value)
+              : msVmCallObject(L, co, callable, &args, &value);
           if (result != MS_OK || value == NULL) {
             result = msVmPropagatedErrorAt(L, frame);
             break;

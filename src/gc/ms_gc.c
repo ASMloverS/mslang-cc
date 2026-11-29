@@ -183,6 +183,9 @@ MsResult msGcMarkRoots(MsState* L) {
   if (result == MS_OK) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)L->initName);
   }
+  for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->magicNames); ++i) {
+    result = msGcMarkObject(&L->gc, (struct MsObject*)L->magicNames[i]);
+  }
   for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->listMethods); ++i) {
     result = msGcMarkValue(&L->gc, L->listMethods[i]);
   }

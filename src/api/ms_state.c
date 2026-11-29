@@ -33,8 +33,7 @@ MsState* msNewState(void) {
     return NULL;
   }
   msCoroutineInit(&L->main);
-  L->initName = msStringFromCStr(&L->heap, "__init__");
-  if (L->initName == NULL) {
+  if (msMagicNamesInit(L) != MS_OK) {
     msStateSetOom(L);
   } else {
     L->modules = msNewDict(L);

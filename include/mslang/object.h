@@ -55,6 +55,10 @@ MS_API MsTypeTag msTypeOf(MsObject* obj);
 // Returns whether obj is nil. This query does not allocate or modify an interpreter state.
 MS_API bool msIsNil(MsObject* obj);
 
+// Returns whether obj is an instance of classObj or one of its subclasses. Invalid classObj raises TypeError and
+// returns false. This query does not allocate except for error construction.
+MS_API bool msIsInstance(MsState* L, MsObject* obj, MsObject* classObj);
+
 // Returns obj's language truth value. Invalid input returns false and reports an error through L.
 MS_API bool msAsBool(MsState* L, MsObject* obj);
 

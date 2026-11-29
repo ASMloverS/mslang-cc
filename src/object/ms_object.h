@@ -52,10 +52,15 @@ struct MsFloat {
   double value;              // IEEE 754 double
 };
 
-// Builtin type object; user-defined classes live in ms_class, and MRO is task 25.
+#define MS_TYPE_FLAG_SCRIPT_CLASS 0x1u
+#define MS_TYPE_FLAG_EXCEPTION 0x2u
+
+// Builtin type object; user-defined classes embed this as their first member.
 struct MsType {
   struct MsObjectHeader header;   // tag == MS_TYPE_CLASS; type == &heap->types[MS_TYPE_CLASS]
   struct MsString* name;          // interned type name ("int", "str", ...)
+  struct MsType* base;
+  uint32_t flags;
 };
 
 #define MS_INT_CACHE_MIN (-256)
@@ -139,6 +144,7 @@ bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsOb
 // Hash consistent with msObjectValueEquals: equal values hash equal.
 // Returns false and sets TypeError for unsupported tags.
 bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out);
+uint32_t msObjectHashMix64(uint64_t value);
 
 // Truthiness per 02-types section 2: nil, false, numeric zero and empty
 // strings, lists and dicts are falsy. Heap objects of other tags are truthy.

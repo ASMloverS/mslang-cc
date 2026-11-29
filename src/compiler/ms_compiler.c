@@ -83,6 +83,7 @@ struct MsFuncCtx {
   int stackMax;
   bool isModule;
   bool isAsync;
+  bool isInstanceMethod;
   bool replPrint;
 };
 
@@ -1035,6 +1036,11 @@ static struct MsObject* msCompilerMakeKeywordNames(struct MsCompiler* c, const s
   return (struct MsObject*)list;
 }
 
+static bool msCompilerIsSuper(const struct MsAst* node) {
+  return node != NULL && node->kind == MS_AST_IDENT && node->as.literal.length == 5
+      && memcmp(node->as.literal.start, "super", 5) == 0;
+}
+
 static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node, bool tail) {
   size_t count = node->as.call.args.count;
   size_t positionalCount = 0;
@@ -1072,13 +1078,26 @@ static void msCompilerCompileCall(struct MsCompiler* c, const struct MsAst* node
       }
     }
   }
-  bool methodCall = keywordCount == 0 && !tail && node->as.call.callee->kind == MS_AST_ATTR;
+  bool superCall = node->as.call.callee->kind == MS_AST_ATTR
+      && msCompilerIsSuper(node->as.call.callee->as.attr.target);
+  if (superCall && (!c->fn->isInstanceMethod || keywordCount != 0)) {
+    msCompilerReport(c, node, 307, "super requires a positional method call inside an instance method");
+    msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+    return;
+  }
+  bool methodCall = node->as.call.callee->kind == MS_AST_ATTR
+      && (superCall || (keywordCount == 0 && !tail));
   if (methodCall) {
     const struct MsAst* attr = node->as.call.callee;
-    msCompilerCompileExpr(c, attr->as.attr.target);
+    if (superCall) {
+      msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, 0, 0, 1);
+    } else {
+      msCompilerCompileExpr(c, attr->as.attr.target);
+    }
     int nameIndex = msCompilerAttrNameIndex(c, attr);
     if (nameIndex >= 0 && c->sticky == MS_OK) {
-      msCompilerEmitABC(c, MS_OP_LOAD_METHOD, 0, (uint16_t)nameIndex, 1);
+      msCompilerEmitABC(c, superCall ? MS_OP_LOAD_SUPER : MS_OP_LOAD_METHOD,
+          0, (uint16_t)nameIndex, 1);
     }
   } else {
     msCompilerCompileExpr(c, node->as.call.callee);
@@ -1168,10 +1187,8 @@ static void msCompilerCompileBinary(struct MsCompiler* c, const struct MsAst* no
 
 static void msCompilerCompileUnary(struct MsCompiler* c, const struct MsAst* node) {
   if (node->as.unary.op == MS_TOKEN_PLUS) {
-    struct MsConstValue zero = {.kind = MS_CONST_INT, .intValue = 0};
-    msCompilerEmitConst(c, &zero);
     msCompilerCompileExpr(c, node->as.unary.operand);
-    msCompilerEmitABC(c, MS_OP_ADD, 0, 0, -1);
+    msCompilerEmitABC(c, MS_OP_ADD, 1, 0, 0);
     return;
   }
   msCompilerCompileExpr(c, node->as.unary.operand);
@@ -1694,6 +1711,11 @@ static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node
       msCompilerCompileContainer(c, node);
       break;
     case MS_AST_IDENT: {
+      if (msCompilerIsSuper(node)) {
+        msCompilerReport(c, node, 307, "super is only valid as super.name(args) inside an instance method");
+        msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+        break;
+      }
       struct MsString* name = msCompilerNameFromSlice(c, node->as.literal.start, node->as.literal.length);
       if (name != NULL) {
         msCompilerEmitLoadName(c, name);
@@ -2576,7 +2598,7 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
 }
 
 static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAst* node,
-    struct MsProto** out) {
+    bool isInstanceMethod, struct MsProto** out) {
   *out = NULL;
   struct MsParamCounts counts = {0};
   if (!msCompilerValidateParams(c, node, &counts)) {
@@ -2589,6 +2611,7 @@ static bool msCompilerBuildFunctionProto(struct MsCompiler* c, const struct MsAs
   if (msCompilerPushFunc(c, node) == NULL) {
     return false;
   }
+  c->fn->isInstanceMethod = isInstanceMethod;
   struct MsProto* proto = &c->fn->builder.proto;
   proto->paramCount = counts.ordinary;
   proto->defaultCount = counts.defaults;
@@ -2663,9 +2686,9 @@ static void msCompilerBindName(struct MsCompiler* c, const char* start, size_t l
   }
 }
 
-static void msCompilerEmitFunction(struct MsCompiler* c, const struct MsAst* node) {
+static void msCompilerEmitFunction(struct MsCompiler* c, const struct MsAst* node, bool isInstanceMethod) {
   struct MsProto* child = NULL;
-  if (!msCompilerBuildFunctionProto(c, node, &child)) {
+  if (!msCompilerBuildFunctionProto(c, node, isInstanceMethod, &child)) {
     if (node->kind == MS_AST_LAMBDA && c->sticky == MS_OK) {
       msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
     }
@@ -2688,7 +2711,7 @@ static void msCompilerEmitFunction(struct MsCompiler* c, const struct MsAst* nod
 }
 
 static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node) {
-  msCompilerEmitFunction(c, node);
+  msCompilerEmitFunction(c, node, false);
   if (node->kind == MS_AST_FUNC_DECL && c->sticky == MS_OK) {
     msCompilerBindName(c, node->as.func.name, node->as.func.nameLen, node);
   }
@@ -2708,8 +2731,9 @@ static bool msCompilerIsInstanceMethod(const struct MsAst* node) {
 
 static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node) {
   if (node->as.classDecl.superclass != NULL) {
-    msCompilerReport(c, node, 307, "inheritance is not supported yet (task 25)");
-    return;
+    msCompilerCompileExpr(c, node->as.classDecl.superclass);
+  } else {
+    msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
   }
   int methodCount = 0;
   int staticCount = 0;
@@ -2747,7 +2771,7 @@ static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* nod
         return;
       }
       msCompilerEmitConstObject(c, (struct MsObject*)name);
-      msCompilerEmitFunction(c, method);
+      msCompilerEmitFunction(c, method, !method->as.func.isStatic);
     }
   }
   if (c->sticky != MS_OK) {
@@ -2765,7 +2789,7 @@ static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* nod
     return;
   }
   msCompilerEmitABC(c, MS_OP_MAKE_CLASS, (uint8_t)methodCount, (uint16_t)classNameIndex,
-      -2 * (methodCount + staticCount));
+      -2 * (methodCount + staticCount) - 1);
   msCompilerBindName(c, node->as.classDecl.name, node->as.classDecl.nameLen, node);
 }
 
