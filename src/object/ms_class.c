@@ -15,6 +15,103 @@
 
 #define MS_NAMETABLE_TOMBSTONE ((struct MsString*)-1)
 
+static const char* const msMagicNameTable[MS_MAGIC_COUNT] = {
+  "__init__", "__str__", "__repr__", "__bool__", "__int__", "__float__",
+  "__len__", "__iter__", "__next__", "__getitem__", "__setitem__", "__delitem__", "__contains__",
+  "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__",
+  "__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__",
+  "__neg__", "__pos__", "__and__", "__or__", "__xor__", "__invert__", "__lshift__", "__rshift__",
+  "__call__", "__enter__", "__exit__"
+};
+
+MsResult msMagicNamesInit(MsState* L) {
+  MS_ASSERT(L != NULL);
+  for (int i = 0; i < MS_MAGIC_COUNT; ++i) {
+    L->magicNames[i] = msStringFromCStr(&L->heap, msMagicNameTable[i]);
+    if (L->magicNames[i] == NULL) {
+      msStateSetOom(L);
+      return MS_ERROR_OOM;
+    }
+  }
+  L->initName = L->magicNames[MS_MAGIC_INIT];
+  return MS_OK;
+}
+
+struct MsObject* msMagicFind(MsState* L, struct MsObject* obj, MsMagicId id) {
+  MS_ASSERT(L != NULL && obj != NULL && id >= 0 && id < MS_MAGIC_COUNT);
+  if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
+    return NULL;
+  }
+  return msClassFindMethod(((struct MsInstance*)obj)->klass, L->magicNames[id]);
+}
+
+MsResult msMagicCall(MsState* L, struct MsObject* obj, MsMagicId id, int argc,
+    struct MsObject** argv, struct MsObject** out) {
+  MS_ASSERT(L != NULL && obj != NULL && out != NULL && argc >= 0 && argc <= 2);
+  MS_ASSERT(argc == 0 || argv != NULL);
+  *out = NULL;
+  struct MsObject* method = msMagicFind(L, obj, id);
+  if (method == NULL) {
+    return MS_OK;
+  }
+  struct MsObject* positional[3];
+  positional[0] = obj;
+  for (int i = 0; i < argc; ++i) {
+    positional[i + 1] = argv[i];
+  }
+  struct MsCallArgs args = {.pos = positional, .posLen = argc + 1};
+  return msVmCallObject(L, &L->main, method, &args, out);
+}
+
+MsResult msObjectLength(MsState* L, struct MsObject* obj, int64_t* out) {
+  MS_ASSERT(L != NULL && obj != NULL && out != NULL);
+  *out = -1;
+  struct MsObject* length = NULL;
+  MsResult result = msMagicCall(L, obj, MS_MAGIC_LEN, 0, NULL, &length);
+  if (result != MS_OK || length == NULL) {
+    return result;
+  }
+  if (msObjectTag(length) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "__len__() must return int");
+    return msStateErrorResult(L);
+  }
+  int64_t value = msIntWordValue(length);
+  if (value < 0) {
+    msRaiseValueError(L, "__len__() must return a non-negative int");
+    return msStateErrorResult(L);
+  }
+  *out = value;
+  return MS_OK;
+}
+
+MsResult msObjectTruthy(MsState* L, struct MsObject* obj, bool* out) {
+  MS_ASSERT(L != NULL && obj != NULL && out != NULL);
+  if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
+    *out = msObjectIsTruthy(obj);
+    return MS_OK;
+  }
+  struct MsObject* truth = NULL;
+  MsResult result = msMagicCall(L, obj, MS_MAGIC_BOOL, 0, NULL, &truth);
+  if (result != MS_OK) {
+    return result;
+  }
+  if (truth != NULL) {
+    if (msObjectTag(truth) != MS_TYPE_BOOL) {
+      msRaiseTypeError(L, "__bool__() must return bool");
+      return msStateErrorResult(L);
+    }
+    *out = msBoolValue(truth);
+    return MS_OK;
+  }
+  int64_t length = -1;
+  result = msObjectLength(L, obj, &length);
+  if (result != MS_OK) {
+    return result;
+  }
+  *out = length < 0 || length > 0;
+  return MS_OK;
+}
+
 void msNameTableInit(struct MsNameTable* table) {
   MS_ASSERT(table != NULL);
   table->entries = NULL;

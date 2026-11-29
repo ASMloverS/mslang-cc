@@ -43,7 +43,26 @@ struct MsBoundMethod {
   struct MsObject* callable;
 };
 
+typedef enum {
+  MS_MAGIC_INIT, MS_MAGIC_STR, MS_MAGIC_REPR, MS_MAGIC_BOOL, MS_MAGIC_INT, MS_MAGIC_FLOAT,
+  MS_MAGIC_LEN, MS_MAGIC_ITER, MS_MAGIC_NEXT,
+  MS_MAGIC_GETITEM, MS_MAGIC_SETITEM, MS_MAGIC_DELITEM, MS_MAGIC_CONTAINS,
+  MS_MAGIC_EQ, MS_MAGIC_NE, MS_MAGIC_LT, MS_MAGIC_LE, MS_MAGIC_GT, MS_MAGIC_GE, MS_MAGIC_HASH,
+  MS_MAGIC_ADD, MS_MAGIC_SUB, MS_MAGIC_MUL, MS_MAGIC_TRUEDIV, MS_MAGIC_FLOORDIV, MS_MAGIC_MOD,
+  MS_MAGIC_POW, MS_MAGIC_NEG, MS_MAGIC_POS,
+  MS_MAGIC_AND, MS_MAGIC_OR, MS_MAGIC_XOR, MS_MAGIC_INVERT, MS_MAGIC_LSHIFT, MS_MAGIC_RSHIFT,
+  MS_MAGIC_CALL, MS_MAGIC_ENTER, MS_MAGIC_EXIT,
+  MS_MAGIC_COUNT
+} MsMagicId;
+
 typedef void (*MsClassChildVisitor)(struct MsObject* child, void* context);
+
+MsResult msMagicNamesInit(MsState* L);
+struct MsObject* msMagicFind(MsState* L, struct MsObject* obj, MsMagicId id);
+MsResult msMagicCall(MsState* L, struct MsObject* obj, MsMagicId id, int argc,
+    struct MsObject** argv, struct MsObject** out);
+MsResult msObjectTruthy(MsState* L, struct MsObject* obj, bool* out);
+MsResult msObjectLength(MsState* L, struct MsObject* obj, int64_t* out);
 
 void msNameTableInit(struct MsNameTable* table);
 void msNameTableDestroy(MsState* L, struct MsNameTable* table);

@@ -1163,9 +1163,6 @@ static struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* l
 }
 
 static struct MsObject* msVmUnaryOp(MsState* L, MsOpCode op, struct MsObject* operand) {
-  if (op == MS_OP_NOT) {
-    return msNewBool(L, !msObjectIsTruthy(operand));
-  }
   if (msObjectTag(operand) == MS_TYPE_INT && msIntIsWord(operand)) {
     int64_t value = msIntWordValue(operand);
     if (op == MS_OP_NEG && value != INT64_MIN) {
@@ -1702,7 +1699,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         struct MsObject* condition = co->stack[--co->stackTop];
-        bool truthy = msObjectIsTruthy(condition);
+        bool truthy = false;
+        if (msObjectTruthy(L, condition, &truthy) != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
         MsOpCode op = msOpDecodeOp(instr);
         bool shouldJump = op == MS_OP_JUMP_IF_NIL
             ? msObjectTag(condition) == MS_TYPE_NIL

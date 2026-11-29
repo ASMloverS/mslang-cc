@@ -29,6 +29,7 @@ struct MsState {
   struct MsObject* cTypes;
   struct MsObject* error;
   struct MsString* initName;
+  struct MsString* magicNames[MS_MAGIC_COUNT];
   struct MsObject* listMethods[4];
   struct MsObject* dictMethods[6];
   struct MsObject* stringMethods[11];

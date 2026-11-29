@@ -293,7 +293,11 @@ struct MsObject* msObjectUnaryOp(MsState* L, MsOpCode op, struct MsObject* value
     return msObjectUnaryTypeError(L);
   }
   if (op == MS_OP_NOT) {
-    return msNewBool(L, !msObjectIsTruthy(value));
+    bool truthy = false;
+    if (msObjectTruthy(L, value, &truthy) != MS_OK) {
+      return NULL;
+    }
+    return msNewBool(L, !truthy);
   }
   if (msObjectTag(value) == MS_TYPE_FLOAT && op == MS_OP_NEG) {
     return msNewFloat(L, -msFloatValue(value));

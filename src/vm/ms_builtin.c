@@ -8,8 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <mslang/call.h>
-
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
@@ -108,28 +106,15 @@ static bool msBuiltinWriteString(MsState* L, struct MsStrBuf* buffer,
 }
 
 static struct MsObject* msBuiltinCallInstanceMethod(MsState* L, struct MsObject* value,
-    const char* methodName) {
-  struct MsInstance* instance = (struct MsInstance*)value;
-  struct MsString* name = msStringFromCStr(&L->heap, methodName);
-  if (name == NULL) {
-    msStateSetOom(L);
-    return NULL;
-  }
+    MsMagicId id) {
   size_t rootDepth = L->gc.rootCount;
-  if (msVmRootPush(L, (struct MsObject*)name) != MS_OK) {
-    return NULL;
-  }
-  struct MsObject* method = msClassFindMethod(instance->klass, name);
   struct MsObject* result = NULL;
-  if (method != NULL) {
-    result = msCallObject(L, method, 1, &value);
-    if (result != NULL) {
-      if (msVmRootPush(L, result) != MS_OK) {
-        result = NULL;
-      } else if (msObjectTag(result) != MS_TYPE_STRING) {
-        msRaiseTypeError(L, "%s() must return str", methodName);
-        result = NULL;
-      }
+  if (msMagicCall(L, value, id, 0, NULL, &result) == MS_OK && result != NULL) {
+    if (msVmRootPush(L, result) != MS_OK) {
+      result = NULL;
+    } else if (msObjectTag(result) != MS_TYPE_STRING) {
+      msRaiseTypeError(L, "%s() must return str", msStringData(L->magicNames[id]));
+      result = NULL;
     }
   }
   while (L->gc.rootCount > rootDepth) {
@@ -141,9 +126,10 @@ static struct MsObject* msBuiltinCallInstanceMethod(MsState* L, struct MsObject*
 static bool msBuiltinWriteInstance(MsState* L, struct MsStrBuf* buffer,
     const struct MsObject* value, bool repr) {
   struct MsObject* mutableValue = (struct MsObject*)value;
-  struct MsObject* text = msBuiltinCallInstanceMethod(L, mutableValue, repr ? "__repr__" : "__str__");
+  struct MsObject* text = msBuiltinCallInstanceMethod(L, mutableValue,
+      repr ? MS_MAGIC_REPR : MS_MAGIC_STR);
   if (text == NULL && !repr && msStateErrorResult(L) == MS_OK) {
-    text = msBuiltinCallInstanceMethod(L, mutableValue, "__repr__");
+    text = msBuiltinCallInstanceMethod(L, mutableValue, MS_MAGIC_REPR);
   }
   if (text != NULL) {
     size_t rootDepth = L->gc.rootCount;
@@ -286,7 +272,8 @@ static struct MsString* msBuiltinStringValue(MsState* L, const struct MsObject* 
 
 struct MsObject* msObjectStr(MsState* L, struct MsObject* value) {
   struct MsException* exception = msExceptionFromObject(L, value);
-  if (exception != NULL) {
+  if (exception != NULL && msMagicFind(L, value, MS_MAGIC_STR) == NULL
+      && msMagicFind(L, value, MS_MAGIC_REPR) == NULL) {
     return msExceptionStr(L, exception);
   }
   return (struct MsObject*)msBuiltinStringValue(L, value, false);
@@ -477,6 +464,13 @@ static struct MsObject* msBuiltinLen(MsState* L, int64_t argc, struct MsObject**
   if (!msBuiltinCheckArgc(L, "len", argc, 1, 1)) {
     return NULL;
   }
+  int64_t magicLength = -1;
+  if (msObjectLength(L, argv[0], &magicLength) != MS_OK) {
+    return NULL;
+  }
+  if (magicLength >= 0) {
+    return msNewInt(L, magicLength);
+  }
   int64_t length = 0;
   switch (msObjectTag(argv[0])) {
     case MS_TYPE_STRING: {
@@ -661,7 +655,11 @@ static struct MsObject* msBuiltinBool(MsState* L, int64_t argc, struct MsObject*
   if (!msBuiltinCheckArgc(L, "bool", argc, 1, 1)) {
     return NULL;
   }
-  return msNewBool(L, msObjectIsTruthy(argv[0]));
+  bool truthy = false;
+  if (msObjectTruthy(L, argv[0], &truthy) != MS_OK) {
+    return NULL;
+  }
+  return msNewBool(L, truthy);
 }
 
 static char* msBuiltinCopyString(MsState* L, const struct MsString* string) {
@@ -698,6 +696,19 @@ static struct MsObject* msBuiltinInt(MsState* L, int64_t argc, struct MsObject**
     if (base != 2 && base != 8 && base != 10 && base != 16) {
       msRaiseValueError(L, "int() base must be 2, 8, 10, or 16");
       return NULL;
+    }
+  }
+  if (msObjectTag(argv[0]) == MS_TYPE_INSTANCE) {
+    struct MsObject* converted = NULL;
+    if (msMagicCall(L, argv[0], MS_MAGIC_INT, 0, NULL, &converted) != MS_OK) {
+      return NULL;
+    }
+    if (converted != NULL) {
+      if (msObjectTag(converted) != MS_TYPE_INT) {
+        msRaiseTypeError(L, "__int__() must return int");
+        return NULL;
+      }
+      return converted;
     }
   }
   switch (msObjectTag(argv[0])) {
@@ -746,6 +757,19 @@ static struct MsObject* msBuiltinInt(MsState* L, int64_t argc, struct MsObject**
 static struct MsObject* msBuiltinFloat(MsState* L, int64_t argc, struct MsObject** argv) {
   if (!msBuiltinCheckArgc(L, "float", argc, 1, 1)) {
     return NULL;
+  }
+  if (msObjectTag(argv[0]) == MS_TYPE_INSTANCE) {
+    struct MsObject* converted = NULL;
+    if (msMagicCall(L, argv[0], MS_MAGIC_FLOAT, 0, NULL, &converted) != MS_OK) {
+      return NULL;
+    }
+    if (converted != NULL) {
+      if (msObjectTag(converted) != MS_TYPE_FLOAT) {
+        msRaiseTypeError(L, "__float__() must return float");
+        return NULL;
+      }
+      return converted;
+    }
   }
   switch (msObjectTag(argv[0])) {
     case MS_TYPE_FLOAT:
@@ -797,6 +821,13 @@ static struct MsObject* msBuiltinStr(MsState* L, int64_t argc, struct MsObject**
     return NULL;
   }
   return msObjectStr(L, argv[0]);
+}
+
+static struct MsObject* msBuiltinRepr(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "repr", argc, 1, 1)) {
+    return NULL;
+  }
+  return msObjectRepr(L, argv[0]);
 }
 
 static struct MsObject* msBuiltinAbs(MsState* L, int64_t argc, struct MsObject** argv) {
@@ -923,6 +954,7 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"float", msBuiltinFloat},
   {"bool", msBuiltinBool},
   {"str", msBuiltinStr},
+  {"repr", msBuiltinRepr},
   {"range", msBuiltinRange},
   {"abs", msBuiltinAbs},
   {"min", msBuiltinMin},
