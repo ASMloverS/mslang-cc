@@ -222,6 +222,27 @@ MS_TEST(cApi, scalarValues) {
   msCloseState(L);
 }
 
+MS_TEST(cApi, instanceChecksFollowInheritance) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  MS_ASSERT_EQ(MS_OK, msEvalString(L,
+      "class A { pass }\n"
+      "class B < A { pass }\n"
+      "value := B()\n"
+      "intClass := type(1)\n"));
+  MsObject* value = msGetGlobal(L, "value");
+  MsObject* first = msGetGlobal(L, "A");
+  MsObject* second = msGetGlobal(L, "B");
+  MsObject* intClass = msGetGlobal(L, "intClass");
+  MS_ASSERT_TRUE(msIsInstance(L, value, first));
+  MS_ASSERT_TRUE(msIsInstance(L, value, second));
+  MS_ASSERT_TRUE(!msIsInstance(L, value, intClass));
+  MS_ASSERT_TRUE(msIsInstance(L, msNewInt(L, 1), intClass));
+  MS_ASSERT_TRUE(!msIsInstance(L, value, msNewInt(L, 1)));
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  msCloseState(L);
+}
+
 static void msTestAssertFloatIntRejected(MsState* L, double value) {
   MsObject* object = msNewFloat(L, value);
   MS_ASSERT_TRUE(object != NULL);
@@ -815,6 +836,7 @@ static const MsTestCase msTestCases[] = {
   {"cApi.errorHelpersAndArbitraryObjects", testcApierrorHelpersAndArbitraryObjects},
   {"cApi.gcControlsPreserveRootedLongStrings", testcApigcControlsPreserveRootedLongStrings},
   {"cApi.scalarValues", testcApiscalarValues},
+  {"cApi.instanceChecksFollowInheritance", testcApiinstanceChecksFollowInheritance},
   {"cApi.conversionFailuresAndBounds", testcApiconversionFailuresAndBounds},
   {"cApi.stringsAndConcatenation", testcApistringsAndConcatenation},
   {"cApi.listOperations", testcApilistOperations},

@@ -17,6 +17,7 @@
 #define MS_TYPE_INSTANCE MS_INTERNAL_TYPE_INSTANCE
 #define MS_TYPE_C_FUNCTION MS_INTERNAL_TYPE_C_FUNCTION
 #define MS_TYPE_MODULE MS_INTERNAL_TYPE_MODULE
+#include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
@@ -179,6 +180,20 @@ MsTypeTag msTypeOf(MsObject* obj) {
 
 bool msIsNil(MsObject* obj) {
   return obj == NULL || msObjectTag(obj) == MS_INTERNAL_TYPE_NIL;
+}
+
+bool msIsInstance(MsState* L, MsObject* obj, MsObject* classObj) {
+  if (L == NULL) {
+    return false;
+  }
+  if (obj == NULL || classObj == NULL || msObjectTag(classObj) != MS_INTERNAL_TYPE_CLASS) {
+    msRaiseTypeError(L, "msIsInstance() requires an object and a class");
+    return false;
+  }
+  const struct MsObject* actualType = msObjectTag(obj) == MS_INTERNAL_TYPE_INSTANCE
+      ? (const struct MsObject*)((struct MsInstance*)obj)->klass
+      : (const struct MsObject*)obj->header.type;
+  return msClassIsSubclass(actualType, classObj);
 }
 
 bool msAsBool(MsState* L, MsObject* obj) {

@@ -803,6 +803,9 @@ static MsResult msVmInstantiateCType(MsState* L, struct MsCType* type, const str
   return result;
 }
 
+static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
+    const struct MsCallArgs* args, int base, struct MsObject** out);
+
 MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* callable,
     const struct MsCallArgs* args, struct MsObject** out) {
   if (out == NULL) {
@@ -816,9 +819,8 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
   if (cType != NULL) {
     return msVmInstantiateCType(L, cType, args, out);
   }
-  if (msObjectTag(callable) == MS_TYPE_CLASS
-      && msExceptionIsExceptionClass(L, (const struct MsClass*)callable)) {
-    return msExceptionInstantiate(L, (struct MsClass*)callable, args, out);
+  if (msObjectTag(callable) == MS_TYPE_CLASS && msClassIsUserDefined(L, callable)) {
+    return msVmInstantiateClass(L, co, (struct MsClass*)callable, args, 0, out);
   }
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
@@ -928,29 +930,43 @@ static MsResult msVmTailCallBoundFunction(MsState* L, struct MsCoroutine* co,
 
 static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
     const struct MsCallArgs* args, int base, struct MsObject** out) {
-  if (msExceptionIsExceptionClass(L, klass)) {
+  bool isException = msExceptionIsExceptionClass(L, klass);
+  struct MsObject* init = msClassFindMethod(klass, L->initName);
+  if (isException && init == NULL) {
     return msExceptionInstantiate(L, klass, args, out);
   }
-  struct MsObject* instance = msNewInstance(L, klass);
+  struct MsObject* instance = isException
+      ? (struct MsObject*)msExceptionNew(L, klass, msHeapNil(&L->heap))
+      : msNewInstance(L, klass);
   if (instance == NULL) {
     return msStateErrorResult(L);
   }
-  co->stack[base - 1] = instance;
-  struct MsObject* init = msClassFindMethod(klass, L->initName);
+  if (base > 0) {
+    co->stack[base - 1] = instance;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  if (msVmRootPush(L, instance) != MS_OK) {
+    return msStateErrorResult(L);
+  }
   if (init == NULL) {
+    MsResult result = MS_OK;
     if (args->posLen != 0 || args->kwLen != 0) {
       msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->type.name));
-      return msStateErrorResult(L);
+      result = msStateErrorResult(L);
+    } else {
+      *out = instance;
     }
-    *out = instance;
-    return MS_OK;
+    msVmRootRestore(L, rootDepth);
+    return result;
   }
   if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+    msVmRootRestore(L, rootDepth);
     return msVmOom(L);
   }
   int positionalCount = args->posLen + 1;
   struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
   if (positional == NULL) {
+    msVmRootRestore(L, rootDepth);
     return msVmOom(L);
   }
   positional[0] = instance;
@@ -963,11 +979,11 @@ static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct 
   struct MsObject* ignored = NULL;
   MsResult result = msVmCallObject(L, co, init, &initArgs, &ignored);
   msFree(positional);
-  if (result != MS_OK) {
-    return result;
+  if (result == MS_OK) {
+    *out = instance;
   }
-  *out = instance;
-  return MS_OK;
+  msVmRootRestore(L, rootDepth);
+  return result;
 }
 
 static void msVmDiscardFrames(struct MsCoroutine* co, int stopAt) {
