@@ -42,7 +42,7 @@ Run every command from the Worktree root. Generated files stay below `build/`; u
 - Create: `tests/ms/inheritance/err_base_not_class.ms`, `err_base_builtin.ms` and `.exit` files
 - Remove: `tests/ms/class/err_inheritance.ms`, `tests/ms/class/err_inheritance.exit`
 
-- [ ] **Step 1: Configure and test the untouched baseline**
+- [x] **Step 1: Configure and test the untouched baseline**
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -53,7 +53,9 @@ python run_tests.py --mslang build/mslang.exe
 
 Expected: build and all existing tests pass. Record exact CTest and script totals in this plan.
 
-- [ ] **Step 2: Write failing inheritance and type tests**
+Baseline result at `0897664`: Windows MSVC Debug passed 20/20 CTests and 278/278 scripts.
+
+- [x] **Step 2: Write failing inheritance and type tests**
 
 Include a three-level chain, override, inherited constructor, dynamic base expression, static inheritance, and subtype checks. Representative assertions:
 
@@ -84,7 +86,7 @@ print("inheritance basic ok")
 
 Give both invalid-base scripts `.exit` containing `1`; use `class A < 1 { pass }` and `class A < int { pass }` respectively.
 
-- [ ] **Step 3: Run the new fixtures and verify red behavior**
+- [x] **Step 3: Run the new fixtures and verify red behavior**
 
 ```bash
 python run_tests.py --mslang build/mslang.exe --filter "inheritance/*.ms"
