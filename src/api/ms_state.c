@@ -36,7 +36,7 @@ MsState* msNewState(void) {
   if (L->initName == NULL) {
     msStateSetOom(L);
   } else {
-    L->builtinModules = msNewDict(L);
+    L->modules = msNewDict(L);
     if (L->errorResult == MS_OK) {
       L->cTypes = msNewList(L, 0);
     }

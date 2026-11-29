@@ -103,6 +103,9 @@ struct MsObject* msModuleNew(MsState* L, const MsModuleDef* def) {
   if (result == MS_OK) {
     result = msModuleSetAttr(L, module, "__doc__", doc);
   }
+  if (result == MS_OK) {
+    result = msModuleSetAttr(L, module, "__file__", msNewNil(L));
+  }
   for (size_t i = 0; result == MS_OK && def->methods[i].name != NULL; ++i) {
     struct MsString* name = msStringFromCStr(&L->heap, def->methods[i].name);
     if (name == NULL) {
@@ -129,7 +132,7 @@ struct MsObject* msModuleNew(MsState* L, const MsModuleDef* def) {
 }
 
 struct MsObject* msModuleFind(MsState* L, const char* name) {
-  if (L == NULL || name == NULL || L->builtinModules == NULL) {
+  if (L == NULL || name == NULL || L->modules == NULL) {
     return NULL;
   }
   size_t rootDepth = L->gc.rootCount;
@@ -142,7 +145,7 @@ struct MsObject* msModuleFind(MsState* L, const char* name) {
     msModuleRestoreRoots(L, rootDepth);
     return NULL;
   }
-  struct MsObject* module = msDictGetValue(L, (struct MsDict*)L->builtinModules, (struct MsObject*)key);
+  struct MsObject* module = msDictGetValue(L, (struct MsDict*)L->modules, (struct MsObject*)key);
   msModuleRestoreRoots(L, rootDepth);
   return module;
 }

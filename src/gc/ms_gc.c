@@ -154,7 +154,7 @@ MsResult msGcMarkRoots(MsState* L) {
     }
   }
   if (result == MS_OK) {
-    result = msGcMarkObject(&L->gc, L->builtinModules);
+    result = msGcMarkObject(&L->gc, L->modules);
   }
   if (result == MS_OK) {
     result = msGcMarkObject(&L->gc, L->cTypes);
