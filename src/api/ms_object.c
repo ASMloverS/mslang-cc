@@ -184,17 +184,7 @@ bool msIsNil(MsObject* obj) {
 }
 
 bool msIsInstance(MsState* L, MsObject* obj, MsObject* classObj) {
-  if (L == NULL) {
-    return false;
-  }
-  if (obj == NULL || classObj == NULL || msObjectTag(classObj) != MS_INTERNAL_TYPE_CLASS) {
-    msRaiseTypeError(L, "msIsInstance() requires an object and a class");
-    return false;
-  }
-  const struct MsObject* actualType = msObjectTag(obj) == MS_INTERNAL_TYPE_INSTANCE
-      ? (const struct MsObject*)((struct MsInstance*)obj)->klass
-      : (const struct MsObject*)obj->header.type;
-  return msClassIsSubclass(actualType, classObj);
+  return msClassIsInstance(L, obj, classObj);
 }
 
 bool msAsBool(MsState* L, MsObject* obj) {
