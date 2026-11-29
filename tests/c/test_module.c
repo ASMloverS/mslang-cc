@@ -5,9 +5,11 @@
 #include <mslang/module.h>
 #include <mslang/state.h>
 
+#include "core/ms_memory.h"
 #include "object/ms_dict.h"
 #include "object/ms_module.h"
 #include "object/ms_string.h"
+#include "platform/ms_path.h"
 #include "vm/ms_state_internal.h"
 #include "ms_test.h"
 
@@ -67,9 +69,26 @@ MS_TEST(Module, RegistryRejectsDifferentModuleUnderSameKey) {
   msCloseState(L);
 }
 
+MS_TEST(Module, SyntaxFailureIsNotCached) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  char* importerDir = msPathNormalize("../tests/fixtures/modules");
+  MS_ASSERT_TRUE(importerDir != NULL);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    MsObject* module = NULL;
+    MS_ASSERT_EQ(MS_ERROR_SYNTAX, msModulesImportPathFrom(L, "./bad/syntax_err", importerDir, &module));
+    MS_ASSERT_TRUE(module == NULL);
+    MS_ASSERT_TRUE(msModulesLookupByName(L, "./bad/syntax_err") == NULL);
+    msErrorClear(L);
+  }
+  msFree(importerDir);
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
     {"Module.NativeMetadataAndRegistryAliases", testModuleNativeMetadataAndRegistryAliases},
     {"Module.RegistryRejectsDifferentModuleUnderSameKey", testModuleRegistryRejectsDifferentModuleUnderSameKey},
+    {"Module.SyntaxFailureIsNotCached", testModuleSyntaxFailureIsNotCached},
 };
 
 MS_TEST_MAIN(msTestCases)
