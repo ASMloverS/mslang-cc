@@ -70,6 +70,9 @@ static MsResult msVmWrapErrorAt(MsState* L, const struct MsCallFrame* frame) {
 }
 
 static MsResult msVmPropagatedErrorAt(MsState* L, const struct MsCallFrame* frame) {
+  if (L->error != NULL && msObjectTag(L->error) != MS_TYPE_STRING) {
+    return MS_ERROR_RUNTIME;
+  }
   return msVmWrapErrorAt(L, frame);
 }
 
@@ -141,6 +144,277 @@ MsResult msVmRootPush(MsState* L, struct MsObject* value) {
 
 void msVmRootPop(MsState* L) {
   msGcRootPop(L);
+}
+
+static const struct MsTryBlock* msVmFindTryBlock(const struct MsProto* proto, int pc) {
+  if (proto == NULL || pc < 0) {
+    return NULL;
+  }
+  const struct MsTryBlock* best = NULL;
+  uint32_t bestWidth = UINT32_MAX;
+  for (int i = 0; i < proto->tryBlocksLen; ++i) {
+    const struct MsTryBlock* entry = &proto->tryBlocks[i];
+    if ((uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd
+        || (entry->handlerPc == MS_PROTO_PC_NONE && entry->finallyPc == MS_PROTO_PC_NONE)) {
+      continue;
+    }
+    uint32_t width = entry->pcEnd - entry->pcStart;
+    if (best == NULL || width < bestWidth) {
+      best = entry;
+      bestWidth = width;
+    }
+  }
+  return best;
+}
+
+static struct MsObject* msVmActiveException(MsState* L, struct MsCoroutine* co) {
+  if (co->frameCount == 0) {
+    return NULL;
+  }
+  struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+  const struct MsTryBlock* best = NULL;
+  uint32_t bestWidth = UINT32_MAX;
+  int pc = frame->pc - 1;
+  for (int i = 0; i < frame->proto->tryBlocksLen; ++i) {
+    const struct MsTryBlock* entry = &frame->proto->tryBlocks[i];
+    if (entry->handlerPc != MS_PROTO_PC_NONE || entry->excSlot == MS_NO_SLOT
+        || pc < 0 || (uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd) {
+      continue;
+    }
+    uint32_t width = entry->pcEnd - entry->pcStart;
+    if (best == NULL || width < bestWidth) {
+      best = entry;
+      bestWidth = width;
+    }
+  }
+  if (best == NULL || best->excSlot >= frame->proto->localCount) {
+    return NULL;
+  }
+  struct MsObject* active = co->stack[frame->baseIndex + best->excSlot];
+  return msExceptionFromObject(L, active) == NULL ? NULL : active;
+}
+
+static void msVmRestoreRoots(MsState* L, size_t rootDepth) {
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
+}
+
+static MsResult msVmRaiseAt(MsState* L, struct MsCoroutine* co, int stopAt,
+    struct MsObject* value, bool reraise) {
+  size_t rootDepth = L->gc.rootCount;
+  if (value == NULL || msVmRootPush(L, value) != MS_OK) {
+    return MS_ERROR_OOM;
+  }
+  struct MsObject* exceptionObject = value;
+  if (!reraise && msExceptionFromObject(L, value) == NULL) {
+    if (msObjectTag(value) == MS_TYPE_CLASS
+        && msExceptionIsExceptionClass(L, (const struct MsClass*)value)) {
+      struct MsCallArgs args = {0};
+      if (msExceptionInstantiate(L, (struct MsClass*)value, &args, &exceptionObject) != MS_OK) {
+        msVmRestoreRoots(L, rootDepth);
+        return msStateErrorResult(L);
+      }
+    } else {
+      struct MsObject* message = (struct MsObject*)msStringFromCStr(&L->heap,
+          "raised object must be BaseException or an exception class");
+      exceptionObject = msExceptionNew(L, msExceptionTypeOf(L, MS_EXC_TYPE_ERROR), message);
+      if (exceptionObject == NULL) {
+        msVmRestoreRoots(L, rootDepth);
+        return msStateErrorResult(L);
+      }
+    }
+  }
+  if (msExceptionFromObject(L, exceptionObject) == NULL) {
+    msVmRestoreRoots(L, rootDepth);
+    return msVmRuntimeError(L, "invalid pending exception");
+  }
+  if (exceptionObject != value && msVmRootPush(L, exceptionObject) != MS_OK) {
+    msVmRestoreRoots(L, rootDepth);
+    return MS_ERROR_OOM;
+  }
+  struct MsException* exception = msExceptionFromObject(L, exceptionObject);
+  if (!reraise && msObjectTag(exception->traceback) == MS_TYPE_NIL) {
+    if (msObjectTag(exception->cause) == MS_TYPE_NIL) {
+      struct MsObject* active = msVmActiveException(L, co);
+      if (active != NULL && active != exceptionObject) {
+        exception->context = active;
+      }
+    }
+    msStateClearError(L);
+    MsResult captureResult = msExceptionCaptureTraceback(L, co, exception);
+    if (captureResult != MS_OK) {
+      msStateSetOom(L);
+      msVmRestoreRoots(L, rootDepth);
+      return captureResult;
+    }
+  }
+
+  while (co->frameCount > stopAt) {
+    struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
+    co->stackTop = frame->baseIndex + frame->proto->localCount;
+    const struct MsTryBlock* entry = msVmFindTryBlock(frame->proto, frame->pc - 1);
+    if (entry != NULL) {
+      uint16_t slot = MS_NO_SLOT;
+      int target = -1;
+      if (entry->handlerPc != MS_PROTO_PC_NONE) {
+        slot = entry->excSlot;
+        target = (int)entry->handlerPc;
+      } else if (entry->finallyPc != MS_PROTO_PC_NONE) {
+        slot = entry->pendingSlot;
+        target = (int)entry->finallyPc;
+      }
+      if (slot != MS_NO_SLOT && slot < frame->proto->localCount && target >= 0
+          && target < frame->proto->codeLen) {
+        msUpvalueClose(co, co->stack + frame->baseIndex + slot);
+        co->stack[frame->baseIndex + slot] = exceptionObject;
+        frame->pc = target;
+        msStateClearError(L);
+        msVmRestoreRoots(L, rootDepth);
+        return MS_OK;
+      }
+    }
+    msUpvalueClose(co, co->stack + frame->baseIndex);
+    co->stackTop = frame->baseIndex - 1;
+    --co->frameCount;
+  }
+  L->error = exceptionObject;
+  L->errorResult = MS_ERROR_RUNTIME;
+  msVmRestoreRoots(L, rootDepth);
+  return MS_ERROR_RUNTIME;
+}
+
+static MsResult msVmRaiseLegacyAt(MsState* L, struct MsCoroutine* co, int stopAt) {
+  struct MsLegacyException {
+    const char* prefix;
+    MsExceptionId id;
+  };
+  static const struct MsLegacyException mappings[] = {
+    {"AssertionError", MS_EXC_ASSERTION_ERROR},
+    {"ZeroDivisionError", MS_EXC_ZERO_DIVISION_ERROR},
+    {"NotImplementedError", MS_EXC_NOT_IMPLEMENTED_ERROR},
+    {"RecursionError", MS_EXC_RECURSION_ERROR},
+    {"AttributeError", MS_EXC_ATTRIBUTE_ERROR},
+    {"OverflowError", MS_EXC_OVERFLOW_ERROR},
+    {"IndexError", MS_EXC_INDEX_ERROR},
+    {"KeyError", MS_EXC_KEY_ERROR},
+    {"NameError", MS_EXC_NAME_ERROR},
+    {"TypeError", MS_EXC_TYPE_ERROR},
+    {"ValueError", MS_EXC_VALUE_ERROR},
+    {"OSError", MS_EXC_OS_ERROR},
+    {"RuntimeError", MS_EXC_RUNTIME_ERROR},
+    {"ImportError", MS_EXC_IMPORT_ERROR},
+    {"StopIteration", MS_EXC_STOP_ITERATION},
+  };
+  const char* message = msStateErrorMessage(L);
+  if (message == NULL) {
+    message = "operation failed";
+  }
+  const char* body = message;
+  if (msVmMessageHasLocation(message)) {
+    body = strstr(message, ": ") + 2;
+  }
+  MsExceptionId id = MS_EXC_RUNTIME_ERROR;
+  for (size_t i = 0; i < MS_ARRAY_LEN(mappings); ++i) {
+    size_t len = strlen(mappings[i].prefix);
+    if (strncmp(body, mappings[i].prefix, len) == 0 && body[len] == ':') {
+      id = mappings[i].id;
+      body += len + 1;
+      if (body[0] == ' ') {
+        ++body;
+      }
+      break;
+    }
+  }
+  if (id == MS_EXC_RUNTIME_ERROR) {
+    if (strcmp(body, "division by zero") == 0 || strcmp(body, "modulo by zero") == 0) {
+      id = MS_EXC_ZERO_DIVISION_ERROR;
+    } else if (strncmp(body, "undefined name '", 16) == 0) {
+      id = MS_EXC_NAME_ERROR;
+    }
+  }
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* text = (struct MsObject*)msStringFromCStr(&L->heap, body);
+  if (text == NULL || msVmRootPush(L, text) != MS_OK) {
+    msStateSetOom(L);
+    msVmRestoreRoots(L, rootDepth);
+    return MS_ERROR_OOM;
+  }
+  struct MsObject* exception = msExceptionNew(L, msExceptionTypeOf(L, id), text);
+  if (exception == NULL) {
+    msVmRestoreRoots(L, rootDepth);
+    return msStateErrorResult(L);
+  }
+  ((struct MsException*)exception)->legacyMessage = L->error;
+  L->error = exception;
+  L->errorResult = MS_ERROR_RUNTIME;
+  msVmRestoreRoots(L, rootDepth);
+  return msVmRaiseAt(L, co, stopAt, exception, false);
+}
+
+static MsResult msVmRaiseFromAt(MsState* L, struct MsCoroutine* co, int stopAt,
+    struct MsObject* value, struct MsObject* cause) {
+  size_t rootDepth = L->gc.rootCount;
+  if (value == NULL || cause == NULL || msVmRootPush(L, value) != MS_OK
+      || msVmRootPush(L, cause) != MS_OK) {
+    msVmRestoreRoots(L, rootDepth);
+    return MS_ERROR_OOM;
+  }
+  MsResult result = MS_OK;
+  if (msExceptionFromObject(L, cause) == NULL) {
+    struct MsObject* text = (struct MsObject*)msStringFromCStr(&L->heap,
+        "exception cause must be a BaseException instance");
+    if (text == NULL || msVmRootPush(L, text) != MS_OK) {
+      result = MS_ERROR_OOM;
+    } else {
+      struct MsObject* typeError = msExceptionNew(L, msExceptionTypeOf(L, MS_EXC_TYPE_ERROR), text);
+      result = typeError == NULL ? msStateErrorResult(L)
+          : msVmRaiseAt(L, co, stopAt, typeError, false);
+    }
+  } else if (msObjectTag(value) == MS_TYPE_CLASS
+      && msExceptionIsExceptionClass(L, (const struct MsClass*)value)) {
+    struct MsCallArgs args = {0};
+    struct MsObject* exception = NULL;
+    result = msExceptionInstantiate(L, (struct MsClass*)value, &args, &exception);
+    if (result == MS_OK) {
+      ((struct MsException*)exception)->cause = cause;
+      result = msVmRaiseAt(L, co, stopAt, exception, false);
+    }
+  } else if (msExceptionFromObject(L, value) != NULL) {
+    ((struct MsException*)value)->cause = cause;
+    result = msVmRaiseAt(L, co, stopAt, value, false);
+  } else {
+    result = msVmRaiseAt(L, co, stopAt, value, false);
+  }
+  msVmRestoreRoots(L, rootDepth);
+  return result;
+}
+
+MsResult msVmRaise(MsState* L, struct MsCoroutine* co, struct MsObject* value) {
+  if (L == NULL || co == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  return msVmRaiseAt(L, co, 0, value, false);
+}
+
+MsResult msVmRaiseFmt(MsState* L, struct MsCoroutine* co, MsExceptionId id, const char* fmt, ...) {
+  if (L == NULL || co == NULL || fmt == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  va_list args;
+  va_start(args, fmt);
+  msStateRaiseV(L, "", NULL, fmt, args);
+  va_end(args);
+  if (msStateErrorResult(L) == MS_ERROR_OOM) {
+    return MS_ERROR_OOM;
+  }
+  struct MsObject* message = L->error;
+  struct MsObject* exception = msExceptionNew(L, msExceptionTypeOf(L, id), message);
+  if (exception == NULL) {
+    return msStateErrorResult(L);
+  }
+  msStateClearError(L);
+  return msVmRaise(L, co, exception);
 }
 
 static void msVmRootRestore(MsState* L, size_t rootCount) {
@@ -532,6 +806,10 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
   if (cType != NULL) {
     return msVmInstantiateCType(L, cType, args, out);
   }
+  if (msObjectTag(callable) == MS_TYPE_CLASS
+      && msExceptionIsExceptionClass(L, (const struct MsClass*)callable)) {
+    return msExceptionInstantiate(L, (struct MsClass*)callable, args, out);
+  }
   if (msObjectTag(callable) == MS_TYPE_C_FUNCTION) {
     MsResult result = msVmInvokeCFunction(L, msAsCFunction(callable), args, out);
     if (result == MS_OK && *out == NULL) {
@@ -618,6 +896,9 @@ static MsResult msVmTailCallBoundFunction(MsState* L, struct MsCoroutine* co,
 
 static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct MsClass* klass,
     const struct MsCallArgs* args, int base, struct MsObject** out) {
+  if (msExceptionIsExceptionClass(L, klass)) {
+    return msExceptionInstantiate(L, klass, args, out);
+  }
   struct MsObject* instance = msNewInstance(L, klass);
   if (instance == NULL) {
     return msStateErrorResult(L);
@@ -1877,6 +2158,51 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         result = msVmPropagatedErrorAt(L, frame);
         break;
       }
+      case MS_OP_EXCEPTION_MATCH: {
+        int excSlot = msOpDecodeA(instr);
+        int typeSlot = msOpDecodeBx(instr);
+        if (excSlot >= frame->proto->localCount || typeSlot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "exception match local index out of bounds");
+          break;
+        }
+        if (!msVmCanPush(co, frame, windowEnd)) {
+          result = msVmErrorAt(L, frame, "evaluation stack overflow");
+          break;
+        }
+        struct MsObject* exception = co->stack[frame->baseIndex + excSlot];
+        struct MsObject* type = co->stack[frame->baseIndex + typeSlot];
+        if (msObjectTag(type) != MS_TYPE_CLASS
+            || !msExceptionIsExceptionClass(L, (const struct MsClass*)type)) {
+          result = msVmErrorAt(L, frame, "except requires an exception class");
+          break;
+        }
+        bool matched = msExceptionIsA(L, exception, (struct MsClass*)type);
+        co->stack[co->stackTop++] = msHeapBool(&L->heap, matched);
+        break;
+      }
+      case MS_OP_RAISE:
+      case MS_OP_RERAISE: {
+        int slot = msOpDecodeA(instr);
+        if (slot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "exception local index out of bounds");
+          break;
+        }
+        struct MsObject* exception = co->stack[frame->baseIndex + slot];
+        if (msOpDecodeOp(instr) == MS_OP_RERAISE) {
+          result = msVmRaiseAt(L, co, stopAt, exception, true);
+        } else if (msOpDecodeBx(instr) == 0) {
+          result = msVmRaiseAt(L, co, stopAt, exception, false);
+        } else {
+          int causeSlot = msOpDecodeBx(instr) - 1;
+          if (causeSlot >= frame->proto->localCount) {
+            result = msVmErrorAt(L, frame, "exception cause local index out of bounds");
+            break;
+          }
+          struct MsObject* cause = co->stack[frame->baseIndex + causeSlot];
+          result = msVmRaiseFromAt(L, co, stopAt, exception, cause);
+        }
+        break;
+      }
       case MS_OP_PRINT_EXPR: {
         int frameIndex = co->frameCount - 1;
         result = msVmPrintExpr(L, co, frameIndex);
@@ -1901,7 +2227,25 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
     }
     if (result != MS_OK) {
       if (result == MS_ERROR_RUNTIME) {
-        result = msVmWrapErrorAt(L, frame);
+        if (msExceptionFromObject(L, L->error) != NULL) {
+          MsOpCode errorOp = msOpDecodeOp(instr);
+          if (errorOp != MS_OP_RAISE && errorOp != MS_OP_RERAISE) {
+            result = msVmRaiseAt(L, co, stopAt, L->error, false);
+            if (result == MS_OK) {
+              continue;
+            }
+          }
+        } else if (L->error != NULL && msObjectTag(L->error) != MS_TYPE_STRING) {
+          result = msVmRaiseAt(L, co, stopAt, L->error, false);
+          if (result == MS_OK) {
+            continue;
+          }
+        } else {
+          result = msVmRaiseLegacyAt(L, co, stopAt);
+          if (result == MS_OK) {
+            continue;
+          }
+        }
       }
       msVmDiscardFrames(co, stopAt);
       co->stackTop = entryTop;

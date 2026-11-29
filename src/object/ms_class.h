@@ -24,6 +24,7 @@ struct MsNameTable {
 struct MsClass {
   struct MsObjectHeader header;
   struct MsString* name;
+  struct MsClass* base;
   struct MsNameTable methods;
   struct MsNameTable statics;
 };

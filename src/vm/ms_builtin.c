@@ -284,6 +284,10 @@ static struct MsString* msBuiltinStringValue(MsState* L, const struct MsObject* 
 }
 
 struct MsObject* msObjectStr(MsState* L, struct MsObject* value) {
+  struct MsException* exception = msExceptionFromObject(L, value);
+  if (exception != NULL) {
+    return msExceptionStr(L, exception);
+  }
   return (struct MsObject*)msBuiltinStringValue(L, value, false);
 }
 

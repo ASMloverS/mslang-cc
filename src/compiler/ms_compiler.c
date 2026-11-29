@@ -42,6 +42,30 @@ struct MsLoopContext {
   int breakScopeDepth;
 };
 
+typedef enum {
+  MS_CONTROL_RETURN,
+  MS_CONTROL_BREAK,
+  MS_CONTROL_CONTINUE
+} MsControlKind;
+
+struct MsControlCompletion {
+  struct MsControlCompletion* next;
+  MsControlKind kind;
+  int jumpPc;
+  int valueSlot;
+  int loopIndex;
+  int closeCount;
+  int closeSlots[MS_SCOPE_MAX_DEPTH];
+};
+
+struct MsTryContext {
+  struct MsTryContext* parent;
+  const struct MsAst* finallyBlock;
+  struct MsControlCompletion* completions;
+  int returnSlot;
+  bool disabled;
+};
+
 struct MsFuncCtx {
   struct MsFuncCtx* parent;
   struct MsProtoBuilder builder;
@@ -54,6 +78,7 @@ struct MsFuncCtx {
   struct MsLoopContext* loops;
   int loopDepth;
   int loopCap;
+  struct MsTryContext* tryContext;
   int stackDepth;
   int stackMax;
   bool isModule;
@@ -264,17 +289,70 @@ static void msCompilerEmitCloseUpvalsToDepth(struct MsCompiler* c, int targetDep
   }
 }
 
+static struct MsTryContext* msCompilerFindFinallyFrom(struct MsTryContext* context) {
+  for (; context != NULL; context = context->parent) {
+    if (context->finallyBlock != NULL && !context->disabled) {
+      return context;
+    }
+  }
+  return NULL;
+}
+
+static bool msCompilerQueueCompletion(struct MsCompiler* c, struct MsTryContext* target,
+    const struct MsControlCompletion* completion) {
+  struct MsControlCompletion* copy = msAlloc(sizeof(*copy));
+  if (copy == NULL) {
+    msCompilerFail(c, c->fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+    return false;
+  }
+  *copy = *completion;
+  copy->next = target->completions;
+  target->completions = copy;
+  return true;
+}
+
+static void msCompilerInitLoopCompletion(struct MsCompiler* c, struct MsControlCompletion* completion,
+    MsControlKind kind, int targetDepth) {
+  memset(completion, 0, sizeof(*completion));
+  completion->kind = kind;
+  completion->jumpPc = -1;
+  completion->valueSlot = -1;
+  completion->loopIndex = c->fn->loopDepth - 1;
+  for (int depth = c->fn->scope.scopeDepth; depth > targetDepth; --depth) {
+    int capturedBase = msScopeCapturedBaseAtDepth(&c->fn->scope, depth);
+    if (capturedBase >= 0) {
+      completion->closeSlots[completion->closeCount++] = capturedBase;
+    }
+  }
+}
+
 static void msCompilerCompileBreak(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  struct MsTryContext* finallyTarget = msCompilerFindFinallyFrom(c->fn->tryContext);
+  if (finallyTarget != NULL) {
+    struct MsControlCompletion completion;
+    msCompilerInitLoopCompletion(c, &completion, MS_CONTROL_BREAK, loop->breakScopeDepth);
+    completion.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    (void)msCompilerQueueCompletion(c, finallyTarget, &completion);
+    return;
+  }
   msCompilerEmitCloseUpvalsToDepth(c, loop->breakScopeDepth);
   int jump = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
-  msCompilerPatchListAppend(c, &c->fn->loops[c->fn->loopDepth - 1].breaks, jump);
+  msCompilerPatchListAppend(c, &loop->breaks, jump);
 }
 
 static void msCompilerCompileContinue(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  struct MsTryContext* finallyTarget = msCompilerFindFinallyFrom(c->fn->tryContext);
+  if (finallyTarget != NULL) {
+    struct MsControlCompletion completion;
+    msCompilerInitLoopCompletion(c, &completion, MS_CONTROL_CONTINUE, loop->scopeDepth);
+    completion.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    (void)msCompilerQueueCompletion(c, finallyTarget, &completion);
+    return;
+  }
   msCompilerEmitCloseUpvalsToDepth(c, loop->scopeDepth);
   if (loop->continueIsHead) {
     msCompilerEmitBackEdge(c, loop->loopHead);
@@ -1795,6 +1873,227 @@ static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node)
   }
 }
 
+static void msCompilerCompileFinallyCopy(struct MsCompiler* c, struct MsTryContext* context) {
+  bool disabled = context->disabled;
+  context->disabled = true;
+  msCompilerCompileStmt(c, context->finallyBlock);
+  context->disabled = disabled;
+}
+
+static void msCompilerEmitCloseSlots(struct MsCompiler* c, const struct MsControlCompletion* completion) {
+  for (int i = 0; i < completion->closeCount; ++i) {
+    msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)completion->closeSlots[i], 0, 0);
+  }
+}
+
+static void msCompilerContinueCompletion(struct MsCompiler* c, struct MsTryContext* context,
+    const struct MsControlCompletion* completion) {
+  struct MsTryContext* target = msCompilerFindFinallyFrom(context->parent);
+  if (target != NULL) {
+    struct MsControlCompletion next = *completion;
+    next.next = NULL;
+    if (next.kind == MS_CONTROL_RETURN && next.valueSlot != target->returnSlot) {
+      msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)next.valueSlot, 0, 1);
+      msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)target->returnSlot, 0, -1);
+      next.valueSlot = target->returnSlot;
+    }
+    next.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    (void)msCompilerQueueCompletion(c, target, &next);
+    return;
+  }
+  if (completion->kind == MS_CONTROL_RETURN) {
+    msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)completion->valueSlot, 0, 1);
+    msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
+    return;
+  }
+  MS_ASSERT(completion->loopIndex >= 0 && completion->loopIndex < c->fn->loopDepth);
+  struct MsLoopContext* loop = &c->fn->loops[completion->loopIndex];
+  msCompilerEmitCloseSlots(c, completion);
+  if (completion->kind == MS_CONTROL_BREAK) {
+    int jump = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    msCompilerPatchListAppend(c, &loop->breaks, jump);
+  } else if (loop->continueIsHead) {
+    msCompilerEmitBackEdge(c, loop->loopHead);
+  } else {
+    int jump = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    msCompilerPatchListAppend(c, &loop->continues, jump);
+  }
+}
+
+static void msCompilerCompileCompletions(struct MsCompiler* c, struct MsTryContext* context,
+    int baseDepth) {
+  struct MsControlCompletion* completion = context->completions;
+  context->completions = NULL;
+  while (completion != NULL) {
+    struct MsControlCompletion* next = completion->next;
+    msCompilerPatchToCurrent(c, completion->jumpPc, baseDepth);
+    msCompilerCompileFinallyCopy(c, context);
+    msCompilerContinueCompletion(c, context, completion);
+    msFree(completion);
+    completion = next;
+  }
+}
+
+static void msCompilerCompileExceptBody(struct MsCompiler* c, const struct MsAst* clause, int excSlot) {
+  int oldDepth = c->fn->scope.scopeDepth;
+  msCompilerPushScope(c);
+  if (c->fn->scope.scopeDepth == oldDepth) {
+    return;
+  }
+  if (clause->as.exceptClause.name != NULL) {
+    struct MsString* name = msCompilerNameFromSlice(c, clause->as.exceptClause.name,
+        clause->as.exceptClause.nameLen);
+    if (name != NULL) {
+      int slot = msCompilerDeclareLocal(c, name);
+      if (slot >= 0) {
+        msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)excSlot, 0, 1);
+        msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)slot, 0, -1);
+      }
+    }
+  }
+  const struct MsAst* body = clause->as.exceptClause.body;
+  for (size_t i = 0; i < body->as.block.count && c->sticky == MS_OK; ++i) {
+    msCompilerCompileStmt(c, body->as.block.items[i]);
+  }
+  msCompilerPopScope(c);
+}
+
+static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node) {
+  int baseDepth = c->fn->stackDepth;
+  bool hasExcepts = node->as.tryStmt.excepts.count > 0;
+  bool hasFinally = node->as.tryStmt.finallyBlock != NULL;
+  int excSlot = hasExcepts ? msCompilerAllocHiddenLocal(c) : -1;
+  int pendingSlot = hasFinally ? msCompilerAllocHiddenLocal(c) : -1;
+  int typeSlot = hasExcepts ? msCompilerAllocHiddenLocal(c) : -1;
+  int returnSlot = hasFinally ? msCompilerAllocHiddenLocal(c) : -1;
+  if ((hasExcepts && (excSlot < 0 || typeSlot < 0))
+      || (hasFinally && (pendingSlot < 0 || returnSlot < 0))) {
+    return;
+  }
+  struct MsTryContext context = {
+    .parent = c->fn->tryContext,
+    .finallyBlock = node->as.tryStmt.finallyBlock,
+    .returnSlot = returnSlot,
+  };
+  c->fn->tryContext = &context;
+  struct MsJumpPatchList exits = {0};
+  int tryStart = msCompilerCurrentPc(c);
+  msCompilerCompileStmt(c, node->as.tryStmt.body);
+  int tryEnd = msCompilerCurrentPc(c);
+  if (context.finallyBlock != NULL) {
+    msCompilerCompileFinallyCopy(c, &context);
+  }
+  int normalExit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+  msCompilerPatchListAppend(c, &exits, normalExit);
+
+  int finallyPc = context.finallyBlock != NULL ? msCompilerCurrentPc(c) : -1;
+  if (context.finallyBlock != NULL) {
+    msCompilerCompileFinallyCopy(c, &context);
+    msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)pendingSlot, 0, 0);
+  }
+
+  int handlerPc = hasExcepts ? msCompilerCurrentPc(c) : -1;
+  for (size_t clauseIndex = 0; clauseIndex < node->as.tryStmt.excepts.count && c->sticky == MS_OK;
+      ++clauseIndex) {
+    int clauseStart = msCompilerCurrentPc(c);
+    const struct MsAst* clause = node->as.tryStmt.excepts.items[clauseIndex];
+    const struct MsAstList* types = &clause->as.exceptClause.typeExprs;
+    size_t typeCount = types->count;
+    if (clause->as.exceptClause.typeExpr != NULL || typeCount == 0) {
+      typeCount = 1;
+    }
+    struct MsJumpPatchList matched = {0};
+    int nextClause = -1;
+    for (size_t typeIndex = 0; typeIndex < typeCount && c->sticky == MS_OK; ++typeIndex) {
+      if (clause->as.exceptClause.typeExpr == NULL && types->count == 0) {
+        msCompilerEmitConstObject(c,
+            (struct MsObject*)msExceptionTypeOf(c->state, MS_EXC_EXCEPTION));
+      } else {
+        const struct MsAst* typeExpr = types->count > 0
+            ? types->items[typeIndex]
+            : clause->as.exceptClause.typeExpr;
+        msCompilerCompileExpr(c, typeExpr);
+      }
+      msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)typeSlot, 0, -1);
+      msCompilerEmitABC(c, MS_OP_EXCEPTION_MATCH, (uint8_t)excSlot, (uint16_t)typeSlot, 1);
+      if (typeIndex + 1 < typeCount) {
+        int nextType = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP_IF_FALSE);
+        int match = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+        msCompilerPatchListAppend(c, &matched, match);
+        msCompilerPatchToCurrent(c, nextType, baseDepth);
+      } else {
+        nextClause = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP_IF_FALSE);
+      }
+    }
+    for (int i = 0; i < matched.count; ++i) {
+      msCompilerPatchToCurrent(c, matched.pcs[i], baseDepth);
+    }
+    msCompilerPatchListDestroy(&matched);
+    msCompilerCompileExceptBody(c, clause, excSlot);
+    struct MsTryBlock handlerGuard = {
+      .pcStart = (uint32_t)clauseStart,
+      .pcEnd = (uint32_t)msCompilerCurrentPc(c),
+      .handlerPc = MS_PROTO_PC_NONE,
+      .finallyPc = finallyPc >= 0 ? (uint32_t)finallyPc : MS_PROTO_PC_NONE,
+      .excSlot = (uint16_t)excSlot,
+      .pendingSlot = context.finallyBlock != NULL ? (uint16_t)pendingSlot : MS_NO_SLOT,
+    };
+    if (msProtoAddTryBlockEntry(&c->fn->builder, &handlerGuard) != MS_OK) {
+      msCompilerSyncBuilder(c);
+    }
+    if (context.finallyBlock != NULL) {
+      msCompilerCompileFinallyCopy(c, &context);
+    }
+    int exit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    msCompilerPatchListAppend(c, &exits, exit);
+    msCompilerPatchToCurrent(c, nextClause, baseDepth);
+  }
+
+  if (hasExcepts) {
+    if (context.finallyBlock != NULL) {
+      msCompilerEmitABC(c, MS_OP_MOVE, (uint8_t)pendingSlot, (uint16_t)excSlot, 0);
+      msCompilerEmitBackEdge(c, finallyPc);
+    } else {
+      msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)excSlot, 0, 0);
+    }
+  }
+  msCompilerCompileCompletions(c, &context, baseDepth);
+  for (int i = 0; i < exits.count; ++i) {
+    msCompilerPatchToCurrent(c, exits.pcs[i], baseDepth);
+  }
+  msCompilerPatchListDestroy(&exits);
+  struct MsTryBlock entry = {
+    .pcStart = (uint32_t)tryStart,
+    .pcEnd = (uint32_t)tryEnd,
+    .handlerPc = hasExcepts ? (uint32_t)handlerPc : MS_PROTO_PC_NONE,
+    .finallyPc = finallyPc >= 0 ? (uint32_t)finallyPc : MS_PROTO_PC_NONE,
+    .excSlot = hasExcepts ? (uint16_t)excSlot : MS_NO_SLOT,
+    .pendingSlot = context.finallyBlock != NULL ? (uint16_t)pendingSlot : MS_NO_SLOT,
+  };
+  if (msProtoAddTryBlockEntry(&c->fn->builder, &entry) != MS_OK) {
+    msCompilerSyncBuilder(c);
+  }
+  c->fn->tryContext = context.parent;
+  c->fn->stackDepth = baseDepth;
+}
+
+static void msCompilerCompileRaise(struct MsCompiler* c, const struct MsAst* node) {
+  int slot = msCompilerAllocHiddenLocal(c);
+  int causeSlot = msCompilerAllocHiddenLocal(c);
+  if (slot < 0 || causeSlot < 0) {
+    return;
+  }
+  msCompilerCompileExpr(c, node->as.raiseStmt.value);
+  msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)slot, 0, -1);
+  uint16_t encodedCause = 0;
+  if (node->as.raiseStmt.fromValue != NULL && c->sticky == MS_OK) {
+    msCompilerCompileExpr(c, node->as.raiseStmt.fromValue);
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)causeSlot, 0, -1);
+    encodedCause = (uint16_t)causeSlot + 1;
+  }
+  msCompilerEmitABC(c, MS_OP_RAISE, (uint8_t)slot, encodedCause, 0);
+}
+
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
@@ -1853,6 +2152,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
     case MS_AST_FOR:
       msCompilerCompileFor(c, node);
       break;
+    case MS_AST_TRY:
+      msCompilerCompileTry(c, node);
+      break;
     case MS_AST_GLOBAL:
       msCompilerCompileGlobal(c, node);
       break;
@@ -1869,6 +2171,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_RETURN:
       msCompilerCompileReturn(c, node);
+      break;
+    case MS_AST_RAISE:
+      msCompilerCompileRaise(c, node);
       break;
     case MS_AST_FUNC_DECL:
       msCompilerCompileFunction(c, node);
@@ -1937,6 +2242,21 @@ static struct MsFuncCtx* msCompilerPushFunc(struct MsCompiler* c, const struct M
   return fn;
 }
 
+static bool msCompilerHasJumpToEnd(const struct MsFuncCtx* fn) {
+  int codeLen = fn->builder.proto.codeLen;
+  for (int pc = 0; pc < codeLen; ++pc) {
+    uint32_t instruction = fn->builder.proto.code[pc];
+    if (msOpFormatOf(msOpDecodeOp(instruction)) != MS_OPFMT_SAX) {
+      continue;
+    }
+    int64_t target = (int64_t)pc + 1 + msOpDecodeSAx(instruction);
+    if (target == codeLen) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
   struct MsFuncCtx* fn = c->fn;
   struct MsProto* proto = NULL;
@@ -1944,7 +2264,8 @@ static MsResult msCompilerPopFunc(struct MsCompiler* c, struct MsProto** out) {
   if (c->sticky == MS_OK) {
     int codeLen = fn->builder.proto.codeLen;
     if (codeLen == 0
-        || msOpDecodeOp(fn->builder.proto.code[codeLen - 1]) != MS_OP_RETURN) {
+        || msOpDecodeOp(fn->builder.proto.code[codeLen - 1]) != MS_OP_RETURN
+        || msCompilerHasJumpToEnd(fn)) {
       msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
       msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
     }
@@ -2043,13 +2364,15 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
     msCompilerReport(c, node, 312, "more than 255 return values");
     return;
   }
+  struct MsTryContext* finallyTarget = msCompilerFindFinallyFrom(c->fn->tryContext);
+  int valueSlot = finallyTarget != NULL ? finallyTarget->returnSlot : -1;
   if (count == 0) {
     msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
   } else if (count == 1) {
     const struct MsAst* value = node->as.returnStmt.values.items[0];
     if (value->kind == MS_AST_CALL) {
       if (msCompilerEnterNode(c, value)) {
-        msCompilerCompileCall(c, value, true);
+        msCompilerCompileCall(c, value, finallyTarget == NULL);
         --c->nodeDepth;
       }
     } else {
@@ -2060,6 +2383,17 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
       msCompilerCompileExpr(c, node->as.returnStmt.values.items[i]);
     }
     msCompilerEmitABC(c, MS_OP_BUILD_LIST, (uint8_t)count, 0, 1 - (int)count);
+  }
+  if (finallyTarget != NULL) {
+    msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)valueSlot, 0, -1);
+    struct MsControlCompletion completion;
+    memset(&completion, 0, sizeof(completion));
+    completion.kind = MS_CONTROL_RETURN;
+    completion.valueSlot = valueSlot;
+    completion.loopIndex = -1;
+    completion.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+    (void)msCompilerQueueCompletion(c, finallyTarget, &completion);
+    return;
   }
   msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);
 }

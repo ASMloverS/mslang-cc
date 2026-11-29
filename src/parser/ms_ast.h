@@ -124,7 +124,8 @@ struct MsAst {
              struct MsAstList targets; struct MsAst* iterable; struct MsAst* body; } forStmt;
     struct { struct MsAst* cond; struct MsAst* body; } whileStmt;
     struct { struct MsAst* body; struct MsAstList excepts; struct MsAst* finallyBlock; } tryStmt;
-    struct { struct MsAst* typeExpr; const char* name; size_t nameLen; struct MsAst* body; } exceptClause;
+    struct { struct MsAst* typeExpr; struct MsAstList typeExprs;
+             const char* name; size_t nameLen; struct MsAst* body; } exceptClause;
     struct { struct MsAst* context; const char* name; size_t nameLen; struct MsAst* body; } withStmt;
     struct { MsSelectCaseKind caseKind; bool isDecl; struct MsAstList targets;
              struct MsAst* channel; struct MsAst* value; struct MsAst* body; } selectCase;

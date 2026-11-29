@@ -14,14 +14,17 @@
 // The name and source file fields are pointers only.
 struct MsString;
 
-struct MsTryBlock {        // exception table entry (08-vm-internals section 2.1 layout)
+struct MsTryBlock {
   uint32_t pcStart;        // protected range [pcStart, pcEnd)
   uint32_t pcEnd;
   uint32_t handlerPc;      // catch entry; MS_PROTO_PC_NONE if absent
   uint32_t finallyPc;      // finally entry; MS_PROTO_PC_NONE if absent
+  uint16_t excSlot;        // active exception local; MS_NO_SLOT outside handlers
+  uint16_t pendingSlot;    // exception awaiting propagation after finally
 };
 
 #define MS_PROTO_PC_NONE UINT32_MAX
+#define MS_NO_SLOT 0xFFFFu
 
 struct MsLineEntry {       // pc -> line map, sorted by pc, run-encoded
   uint32_t pc;             // first pc of this run
@@ -39,7 +42,7 @@ struct MsProto {
   int paramCount;           // parameter count
   int localCount;           // register window size (first paramCount slots hold args)
   int stackSize;            // max eval stack depth (computed at compile time)
-  struct MsTryBlock* tryBlocks;  // exception table; NULL/0 until exceptions land (v0.2)
+  struct MsTryBlock* tryBlocks;  // exception table; NULL when tryBlocksLen is zero
   int tryBlocksLen;
   struct MsLineEntry* lines;     // pc -> line map
   int linesLen;
@@ -99,9 +102,8 @@ int msProtoAddProto(struct MsProtoBuilder* b, struct MsProto* proto);
 // Returns the child proto at index, or NULL for a bad index/non-proto entry.
 const struct MsProto* msProtoConstProto(const struct MsProto* proto, int index);
 
-// Appends an exception table entry (v0.2 consumers; defined now per spec layout).
-MsResult msProtoAddTryBlock(struct MsProtoBuilder* b, uint32_t pcStart, uint32_t pcEnd,
-    uint32_t handlerPc, uint32_t finallyPc);
+// Appends a complete exception table entry by value.
+MsResult msProtoAddTryBlockEntry(struct MsProtoBuilder* b, const struct MsTryBlock* entry);
 
 // Shrinks all arrays to exact length and hands the proto to *out (caller owns,
 // frees with msProtoFree). Fails with the sticky error if any call failed, or

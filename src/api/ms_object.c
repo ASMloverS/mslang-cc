@@ -224,6 +224,20 @@ double msAsFloat(MsState* L, MsObject* obj) {
 }
 
 const char* msAsCString(MsState* L, MsObject* obj) {
+  if (L != NULL && obj != NULL && msObjectTag(obj) == MS_INTERNAL_TYPE_INSTANCE) {
+    struct MsException* exception = msExceptionFromObject(L, obj);
+    if (exception != NULL) {
+      size_t rootDepth = L->gc.rootCount;
+      if (msGcRootPush(L, obj) != MS_OK) {
+        return NULL;
+      }
+      struct MsObject* text = msExceptionStr(L, exception);
+      while (L->gc.rootCount > rootDepth) {
+        msGcRootPop(L);
+      }
+      return text == NULL ? NULL : msStringData((struct MsString*)text);
+    }
+  }
   if (L == NULL || obj == NULL || msObjectTag(obj) != MS_TYPE_STRING) {
     if (L != NULL) {
       msRaiseTypeError(L, "msAsCString() requires a string");

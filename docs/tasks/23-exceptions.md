@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [09 最小可运行解释器](09-minimal-interpreter.md)、[12 控制流语句](12-control-flow.md) |
+| v0.2 | ✅ | [09 最小可运行解释器](09-minimal-interpreter.md)、[12 控制流语句](12-control-flow.md) |
 
 ## 任务目标
 
@@ -15,7 +15,7 @@
 - **`finally` 语义**：正常结束、`return`/`break`/`continue`、异常传播四条路径都保证执行；`finally` 自身的 `return`/异常覆盖原控制流。
 - **traceback**：抛出时捕获调用栈快照（文件、行号、函数名），顶层未捕获异常打印 `TypeName: message` + traceback 到 stderr 并以非零码退出。
 
-交付物为新增模块 `src/object/ms_exception.{c,h}`，以及对编译器（任务 07）、VM 执行核心（任务 08）的扩展：try 语句代码生成、异常表发射、`MS_OP_RAISE`/`MS_OP_RERAISE`/异常匹配指令的分派与栈展开。完成后，脚本可完整使用 `try/except/finally/raise`，运行时错误（除零、类型错误等）统一以脚本异常形式报告。本任务只交付设计文档；实现与测试代码随实现任务编写。
+交付物为新增模块 `src/object/ms_exception.{c,h}`，以及对编译器（任务 07）、VM 执行核心（任务 08）的扩展：try 语句代码生成、异常表发射、`MS_OP_RAISE`/`MS_OP_RERAISE`/异常匹配指令的分派与栈展开。脚本可完整使用 `try/except/finally/raise`，运行时错误（除零、类型错误等）统一以脚本异常形式报告；实现与验收测试已随本任务完成。
 
 ## 设计依据
 
@@ -275,15 +275,23 @@ CLI / 嵌入边界（任务 09、22 的求值入口）收到 `MS_ERROR_RUNTIME` 
 - `tests/ms/exception/traceback.ms`：捕获异常的 `traceback` 属性为 list、元素含 `file`/`line`/`function` 键；帧序列自内向外、函数名与行号正确。
 - `tests/ms/exception/uncaught_top.ms`：顶层未捕获异常。该用例预期进程以非零码退出且 stderr 含 `ValueError: boom` 与 traceback 行，属驱动级用例：经 CTest 的 `WILL_FAIL`/stderr 匹配挂接（11-project-layout §4 的 ctest 驱动）；`run_tests.py` 若尚无预期失败约定，本任务不为其新增约定，改在任务验收时人工运行该脚本核对输出。
 
+## 实现与验证记录
+
+- 已实现 28 个内建异常类、零成本异常表、单类型/多类型/裸 `except`、四种 `raise` 形式、显式与隐式链化、全部控制流路径的 `finally`、list-of-dict traceback、`SystemExit`、REPL 恢复及既有运行时错误转换。
+- `tests/ms/exception/` 包含 16 个验收夹具，覆盖语言行为、未捕获输出、进程退出码和 REPL 输入。
+- 2026-11-29 在 Windows MSVC 上完成 static Debug、static Release、shared Debug 验证：每种配置均为 18/18 CTests、268/268 脚本通过；异常相关头文件通过 `/W4 /WX` 独立编译探针。
+- 两轮代码评审发现的问题均已修复，并完成无行为变化的简化。构建产物检查与 `git diff --check` 通过。
+- Linux、macOS 与 ASAN 未在本环境验证。
+
 ## 验收标准
 
-- [ ] `src/object/ms_exception.h` / `ms_exception.c` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_EXCEPTION_H_`，头文件自包含；全部代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsException` 不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`）。
-- [ ] 28 个内建异常类按规范 §4 层级预建并注册为全局名，`base` 链正确；`KeyboardInterrupt` 注入、协程存留重抛按本任务声明的范围留给任务 42/43，无越界实现。
-- [ ] 零成本 try：`try` 进入/退出无运行时指令，`MS_OP_SETUP_TRY`/`MS_OP_POP_TRY` 仅作编译期锚点；`MsTryBlock` 含扩展字段且随 `MsProto` 分配释放；嵌套条目内层优先。
-- [ ] `raise` 四种形式、`raise from`（`__cause__`）、隐式 `__context__`、非 `BaseException` 抛 `TypeError` 均符合规范 §2；重抛保留原 traceback。
-- [ ] `except` 按序匹配、子类命中、多类型捕获、`as` 绑定、裸 `except` 排除 `SystemExit`/`KeyboardInterrupt`，符合规范 §1。
-- [ ] `finally` 在正常、控制流出口（`return`/`break`/`continue`）、异常传播路径全部先行执行；finally 内 `return`/raise 覆盖原控制流；嵌套 try 逐层执行，符合规范 §5。
-- [ ] 抛出时捕获调用栈快照（文件/行号/函数名）；`traceback` 属性脚本侧为 list of dict；顶层未捕获打印 `TypeName: message` + 链式 traceback 到 stderr、退出码非零；`SystemExit` 不打印 traceback 并按消息决定退出码。
-- [ ] v0.1 已有运行时错误（除零、类型、名称、`assert`、递归深度）统一改抛对应脚本异常，可被 except 捕获。
-- [ ] `tests/ms/exception/` 下「测试方案」全部清单用例通过；`tests/ms/exception/uncaught_top.ms` 经 CTest 或人工验证退出码与 stderr；构建产物只落在 `build/`。
-- [ ] 无 TBD/TODO 占位；对任务 05/06/07/08/10/14/15/18 的假定接口名在实现时已对齐；与 CPython 的两处差异（无 `__suppress_context__`、重抛不追加新 raise 点）已在本文显式记录。
+- [x] `src/object/ms_exception.h` / `ms_exception.c` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_EXCEPTION_H_`，头文件自包含；全部代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsException` 不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`）。
+- [x] 28 个内建异常类按规范 §4 层级预建并注册为全局名，`base` 链正确；`KeyboardInterrupt` 注入、协程存留重抛按本任务声明的范围留给任务 42/43，无越界实现。
+- [x] 零成本 try：`try` 进入/退出无运行时指令，`MS_OP_SETUP_TRY`/`MS_OP_POP_TRY` 仅作编译期锚点；`MsTryBlock` 含扩展字段且随 `MsProto` 分配释放；嵌套条目内层优先。
+- [x] `raise` 四种形式、`raise from`（`__cause__`）、隐式 `__context__`、非 `BaseException` 抛 `TypeError` 均符合规范 §2；重抛保留原 traceback。
+- [x] `except` 按序匹配、子类命中、多类型捕获、`as` 绑定、裸 `except` 排除 `SystemExit`/`KeyboardInterrupt`，符合规范 §1。
+- [x] `finally` 在正常、控制流出口（`return`/`break`/`continue`）、异常传播路径全部先行执行；finally 内 `return`/raise 覆盖原控制流；嵌套 try 逐层执行，符合规范 §5。
+- [x] 抛出时捕获调用栈快照（文件/行号/函数名）；`traceback` 属性脚本侧为 list of dict；顶层未捕获打印 `TypeName: message` + 链式 traceback 到 stderr、退出码非零；`SystemExit` 不打印 traceback 并按消息决定退出码。
+- [x] v0.1 已有运行时错误（除零、类型、名称、`assert`、递归深度）统一改抛对应脚本异常，可被 except 捕获。
+- [x] `tests/ms/exception/` 下「测试方案」全部清单用例通过；`tests/ms/exception/uncaught_top.ms` 经 CTest 或人工验证退出码与 stderr；构建产物只落在 `build/`。
+- [x] 无 TBD/TODO 占位；对任务 05/06/07/08/10/14/15/18 的假定接口名在实现时已对齐；与 CPython 的两处差异（无 `__suppress_context__`、重抛不追加新 raise 点）已在本文显式记录。

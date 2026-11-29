@@ -33,6 +33,19 @@ static struct MsProto* msTestMakeRawProto(void) {
   return proto;
 }
 
+static MsResult msTestAddTryBlock(struct MsProtoBuilder* b, uint32_t pcStart, uint32_t pcEnd,
+    uint32_t handlerPc, uint32_t finallyPc) {
+  struct MsTryBlock entry = {
+    .pcStart = pcStart,
+    .pcEnd = pcEnd,
+    .handlerPc = handlerPc,
+    .finallyPc = finallyPc,
+    .excSlot = MS_NO_SLOT,
+    .pendingSlot = MS_NO_SLOT,
+  };
+  return msProtoAddTryBlockEntry(b, &entry);
+}
+
 MS_TEST(proto, nestedProtoOwnershipAndLookup) {
   msMemResetStats();
   struct MsProtoBuilder parent;
@@ -613,21 +626,33 @@ MS_TEST(proto, addConstCap65536) {
 }
 
 MS_TEST(proto, addTryBlockFieldsPreserved) {
-  MS_ASSERT_EQ(0xFFFFFFFFu, (long long)MS_PROTO_PC_NONE);   // UINT32_MAX sentinel
+  MS_ASSERT_EQ(0xFFFFFFFFu, (long long)MS_PROTO_PC_NONE);
+  MS_ASSERT_EQ(0xFFFFu, MS_NO_SLOT);
   struct MsProtoBuilder b;
   msProtoBuilderInit(&b);
-  MS_ASSERT_EQ(MS_OK, msProtoAddTryBlock(&b, 0, 10, 5, MS_PROTO_PC_NONE));
-  MS_ASSERT_EQ(MS_OK, msProtoAddTryBlock(&b, 20, 30, MS_PROTO_PC_NONE, 25));
-  MS_ASSERT_EQ(2, b.proto.tryBlocksLen);
-  MS_ASSERT_EQ(0, (long long)b.proto.tryBlocks[0].pcStart);
-  MS_ASSERT_EQ(10, (long long)b.proto.tryBlocks[0].pcEnd);
-  MS_ASSERT_EQ(5, (long long)b.proto.tryBlocks[0].handlerPc);
-  MS_ASSERT_EQ(0xFFFFFFFFu, (long long)b.proto.tryBlocks[0].finallyPc);
-  MS_ASSERT_EQ(20, (long long)b.proto.tryBlocks[1].pcStart);
-  MS_ASSERT_EQ(30, (long long)b.proto.tryBlocks[1].pcEnd);
-  MS_ASSERT_EQ(0xFFFFFFFFu, (long long)b.proto.tryBlocks[1].handlerPc);
-  MS_ASSERT_EQ(25, (long long)b.proto.tryBlocks[1].finallyPc);
-  msProtoBuilderDestroy(&b);
+  MS_ASSERT_EQ(0, msProtoEmitABC(&b, MS_OP_RETURN, 0, 0));
+  struct MsTryBlock entry = {
+    .pcStart = 0,
+    .pcEnd = 1,
+    .handlerPc = 12,
+    .finallyPc = 20,
+    .excSlot = 3,
+    .pendingSlot = 4,
+  };
+  MS_ASSERT_EQ(MS_OK, msProtoAddTryBlockEntry(&b, &entry));
+  struct MsProto* proto = NULL;
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&b, &proto));
+  MS_ASSERT_EQ(1, proto->tryBlocksLen);
+  MS_ASSERT_EQ(0, (long long)proto->tryBlocks[0].pcStart);
+  MS_ASSERT_EQ(1, (long long)proto->tryBlocks[0].pcEnd);
+  MS_ASSERT_EQ(12, (long long)proto->tryBlocks[0].handlerPc);
+  MS_ASSERT_EQ(20, (long long)proto->tryBlocks[0].finallyPc);
+  MS_ASSERT_EQ(3, proto->tryBlocks[0].excSlot);
+  MS_ASSERT_EQ(4, proto->tryBlocks[0].pendingSlot);
+  char buf[4096];
+  msTestDumpProto(proto, buf, sizeof(buf));
+  MS_ASSERT_TRUE(strstr(buf, "[0, 1) handler=12 finally=20 exc=3 pending=4\n") != NULL);
+  msProtoFree(proto);
 }
 
 MS_TEST(proto, addConstGrowthAndDedupAfterRegrow) {
@@ -680,11 +705,11 @@ MS_TEST(proto, addConstAndTryBlockOomSticky) {
   msProtoBuilderInit(&b);
   msMemSetFailAfter(0);   // the tryBlocks grow fails
   MS_ASSERT_EQ(MS_ERROR_OOM,
-      msProtoAddTryBlock(&b, 0, 1, MS_PROTO_PC_NONE, MS_PROTO_PC_NONE));
+      msTestAddTryBlock(&b, 0, 1, MS_PROTO_PC_NONE, MS_PROTO_PC_NONE));
   MS_ASSERT_EQ(MS_ERROR_OOM, b.error);
   msMemSetFailAfter(-1);
   MS_ASSERT_EQ(MS_ERROR_OOM,
-      msProtoAddTryBlock(&b, 0, 1, MS_PROTO_PC_NONE, MS_PROTO_PC_NONE));
+      msTestAddTryBlock(&b, 0, 1, MS_PROTO_PC_NONE, MS_PROTO_PC_NONE));
   msProtoBuilderDestroy(&b);
   msHeapDestroy(heap);
   msGcDestroy(&L.gc);
@@ -818,7 +843,7 @@ MS_TEST(proto, dumpGolden) {
   MS_ASSERT_EQ(2, msProtoEmitABC(&b, MS_OP_NOP, 0, 0));
   MS_ASSERT_EQ(3, msProtoEmitABC(&b, MS_OP_RETURN, 0, 0));
   MS_ASSERT_EQ(MS_OK, msProtoPatchSAx(&b, jumpPc, 1));   // target = 1 + 1 + 1 = 3
-  MS_ASSERT_EQ(MS_OK, msProtoAddTryBlock(&b, 0, 2, MS_PROTO_PC_NONE, 3));
+  MS_ASSERT_EQ(MS_OK, msTestAddTryBlock(&b, 0, 2, MS_PROTO_PC_NONE, 3));
   // Metadata fields are written directly by the compiler before build.
   b.proto.paramCount = 2;
   b.proto.localCount = 4;
@@ -842,7 +867,7 @@ MS_TEST(proto, dumpGolden) {
       "consts[1]:\n"
       "#k0\n"
       "tryBlocks[1]:\n"
-      "[0, 2) handler=- finally=3\n"
+      "[0, 2) handler=- finally=3 exc=- pending=-\n"
       "lines[2]:\n"
       "pc=0 line=1\n"
       "pc=1 line=3\n";
@@ -874,7 +899,7 @@ MS_TEST(proto, buildFreeNoLeaks) {
   msProtoEmitABC(&b, MS_OP_LOAD_CONST, 0, 0);
   msProtoSetLine(&b, 2);
   msProtoEmitABC(&b, MS_OP_RETURN, 0, 0);
-  msProtoAddTryBlock(&b, 0, 1, 1, MS_PROTO_PC_NONE);
+  msTestAddTryBlock(&b, 0, 1, 1, MS_PROTO_PC_NONE);
   struct MsProto* proto = NULL;
   MS_ASSERT_EQ(MS_OK, msProtoBuild(&b, &proto));
   msProtoFree(proto);

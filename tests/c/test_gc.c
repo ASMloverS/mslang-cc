@@ -9,11 +9,14 @@
 #include "ms_test.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
+#include "object/ms_exception.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
+
+MS_API const char* msAsCString(MsState* L, MsObject* obj);
 
 static struct MsObject* msTestGcCFunction(MsState* L, int64_t argc, struct MsObject** argv) {
   MS_UNUSED(argc);
@@ -826,6 +829,62 @@ MS_TEST(gc, compilationProtectsConstantsUnderPressure) {
   msCloseState(L);
 }
 
+MS_TEST(gc, exceptionCyclesAndTracebackAreTraversed) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsClass* type = msExceptionTypeOf(L, MS_EXC_RUNTIME_ERROR);
+  struct MsObject* firstObject = msExceptionNew(L, type, msHeapNil(&L->heap));
+  struct MsObject* secondObject = msExceptionNew(L, type, msHeapNil(&L->heap));
+  MS_ASSERT_TRUE(firstObject != NULL && secondObject != NULL);
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, firstObject));
+  struct MsException* first = (struct MsException*)firstObject;
+  struct MsException* second = (struct MsException*)secondObject;
+  first->context = secondObject;
+  second->context = firstObject;
+  second->message = (struct MsObject*)msStringFromCStr(&L->heap, "kept");
+  first->traceback = msNewList(L, 1);
+  MS_ASSERT_TRUE(second->message != NULL && first->traceback != NULL);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)first->traceback, secondObject));
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_TRUE(msExceptionFromObject(L, first->context) == second);
+  MS_ASSERT_TRUE(msExceptionFromObject(L, second->context) == first);
+  MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(second->message));
+  MS_ASSERT_EQ(1, msListLen((struct MsList*)first->traceback));
+  struct MsGcStats before;
+  msGcGetStats(L, &before);
+  msGcRootPop(L);
+  first = NULL;
+  second = NULL;
+  firstObject = NULL;
+  secondObject = NULL;
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  struct MsGcStats after;
+  msGcGetStats(L, &after);
+  MS_ASSERT_TRUE(after.objectCount < before.objectCount);
+  msCloseState(L);
+}
+
+MS_TEST(gc, errorGetFormattingRootsException) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalStringAs(L, "raise ValueError(\"rooted\")\n", "rooted.ms"));
+  MsObject* error = msErrorGet(L);
+  MS_ASSERT_TRUE(error != NULL);
+  L->gc.thresholdBytes = 0;
+  const char* message = msAsCString(L, error);
+  MS_ASSERT_TRUE(message != NULL);
+  if (message != NULL) {
+    MS_ASSERT_EQ(0, strcmp(message, "ValueError: rooted"));
+  }
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
   {"gc.stateConfigurationThresholds", testgcstateConfigurationThresholds},
@@ -851,6 +910,8 @@ static const MsTestCase msTestCases[] = {
   {"gc.containerGrowthAccountsAuxiliaryBytes", testgccontainerGrowthAccountsAuxiliaryBytes},
   {"gc.functionsSurviveAcrossEvaluations", testgcfunctionsSurviveAcrossEvaluations},
   {"gc.compilationProtectsConstantsUnderPressure", testgccompilationProtectsConstantsUnderPressure},
+  {"gc.exceptionCyclesAndTracebackAreTraversed", testgcexceptionCyclesAndTracebackAreTraversed},
+  {"gc.errorGetFormattingRootsException", testgcerrorGetFormattingRootsException},
 };
 
 MS_TEST_MAIN(msTestCases)

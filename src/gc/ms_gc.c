@@ -159,6 +159,9 @@ MsResult msGcMarkRoots(MsState* L) {
   if (result == MS_OK) {
     result = msGcMarkObject(&L->gc, L->cTypes);
   }
+  for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->exceptionTypes); ++i) {
+    result = msGcMarkObject(&L->gc, (struct MsObject*)L->exceptionTypes[i]);
+  }
   for (int i = 0; result == MS_OK && i < MS_TYPE_COUNT; ++i) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)&L->heap.types[i]);
     if (result == MS_OK) {

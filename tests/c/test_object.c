@@ -10,6 +10,7 @@
 #include "ms_test.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
+#include "object/ms_exception.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
@@ -1504,6 +1505,38 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, exceptionHierarchyAndExtendedLayout) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsClass* valueError = msExceptionTypeOf(L, MS_EXC_VALUE_ERROR);
+  struct MsClass* exception = msExceptionTypeOf(L, MS_EXC_EXCEPTION);
+  struct MsClass* base = msExceptionTypeOf(L, MS_EXC_BASE_EXCEPTION);
+  MS_ASSERT_TRUE(valueError != NULL && exception != NULL && base != NULL);
+  MS_ASSERT_TRUE(msExceptionClassIsA(valueError, exception));
+  MS_ASSERT_TRUE(msExceptionClassIsA(valueError, base));
+  MS_ASSERT_TRUE(!msExceptionClassIsA(exception, valueError));
+  struct MsObject* object = msExceptionNew(L, valueError, msHeapNil(&L->heap));
+  MS_ASSERT_TRUE(object != NULL);
+  MS_ASSERT_TRUE(msExceptionFromObject(L, object) == (struct MsException*)object);
+  MS_ASSERT_EQ(MS_TYPE_INSTANCE, msObjectTag(object));
+  MS_ASSERT_TRUE(msExceptionIsA(L, object, exception));
+  MS_ASSERT_TRUE(msExceptionFromObject(L, msHeapNil(&L->heap)) == NULL);
+
+  struct MsObject* ordinaryClass = msNewClass(L, msStringFromCStr(&L->heap, "Ordinary"));
+  struct MsObject* ordinary = msNewInstance(L, (struct MsClass*)ordinaryClass);
+  MS_ASSERT_TRUE(ordinary != NULL);
+  MS_ASSERT_TRUE(msExceptionFromObject(L, ordinary) == NULL);
+  MS_ASSERT_TRUE(!msExceptionIsA(L, ordinary, base));
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 static const MsTestCase msTestCases[] = {
   {"object.typeTagCountIs20", testobjecttypeTagCountIs20},
   {"object.typeTagNamesCompleteDistinctOrdered", testobjecttypeTagNamesCompleteDistinctOrdered},
@@ -1546,6 +1579,7 @@ static const MsTestCase msTestCases[] = {
   {"object.unhashableKeysSetErrors", testobjectunhashableKeysSetErrors},
   {"object.publicContainerApi", testobjectpublicContainerApi},
   {"object.classNameTableGrowthDeleteAndIdentityHash", testobjectclassNameTableGrowthDeleteAndIdentityHash},
+  {"object.exceptionHierarchyAndExtendedLayout", testobjectexceptionHierarchyAndExtendedLayout},
 };
 
 MS_TEST_MAIN(msTestCases)

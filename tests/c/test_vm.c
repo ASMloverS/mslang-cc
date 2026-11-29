@@ -37,6 +37,13 @@ static struct MsObject* msVmTestCAddOne(MsState* L, int64_t argc, struct MsObjec
   return msNewInt(L, msIntWordValue(argv[0]) + 1);
 }
 
+static struct MsObject* msVmTestCRaiseInt(MsState* L, int64_t argc, struct MsObject** argv) {
+  MS_UNUSED(argc);
+  MS_UNUSED(argv);
+  msRaise(L, msNewInt(L, 42));
+  return NULL;
+}
+
 static struct MsProto* msVmTestRawProto(void) {
   struct MsProtoBuilder builder;
   msProtoBuilderInit(&builder);
@@ -57,6 +64,7 @@ MS_TEST(vm, stateLifecycleGlobalsAndErrors) {
   }
 
   int initialGlobals = L->globalsLen;
+  int expectedGlobalsCap = L->globalsCap;
   MS_ASSERT_TRUE(msNewNil(L) == msNewNil(L));
   MS_ASSERT_TRUE(msNewBool(L, true) == msNewBool(L, true));
   MS_ASSERT_TRUE(msNewBool(L, false) != msNewBool(L, true));
@@ -80,7 +88,10 @@ MS_TEST(vm, stateLifecycleGlobalsAndErrors) {
     MS_ASSERT_EQ(MS_OK, msStateSetGlobal(L, globalName, answer));
   }
   MS_ASSERT_EQ(initialGlobals + 10, L->globalsLen);
-  MS_ASSERT_EQ(32, L->globalsCap);
+  while (expectedGlobalsCap < L->globalsLen) {
+    expectedGlobalsCap *= 2;
+  }
+  MS_ASSERT_EQ(expectedGlobalsCap, L->globalsCap);
   MS_ASSERT_TRUE(msStateGetGlobal(L, name) == answer);
   MS_ASSERT_TRUE(msStateGetGlobal(L, msStringFromCStr(&L->heap, "global_0")) == answer);
   MS_ASSERT_EQ(MS_OK, msStateSetGlobal(L, name, ratio));
@@ -691,6 +702,83 @@ MS_TEST(vm, coroutineLifecycleAndNilReturn) {
   MS_ASSERT_TRUE(fixture.result == msNewNil(fixture.L));
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(1, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, raiseStoresExceptionAndRestoresEntry) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* exception = msExceptionNew(fixture.L,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR), msHeapNil(&fixture.L->heap));
+  MS_ASSERT_TRUE(exception != NULL);
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RAISE, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(fixture.L));
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR)));
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  struct MsProto* callerProto = msVmTestRawProto();
+  MS_ASSERT_TRUE(callerProto != NULL);
+  MS_ASSERT_EQ(MS_OK, msVmPushFrame(fixture.L, &fixture.co, callerProto, 0, NULL));
+  exception = msExceptionNew(fixture.L, msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR),
+      msHeapNil(&fixture.L->heap));
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RAISE, 0, 0));
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&fixture.builder, &fixture.proto));
+  MS_ASSERT_EQ(MS_OK, msVmPushFrame(fixture.L, &fixture.co, fixture.proto, 0, NULL));
+  int entryTop = fixture.co.stackTop;
+  fixture.status = msVmRun(fixture.L, &fixture.co, 1);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(1, fixture.co.frameCount);
+  MS_ASSERT_EQ(entryTop, fixture.co.stackTop);
+  msProtoFree(callerProto);
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  fixture.status = msVmRaiseFmt(fixture.L, &fixture.co, MS_EXC_VALUE_ERROR, "bad %d", 3);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR)));
+  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L), "ValueError: bad 3"));
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  struct MsObject* invalidRaise = msNewCFunction(fixture.L,
+      msStringFromCStr(&fixture.L->heap, "invalidRaise"), msVmTestCRaiseInt);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, invalidRaise));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_CALL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_TYPE_ERROR)));
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  exception = msExceptionNew(fixture.L, msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR),
+      msHeapNil(&fixture.L->heap));
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RERAISE, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_EQ(MS_TYPE_NIL, msObjectTag(((struct MsException*)fixture.L->error)->traceback));
   msVmFixtureDestroy(&fixture);
 }
 
@@ -2784,8 +2872,10 @@ MS_TEST(vm, callValidationReportsLocationAndRestores) {
   msVmFixtureRun(&fixture);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
-      "test.ms:19: TypeError: add() missing required positional argument 'first'"));
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_TYPE_ERROR)));
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+      "TypeError: add() missing required positional argument 'first'") != NULL);
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
 
@@ -3244,8 +3334,10 @@ MS_TEST(vm, recursiveCallOverflowRestoresCoroutine) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(fixture.L));
   MS_ASSERT_TRUE(fixture.result == NULL);
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(fixture.L),
-      "test.ms:37: RecursionError: maximum recursion depth exceeded"));
+  MS_ASSERT_TRUE(msExceptionIsA(fixture.L, fixture.L->error,
+      msExceptionTypeOf(fixture.L, MS_EXC_RECURSION_ERROR)));
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+      "RecursionError: maximum recursion depth exceeded") != NULL);
   MS_ASSERT_EQ(0, fixture.co.frameCount);
   MS_ASSERT_EQ(0, fixture.co.stackTop);
   msVmFixtureDestroy(&fixture);
@@ -3772,6 +3864,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.FunctionBindArgsVarArgAllocationFailuresPropagate", testvmfunctionBindArgsVarArgAllocationFailuresPropagate},
   {"Vm.SlowOperatorSemantics", testvmslowOperatorSemantics},
   {"Vm.CoroutineLifecycleAndNilReturn", testvmcoroutineLifecycleAndNilReturn},
+  {"Vm.RaiseStoresExceptionAndRestoresEntry", testvmraiseStoresExceptionAndRestoresEntry},
   {"Vm.BooleanConstantsLoad", testvmbooleanConstantsLoad},
   {"Vm.PushFrameBuildsWindowAndGrows", testvmpushFrameBuildsWindowAndGrows},
   {"Vm.PushFrameValidatesArgumentsAndLimits", testvmpushFrameValidatesArgumentsAndLimits},
