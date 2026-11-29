@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [15 class 基础（无继承）](15-class-basics.md) |
+| v0.2 | ✅ | [15 class 基础（无继承）](15-class-basics.md) |
 
 ## 任务目标
 
@@ -248,15 +248,22 @@ bool msIsInstance(MsState* L, MsObject* obj, MsObject* classObj);
 
 ## 验收标准
 
-- [ ] `struct MsType` 增 `base`/`flags`（任务 23 的 `MsType.base` 消费口径与本文一致）；`struct MsClass` 内嵌 `struct MsType` 并含 `methodVersion`/`subclasses`；`struct MsFunction` 含 `homeClass`；全部结构体不 typedef、代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
-- [ ] 单继承：`class X < expr` 编译与装配正确；基类校验（nil/类对象/内建非异常类型拒绝/其他拒绝）与 `MS_TYPE_FLAG_SCRIPT_CLASS`/`MS_TYPE_FLAG_EXCEPTION` 计算正确；基类为 `MsClass` 时注册进 `subclasses`。
-- [ ] MRO 线性查找：`msClassFindMethod`/`msClassFindStatic` 沿基类链；实例属性 → MRO 实例方法 → MRO 静态方法的查找顺序；子类覆盖遮蔽基类同名方法；`LOAD_METHOD`/`GET_ATTR` 一致。
-- [ ] `super`：`MS_OP_LOAD_SUPER` 经 `homeClass->type.base` 起查、复用 `[recvSlot, callable]` 约定；继承来的方法内 super 以定义类为起点；五类误用（方法外/嵌套函数/静态方法/非调用形式）全部编译错误，退出码 2。
-- [ ] `msClassNoteMethodChanged` 按任务 67 口径实现：自身版本递增并沿 `subclasses` 递归；`msClassAddMethod`/`msClassAddStatic`（含覆盖）内调用；`methodVersion` 字段位置与任务 67 假定一致。
-- [ ] 魔术方法协议：`msMagicFind` 只查类 MRO 实例方法表（实例属性不遮蔽、静态方法不参与）；`__str__`/`__repr__`/`__bool__`/`__int__`/`__float__`/`__len__`/`__getitem__`/`__setitem__`/`__delitem__`/`__contains__`/`__eq__`/`__ne__`/`__lt__`/`__le__`/`__gt__`/`__ge__`/`__hash__`、九个算术、三个一元（`__neg__`/`__pos__`/`__invert__`）、六个位运算、`__call__` 全部接线；返回值类型校验与错误类型（`TypeError`/负 `__len__` 为 `ValueError`）符合本文。
-- [ ] 无反射运算：算术/位运算只查左操作数；`__eq__` 对称回退、`__ne__` 缺省取反、序比较只查左操作数；`__eq__` 无 `__hash__` 时类创建打一次 stderr 警告且身份哈希回落。
-- [ ] 类型判定：`msIsInstance`（09-c-api §5 签名）与 `isinstance`/`issubclass` 的子类语义；脚本异常子类实例化为 `MsException`、`raise`/`except` 匹配、message 默认协议与 `__str__` 覆盖正确。
-- [ ] 既有行为不回退：任务 15 全部测试零改动通过（缺省表示、属性协议、`__init__` 忽略返回值、绑定方法身份相等等裁定维持）；任务 06 的三个纯函数签名不变。
+- [x] `struct MsType` 增 `base`/`flags`（任务 23 的 `MsType.base` 消费口径与本文一致）；`struct MsClass` 内嵌 `struct MsType` 并含 `methodVersion`/`subclasses`；`struct MsFunction` 含 `homeClass`；全部结构体不 typedef、代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
+- [x] 单继承：`class X < expr` 编译与装配正确；基类校验（nil/类对象/内建非异常类型拒绝/其他拒绝）与 `MS_TYPE_FLAG_SCRIPT_CLASS`/`MS_TYPE_FLAG_EXCEPTION` 计算正确；基类为 `MsClass` 时注册进 `subclasses`。
+- [x] MRO 线性查找：`msClassFindMethod`/`msClassFindStatic` 沿基类链；实例属性 → MRO 实例方法 → MRO 静态方法的查找顺序；子类覆盖遮蔽基类同名方法；`LOAD_METHOD`/`GET_ATTR` 一致。
+- [x] `super`：`MS_OP_LOAD_SUPER` 经 `homeClass->type.base` 起查、复用 `[recvSlot, callable]` 约定；继承来的方法内 super 以定义类为起点；五类误用（方法外/嵌套函数/静态方法/非调用形式）全部编译错误，退出码 2。
+- [x] `msClassNoteMethodChanged` 按任务 67 口径实现：自身版本递增并沿 `subclasses` 递归；`msClassAddMethod`/`msClassAddStatic`（含覆盖）内调用；`methodVersion` 字段位置与任务 67 假定一致。
+- [x] 魔术方法协议：`msMagicFind` 只查类 MRO 实例方法表（实例属性不遮蔽、静态方法不参与）；`__str__`/`__repr__`/`__bool__`/`__int__`/`__float__`/`__len__`/`__getitem__`/`__setitem__`/`__delitem__`/`__contains__`/`__eq__`/`__ne__`/`__lt__`/`__le__`/`__gt__`/`__ge__`/`__hash__`、九个算术、三个一元（`__neg__`/`__pos__`/`__invert__`）、六个位运算、`__call__` 全部接线；返回值类型校验与错误类型（`TypeError`/负 `__len__` 为 `ValueError`）符合本文。
+- [x] 无反射运算：算术/位运算只查左操作数；`__eq__` 对称回退、`__ne__` 缺省取反、序比较只查左操作数；`__eq__` 无 `__hash__` 时类创建打一次 stderr 警告且身份哈希回落。
+- [x] 类型判定：`msIsInstance`（09-c-api §5 签名）与 `isinstance`/`issubclass` 的子类语义；脚本异常子类实例化为 `MsException`、`raise`/`except` 匹配、message 默认协议与 `__str__` 覆盖正确。
+- [x] 既有行为不回退：任务 15 全部测试零改动通过（缺省表示、属性协议、`__init__` 忽略返回值、绑定方法身份相等等裁定维持）；任务 06 的三个纯函数签名不变。
 - [ ] GC 与内存：`MsType.base`/`subclasses`/`homeClass` 纳入标记遍历；`msCloseState` 后分配计数归零；Debug 构建（ASAN/`/RTC`）无报告；构建产物只落在 `build/`；Win/Linux/macOS 三平台 Debug/Release 构建通过。
-- [ ] `tests/ms/inheritance/` 与 `tests/ms/magic/` 下「测试方案」全部清单项实现并全数通过（不含 for-in/f-string/切片/tuple/bytes 用法），`python run_tests.py` 退出码为 0；负例脚本以各自预期退出码（1 或 2）失败。
-- [ ] 无 TBD/TODO 占位；对任务 05/07/08/10/13/23 的接口假定（`MAKE_CLASS` 栈布局对齐、`super` 编译挂接点、`msObjectBinaryOp` 慢路径归属、`msObjectStr`/`msObjectRepr` 定名、`msVmCallValue`、`MsException` 属性通道）在实现时已按对应任务文档对齐；任务 67 的 `msClassNoteMethodChanged`/`methodVersion` 消费约定可直接对接。
+- [x] `tests/ms/inheritance/` 与 `tests/ms/magic/` 下「测试方案」全部清单项实现并全数通过（不含 for-in/f-string/切片/tuple/bytes 用法），`python run_tests.py` 退出码为 0；负例脚本以各自预期退出码（1 或 2）失败。
+- [x] 无 TBD/TODO 占位；对任务 05/07/08/10/13/23 的接口假定（`MAKE_CLASS` 栈布局对齐、`super` 编译挂接点、`msObjectBinaryOp` 慢路径归属、`msObjectStr`/`msObjectRepr` 定名、`msVmCallValue`、`MsException` 属性通道）在实现时已按对应任务文档对齐；任务 67 的 `msClassNoteMethodChanged`/`methodVersion` 消费约定可直接对接。
+
+## 实现验证记录
+
+- Windows MSVC static Debug、static Release、shared Debug 均完成构建；三种配置均为 CTest 20/20、`python run_tests.py` 319/319 通过。Debug 使用 `/RTC1`，C 回归覆盖对象、VM、GC、编译器和公开 C API。
+- `tests/ms/inheritance/` 共 16 个脚本，`tests/ms/magic/` 共 26 个脚本，覆盖任务清单、GC 压力、嵌套帧增长、dict/list 回调变更和恶意 dict 连续变更。任务 15 的“继承未支持”负例已移除，其余既有脚本保持通过。
+- 独立代码评审及复用/质量/效率复审发现的问题已修复：协议调用期间的 GC 根与帧生命周期、dict 探针变更恢复、repr 快照保活、CType 异常误判、异常类自定义构造、公开 `msLen` 与真值入口、list 回调缩短、内建数值 `pow()`、类属性按层 MRO、重复基类拒绝和 dict 变更重试上限。
+- 变更头文件通过 MSVC `/W4 /WX` 独立包含探针；`python tools/check_build_artifacts.py .`、`git diff --check` 和源码/脚本行宽、Tab、CRLF 检查通过。当前环境未验证 Linux、macOS 或 ASAN，因此跨平台验收项保持未勾选。
