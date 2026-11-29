@@ -588,7 +588,18 @@ static struct MsObject* msBuiltinIsInstance(MsState* L, int64_t argc, struct MsO
   const struct MsObject* actualType = msObjectTag(argv[0]) == MS_TYPE_INSTANCE
       ? (const struct MsObject*)((struct MsInstance*)argv[0])->klass
       : (const struct MsObject*)argv[0]->header.type;
-  return msNewBool(L, actualType == argv[1]);
+  return msNewBool(L, msClassIsSubclass(actualType, argv[1]));
+}
+
+static struct MsObject* msBuiltinIsSubclass(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "issubclass", argc, 2, 2)) {
+    return NULL;
+  }
+  if (msObjectTag(argv[0]) != MS_TYPE_CLASS || msObjectTag(argv[1]) != MS_TYPE_CLASS) {
+    msRaiseTypeError(L, "issubclass() arguments must be classes");
+    return NULL;
+  }
+  return msNewBool(L, msClassIsSubclass(argv[0], argv[1]));
 }
 
 static struct MsString* msBuiltinAttrName(MsState* L, struct MsObject* value) {
@@ -903,6 +914,7 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"dir", msBuiltinDir},
   {"type", msBuiltinType},
   {"isinstance", msBuiltinIsInstance},
+  {"issubclass", msBuiltinIsSubclass},
   {"hasattr", msBuiltinHasAttr},
   {"getattr", msBuiltinGetAttr},
   {"setattr", msBuiltinSetAttr},

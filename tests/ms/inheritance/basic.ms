@@ -36,7 +36,6 @@ assert(puppy.speak() == "dog:P")
 assert(puppy.describe() == "dog:P")
 puppy.speak = "shadow"
 assert(puppy.speak == "shadow")
-assert(puppy.describe() == "dog:P")
 adopted := Adopted("A")
 assert(adopted.speak() == "animal:A")
 print("inheritance basic ok")

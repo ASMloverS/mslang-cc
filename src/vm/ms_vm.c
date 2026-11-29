@@ -1943,6 +1943,32 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         co->stack[co->stackTop++] = callable;
         break;
       }
+      case MS_OP_LOAD_SUPER: {
+        struct MsObject* nameObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (nameObject == NULL) {
+          break;
+        }
+        if (msObjectTag(nameObject) != MS_TYPE_STRING || !msVmCanPop(co, frame)
+            || !msVmCanPush(co, frame, windowEnd)) {
+          result = msVmErrorAt(L, frame, "invalid super load");
+          break;
+        }
+        struct MsFunction* function = frame->function;
+        struct MsType* base = function == NULL || function->homeClass == NULL
+            ? NULL : function->homeClass->type.base;
+        struct MsObject* callable = NULL;
+        if (base != NULL && (base->flags & MS_TYPE_FLAG_SCRIPT_CLASS) != 0) {
+          callable = msClassFindMethod((struct MsClass*)base, (struct MsString*)nameObject);
+        }
+        if (callable == NULL) {
+          msRaiseRuntimeError(L, "AttributeError: super method '%s' is not defined",
+              msStringData((struct MsString*)nameObject));
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stack[co->stackTop++] = callable;
+        break;
+      }
       case MS_OP_GET_ATTR:
       case MS_OP_SET_ATTR:
       case MS_OP_DEL_ATTR: {
@@ -2003,14 +2029,14 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         int64_t staticCount = msIntWordValue(co->stack[co->stackTop - 1]);
-        int64_t availablePairs = (int64_t)(co->stackTop - evaluationBase - 1) / 2;
+        int64_t availablePairs = (int64_t)(co->stackTop - evaluationBase - 2) / 2;
         if (staticCount < 0 || staticCount > availablePairs
             || (int64_t)methodCount > availablePairs - staticCount) {
           result = msVmErrorAt(L, frame, "invalid class stack");
           break;
         }
         int64_t pairCount = (int64_t)methodCount + staticCount;
-        int base = co->stackTop - (int)(2 * pairCount + 1);
+        int base = co->stackTop - (int)(2 * pairCount + 2);
         result = msVmEnsureStack(L, co, co->stackTop + 1);
         if (result != MS_OK) {
           break;
@@ -2021,14 +2047,30 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         co->stack[co->stackTop++] = klass;
-        int staticBase = base + 2 * methodCount;
+        struct MsObject* baseObject = co->stack[base];
+        if (msObjectTag(baseObject) != MS_TYPE_NIL) {
+          if (msObjectTag(baseObject) != MS_TYPE_CLASS) {
+            msRaiseTypeError(L, "base must be a class");
+            result = msStateErrorResult(L);
+          } else if (!msClassIsUserDefined(L, baseObject)) {
+            msRaiseTypeError(L, "built-in non-exception types cannot be base classes");
+            result = msStateErrorResult(L);
+          } else {
+            result = msClassSetBase(L, (struct MsClass*)klass, &((struct MsClass*)baseObject)->type);
+          }
+        }
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        int staticBase = base + 1 + 2 * methodCount;
         for (int64_t i = 0; i < pairCount && result == MS_OK; ++i) {
           int offset = (int)(2 * i);
           struct MsString* methodName = NULL;
           struct MsObject* function = NULL;
           if (i < methodCount) {
-            methodName = (struct MsString*)co->stack[base + offset];
-            function = co->stack[base + offset + 1];
+            methodName = (struct MsString*)co->stack[base + 1 + offset];
+            function = co->stack[base + 1 + offset + 1];
           } else {
             methodName = (struct MsString*)co->stack[staticBase + offset - 2 * methodCount];
             function = co->stack[staticBase + offset - 2 * methodCount + 1];

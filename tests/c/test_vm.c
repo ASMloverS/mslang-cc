@@ -3759,11 +3759,12 @@ MS_TEST(vm, classAllocationFailuresRestore) {
     struct MsProto* methodProto = msVmTestRawProto();
     struct MsObject* method = msNewFunction(fixture.L, methodProto);
     MS_ASSERT_EQ(3, msProtoAddConst(&fixture.builder, method));
-    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
-    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 3));
-    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
-    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_MAKE_CLASS, 1, 0));
-    MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 3));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_MAKE_CLASS, 1, 0));
+    MS_ASSERT_EQ(5, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
     msVmFixtureRun(&fixture);
     MS_ASSERT_EQ(MS_OK, fixture.status);
     fixture.co.stackTop = 0;
