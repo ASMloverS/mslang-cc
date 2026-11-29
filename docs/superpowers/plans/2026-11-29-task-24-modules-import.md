@@ -14,7 +14,7 @@
 
 **Baseline:** `129d336`; Windows MSVC Debug passes 18/18 CTests and 268/268 scripts.
 
-**Execution record:** Implemented through commits `c4f3561` (acceptance fixtures), `33358f5` (path layer), `7c53fbd` (registry), `ad3a9a3` (script imports), `88cbc9b` (explicit stdlib imports), and `e79659e` (review fixes).
+**Execution record:** Implemented through commits `c4f3561` (acceptance fixtures), `33358f5` (path layer), `7c53fbd` (registry), `ad3a9a3` (script imports), `88cbc9b` (explicit stdlib imports), `e79659e` (review fixes), `07ac030` (syntax retry coverage), and `40b7927` (portable fixture paths).
 
 **Review:** Self-review covered GC roots, nested VM unwinding, function definition modules, registry rollback under active exceptions, literal decoding, stack restoration, native priority, and C API compatibility. Confirmed issues were fixed before final verification.
 
@@ -368,6 +368,6 @@ git add docs/tasks/24-modules-import.md docs/tasks/README.md docs/superpowers/pl
 git commit -m "📝 docs(module): complete task 24"
 ```
 
-- [ ] **Step 6: Merge and clean up after final green verification**
+- [x] **Step 6: Merge and clean up after final green verification**
 
 From the main Worktree, confirm it is clean, merge `task-24-modules-import` with a concise conforming commit if a merge commit is needed, delete the development branch, and remove only the completed task Worktree. Verify `main` contains the task commit and `git worktree list` no longer contains the task path.
