@@ -57,7 +57,7 @@ struct MsException {
 MsResult msExceptionInitTypes(MsState* L);
 struct MsClass* msExceptionTypeOf(MsState* L, MsExceptionId id);
 bool msExceptionIsExceptionClass(MsState* L, const struct MsClass* klass);
-struct MsException* msExceptionFromObject(MsState* L, struct MsObject* object);
+MS_API struct MsException* msExceptionFromObject(MsState* L, struct MsObject* object);
 struct MsObject* msExceptionNew(MsState* L, struct MsClass* klass, struct MsObject* message);
 bool msExceptionClassIsA(const struct MsClass* klass, const struct MsClass* parent);
 bool msExceptionIsA(MsState* L, struct MsObject* object, struct MsClass* klass);
@@ -71,7 +71,7 @@ bool msExceptionSetAttr(MsState* L, struct MsException* exception, const struct 
 bool msExceptionDelAttr(MsState* L, struct MsException* exception, const struct MsString* name);
 MsResult msExceptionCaptureTraceback(MsState* L, struct MsCoroutine* co,
     struct MsException* exception);
-void msExceptionPrintUncaught(MsState* L, struct MsObject* object, FILE* out);
-bool msExceptionSystemExitCode(MsState* L, struct MsObject* object, FILE* out, int* exitCode);
+MS_API void msExceptionPrintUncaught(MsState* L, struct MsObject* object, FILE* out);
+MS_API bool msExceptionSystemExitCode(MsState* L, struct MsObject* object, FILE* out, int* exitCode);
 
 #endif  // MSLANG_SRC_OBJECT_MS_EXCEPTION_H_
