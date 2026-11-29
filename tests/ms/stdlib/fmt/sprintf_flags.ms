@@ -1,3 +1,5 @@
+import "fmt"
+
 assert(fmt.sprintf("[%8s]", "ab") == "[      ab]")
 assert(fmt.sprintf("[%-8s]", "ab") == "[ab      ]")
 assert(fmt.sprintf("%.2s", "中文x") == "中文")

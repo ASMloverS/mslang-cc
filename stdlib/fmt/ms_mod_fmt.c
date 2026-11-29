@@ -116,25 +116,5 @@ const MsModuleDef* mslangInit_fmt(void) {
 }
 
 MsResult msFmtRegister(MsState* L) {
-  MsResult result = msRegisterModule(L, mslangInit_fmt());
-  if (result != MS_OK) {
-    return result;
-  }
-  struct MsObject* module = msModuleFind(L, "fmt");
-  if (module == NULL) {
-    if (msStateErrorResult(L) == MS_OK) {
-      msRaiseRuntimeError(L, "registered module 'fmt' is missing");
-    }
-    return msStateErrorResult(L);
-  }
-  size_t rootDepth = L->gc.rootCount;
-  result = msGcRootPush(L, module);
-  if (result == MS_OK) {
-    msSetGlobal(L, "fmt", module);
-    result = msStateErrorResult(L);
-  }
-  while (L->gc.rootCount > rootDepth) {
-    msGcRootPop(L);
-  }
-  return result;
+  return msRegisterModule(L, mslangInit_fmt());
 }

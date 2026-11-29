@@ -429,10 +429,6 @@ MsResult msStdMathRegister(MsState* L) {
       msGcRootPop(L);
     }
   }
-  if (result == MS_OK) {
-    msSetGlobal(L, "math", module);
-    result = msStateErrorResult(L);
-  }
   while (L->gc.rootCount > rootDepth) {
     msGcRootPop(L);
   }

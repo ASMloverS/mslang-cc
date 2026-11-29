@@ -1,3 +1,5 @@
+import "fmt"
+
 class Writer {
     func write(self, text) {
         return text

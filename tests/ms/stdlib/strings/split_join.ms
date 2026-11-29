@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.split("a中b中", "中") == ["a", "b", ""])
 assert(strings.split("abc", "x") == ["abc"])
 assert(strings.split("a中", "") == ["a", "中"])

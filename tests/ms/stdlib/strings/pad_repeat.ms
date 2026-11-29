@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.repeat("中", 3) == "中中中")
 assert(strings.repeat("abc", 0) == "")
 assert(strings.repeat("", 5) == "")

@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.__name__ == "strings")
 assert(strings.__doc__ == "UTF-8 string utilities")
 names := [

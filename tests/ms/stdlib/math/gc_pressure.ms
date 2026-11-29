@@ -1,3 +1,5 @@
+import "math"
+
 func isClose(actual, expected) {
     return math.abs(actual - expected) < 1e-12
 }

@@ -1,3 +1,5 @@
+import "fmt"
+
 class Writer {
     func __init__(self) {
         self.text = ""

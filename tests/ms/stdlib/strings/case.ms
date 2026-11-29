@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.toUpper("héllo Grüße 中文") == "HÉLLO GRÜßE 中文")
 assert(strings.toLower("HÉLLO World") == "héllo world")
 assert(strings.toUpper("") == "")

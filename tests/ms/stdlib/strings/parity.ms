@@ -1,3 +1,5 @@
+import "strings"
+
 text := "héllo　wORLD"
 parts := ["héllo", "wORLD"]
 assert(strings.toUpper(text) == text.toUpper())

@@ -1,3 +1,5 @@
+import "math"
+
 assert(math.gcd(12, 18) == 6 and math.gcd(-12, 18) == 6)
 assert(math.gcd(0, 5) == 5 and math.gcd(0, 0) == 0)
 assert(math.gcd(-9223372036854775808, 2) == 2)

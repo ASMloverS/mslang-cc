@@ -1,3 +1,5 @@
+import "strings"
+
 builder := strings.builder()
 for i := 0; i < 2000; i++ {
     text := strings.toUpper("héllo　world")

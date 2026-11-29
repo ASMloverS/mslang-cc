@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.replace("aaa", "aa", "b") == "ba")
 assert(strings.replace("aaa", "a", "b", 2) == "bba")
 assert(strings.replace("abc", "x", "y") == "abc")

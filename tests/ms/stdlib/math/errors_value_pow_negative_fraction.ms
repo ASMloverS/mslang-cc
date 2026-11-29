@@ -1,1 +1,3 @@
+import "math"
+
 math.pow(-2, 0.5)

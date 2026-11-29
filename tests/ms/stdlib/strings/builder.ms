@@ -1,3 +1,5 @@
+import "strings"
+
 empty := strings.builder()
 assert(empty.toString() == "")
 builder := strings.builder()

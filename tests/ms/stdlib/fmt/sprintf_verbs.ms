@@ -1,3 +1,5 @@
+import "fmt"
+
 values := [0, 1.5, true, nil, "text", [1, "x"], {"a": 1}]
 for i := 0; i < len(values); i++ {
     value := values[i]

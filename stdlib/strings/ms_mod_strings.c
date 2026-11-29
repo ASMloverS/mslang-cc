@@ -527,25 +527,6 @@ const MsModuleDef* mslangInit_strings(void) {
 
 MsResult msStringsRegister(MsState* L) {
   MsResult result = msRegisterModule(L, mslangInit_strings());
-  if (result != MS_OK) {
-    return result;
-  }
-  struct MsObject* module = msModuleFind(L, "strings");
-  if (module == NULL) {
-    if (msStateErrorResult(L) == MS_OK) {
-      msRaiseRuntimeError(L, "registered module 'strings' is missing");
-    }
-    return msStateErrorResult(L);
-  }
-  size_t rootDepth = L->gc.rootCount;
-  result = msGcRootPush(L, module);
-  if (result == MS_OK) {
-    msSetGlobal(L, "strings", module);
-    result = msStateErrorResult(L);
-  }
-  while (L->gc.rootCount > rootDepth) {
-    msGcRootPop(L);
-  }
   if (result == MS_OK && msCTypeFind(L, "StringBuilder") == NULL) {
     if (msDefineType(L, &stringsBuilderTypeDef) == NULL) {
       result = msStateErrorResult(L);
