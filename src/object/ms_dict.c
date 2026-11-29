@@ -8,6 +8,8 @@
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
+#define MS_DICT_MAX_MUTATION_RETRIES 32
+
 static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
   return (slot + 1) & mask;
 }
@@ -27,6 +29,7 @@ static bool msDictKeysEqual(MsState* L, const struct MsObject* a, const struct M
 
 static int64_t msDictFindEntry(MsState* L, const struct MsDict* dict, const struct MsObject* key,
     uint32_t hash, int64_t* slotOut) {
+  int retries = 0;
   for (;;) {
     if (dict->indices == NULL) {
       return -1;
@@ -61,6 +64,11 @@ static int64_t msDictFindEntry(MsState* L, const struct MsDict* dict, const stru
       slot = msDictNextSlot(slot, dict->mask);
     }
     if (!changed) {
+      return -1;
+    }
+    ++retries;
+    if (retries > MS_DICT_MAX_MUTATION_RETRIES) {
+      msRaiseRuntimeError(L, "dictionary changed repeatedly during comparison");
       return -1;
     }
   }
@@ -152,6 +160,7 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
     }
   }
   int64_t slot = -1;
+  int retries = 0;
   for (;;) {
     if (dict->entriesLen >= INT32_MAX) {
       msStateSetOom(L);
@@ -184,6 +193,11 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
       slot = msDictNextSlot(slot, dict->mask);
     }
     if (slot < 0) {
+      ++retries;
+      if (retries > MS_DICT_MAX_MUTATION_RETRIES) {
+        msRaiseRuntimeError(L, "dictionary changed repeatedly during comparison");
+        return msStateErrorResult(L);
+      }
       continue;
     }
     if (dict->indices[slot] == 0) {

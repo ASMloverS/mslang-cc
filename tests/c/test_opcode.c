@@ -50,7 +50,7 @@ MS_TEST(opcode, subsetCounts) {
   // Opcodes NOT part of the v0.1 subset: v0.2 imports/containers/exceptions
   // and the ten v0.3 concurrency ops. Everything else is v0.1.
   static const MsOpCode excluded[] = {
-    MS_OP_IMPORT, MS_OP_IMPORT_FROM,
+    MS_OP_IMPORT, MS_OP_IMPORT_FROM, MS_OP_LOAD_SUPER,
     MS_OP_BUILD_TUPLE, MS_OP_BUILD_SET, MS_OP_SLICE,
     MS_OP_SETUP_TRY, MS_OP_POP_TRY, MS_OP_RAISE, MS_OP_RERAISE, MS_OP_EXCEPTION_MATCH,
     MS_OP_SPAWN, MS_OP_AWAIT,
@@ -59,8 +59,8 @@ MS_TEST(opcode, subsetCounts) {
   };
   MS_ASSERT_EQ(84, MS_OP_COUNT);
   MS_ASSERT_TRUE(MS_OP_COUNT <= 256);
-  MS_ASSERT_EQ(20, (long long)MS_ARRAY_LEN(excluded));
-  MS_ASSERT_EQ(64, MS_OP_COUNT - (long long)MS_ARRAY_LEN(excluded));
+  MS_ASSERT_EQ(21, (long long)MS_ARRAY_LEN(excluded));
+  MS_ASSERT_EQ(63, MS_OP_COUNT - (long long)MS_ARRAY_LEN(excluded));
 }
 
 MS_TEST(opcode, nameTableCompleteAndDistinct) {

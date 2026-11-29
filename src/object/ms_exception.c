@@ -118,12 +118,7 @@ bool msExceptionClassIsA(const struct MsClass* klass, const struct MsClass* pare
   if (klass == NULL || parent == NULL) {
     return false;
   }
-  for (const struct MsType* current = &klass->type; current != NULL; current = current->base) {
-    if (current == &parent->type) {
-      return true;
-    }
-  }
-  return false;
+  return msClassIsSubclass((const struct MsObject*)klass, (const struct MsObject*)parent);
 }
 
 bool msExceptionIsExceptionClass(MsState* L, const struct MsClass* klass) {

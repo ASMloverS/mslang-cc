@@ -77,6 +77,9 @@ bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value) {
     if (!equal) {
       continue;
     }
+    if (i >= list->len) {
+      return true;
+    }
     int64_t remaining = list->len - i - 1;
     memmove(list->items + i, list->items + i + 1, (size_t)remaining * sizeof(*list->items));
     --list->len;
@@ -112,6 +115,9 @@ bool msListEqual(MsState* L, struct MsList* a, struct MsList* b) {
   for (int64_t i = 0; i < a->len; ++i) {
     bool equal = false;
     if (msObjectEq(L, a->items[i], b->items[i], &equal) != MS_OK || !equal) {
+      return false;
+    }
+    if (i >= a->len || i >= b->len) {
       return false;
     }
   }

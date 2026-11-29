@@ -832,27 +832,14 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
     }
     return result;
   }
-  if (msObjectTag(callable) == MS_TYPE_INSTANCE
-      && msMagicFind(L, callable, MS_MAGIC_CALL) != NULL) {
-    if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
-      return msVmOom(L);
+  if (msObjectTag(callable) == MS_TYPE_INSTANCE) {
+    struct MsBoundMethod method = {
+      .receiver = callable,
+      .callable = msMagicFind(L, callable, MS_MAGIC_CALL),
+    };
+    if (method.callable != NULL) {
+      return msVmCallBoundMethod(L, co, &method, args, out);
     }
-    int positionalCount = args->posLen + 1;
-    struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
-    if (positional == NULL) {
-      return msVmOom(L);
-    }
-    positional[0] = callable;
-    if (args->posLen > 0) {
-      memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
-    }
-    struct MsCallArgs callArgs = *args;
-    callArgs.pos = positional;
-    callArgs.posLen = positionalCount;
-    struct MsObject* method = msMagicFind(L, callable, MS_MAGIC_CALL);
-    MsResult result = msVmCallObject(L, co, method, &callArgs, out);
-    msFree(positional);
-    return result;
   }
   if (msObjectTag(callable) != MS_TYPE_FUNCTION) {
     const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
@@ -1071,7 +1058,7 @@ static double msVmNumericValue(const struct MsObject* value) {
       : msFloatValue(value);
 }
 
-static struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs, struct MsObject* rhs) {
+struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs, struct MsObject* rhs) {
   if (msObjectTag(lhs) == MS_TYPE_INT && msObjectTag(rhs) == MS_TYPE_INT
       && msIntIsWord(lhs) && msIntIsWord(rhs)) {
     int64_t lhsValue = msIntWordValue(lhs);

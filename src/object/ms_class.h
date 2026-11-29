@@ -61,6 +61,8 @@ MsResult msMagicNamesInit(MsState* L);
 struct MsObject* msMagicFind(MsState* L, struct MsObject* obj, MsMagicId id);
 MsResult msMagicCall(MsState* L, struct MsObject* obj, MsMagicId id, int argc,
     struct MsObject** argv, struct MsObject** out);
+MsResult msObjectMagicBool(MsState* L, struct MsObject* obj, MsMagicId id,
+    struct MsObject* argument, bool* out, bool* found);
 MsResult msObjectTruthy(MsState* L, struct MsObject* obj, bool* out);
 MsResult msObjectLength(MsState* L, struct MsObject* obj, int64_t* out);
 MsResult msObjectEq(MsState* L, struct MsObject* a, struct MsObject* b, bool* out);
@@ -81,6 +83,7 @@ struct MsObject* msClassFindStatic(struct MsClass* klass, const struct MsString*
 MsResult msClassSetBase(MsState* L, struct MsClass* klass, struct MsType* base);
 void msClassNoteMethodChanged(struct MsClass* klass);
 bool msClassIsSubclass(const struct MsObject* derived, const struct MsObject* base);
+bool msClassIsInstance(MsState* L, struct MsObject* obj, struct MsObject* classObj);
 struct MsObject* msNewInstance(MsState* L, struct MsClass* klass);
 struct MsObject* msNewBoundMethod(MsState* L, struct MsObject* receiver, struct MsObject* callable);
 bool msClassIsUserDefined(MsState* L, const struct MsObject* obj);

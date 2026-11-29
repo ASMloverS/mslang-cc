@@ -66,6 +66,9 @@ MsResult msMagicCall(MsState* L, struct MsObject* obj, MsMagicId id, int argc,
 MsResult msObjectLength(MsState* L, struct MsObject* obj, int64_t* out) {
   MS_ASSERT(L != NULL && obj != NULL && out != NULL);
   *out = -1;
+  if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
+    return MS_OK;
+  }
   struct MsObject* length = NULL;
   MsResult result = msMagicCall(L, obj, MS_MAGIC_LEN, 0, NULL, &length);
   if (result != MS_OK || length == NULL) {
@@ -112,7 +115,7 @@ MsResult msObjectTruthy(MsState* L, struct MsObject* obj, bool* out) {
   return MS_OK;
 }
 
-static MsResult msObjectMagicBool(MsState* L, struct MsObject* obj, MsMagicId id,
+MsResult msObjectMagicBool(MsState* L, struct MsObject* obj, MsMagicId id,
     struct MsObject* argument, bool* out, bool* found) {
   struct MsObject* result = NULL;
   MsResult status = msMagicCall(L, obj, id, 1, &argument, &result);
@@ -183,6 +186,9 @@ MsResult msObjectNe(MsState* L, struct MsObject* a, struct MsObject* b, bool* ou
 
 MsResult msObjectHashValue(MsState* L, struct MsObject* obj, uint32_t* out) {
   MS_ASSERT(L != NULL && obj != NULL && out != NULL);
+  if (msObjectTag(obj) != MS_TYPE_INSTANCE) {
+    return msObjectHash(L, obj, out) ? MS_OK : msStateErrorResult(L);
+  }
   struct MsObject* hash = NULL;
   MsResult result = msMagicCall(L, obj, MS_MAGIC_HASH, 0, NULL, &hash);
   if (result != MS_OK) {
@@ -410,6 +416,10 @@ MsResult msClassSetBase(MsState* L, struct MsClass* klass, struct MsType* base) 
     msRaiseTypeError(L, "class cannot inherit from itself");
     return msStateErrorResult(L);
   }
+  if (klass->type.base != NULL && klass->type.base != base) {
+    msRaiseTypeError(L, "class base is already initialized");
+    return msStateErrorResult(L);
+  }
   for (struct MsType* current = base; current != NULL; current = current->base) {
     if (current == &klass->type) {
       msRaiseTypeError(L, "class inheritance cycle");
@@ -479,6 +489,20 @@ bool msClassIsSubclass(const struct MsObject* derived, const struct MsObject* ba
   return false;
 }
 
+bool msClassIsInstance(MsState* L, struct MsObject* obj, struct MsObject* classObj) {
+  if (L == NULL) {
+    return false;
+  }
+  if (obj == NULL || classObj == NULL || msObjectTag(classObj) != MS_TYPE_CLASS) {
+    msRaiseTypeError(L, "instance check requires an object and a class");
+    return false;
+  }
+  const struct MsObject* actualType = msObjectTag(obj) == MS_TYPE_INSTANCE
+      ? (const struct MsObject*)((struct MsInstance*)obj)->klass
+      : (const struct MsObject*)obj->header.type;
+  return msClassIsSubclass(actualType, classObj);
+}
+
 struct MsObject* msNewInstance(MsState* L, struct MsClass* klass) {
   MS_ASSERT(L != NULL && klass != NULL);
   struct MsInstance* instance = (struct MsInstance*)msObjectAlloc(&L->heap, MS_TYPE_INSTANCE,
@@ -509,6 +533,24 @@ bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
   MS_UNUSED(L);
   return obj != NULL && msObjectTag(obj) == MS_TYPE_CLASS && !msClassObjectIsCType(obj)
       && (((const struct MsType*)obj)->flags & MS_TYPE_FLAG_SCRIPT_CLASS) != 0;
+}
+
+static struct MsObject* msClassFindClassAttr(struct MsClass* klass, const struct MsString* name) {
+  for (struct MsType* current = &klass->type; current != NULL; current = current->base) {
+    if ((current->flags & MS_TYPE_FLAG_SCRIPT_CLASS) == 0) {
+      continue;
+    }
+    struct MsClass* currentClass = (struct MsClass*)current;
+    struct MsObject* value = msNameTableGet(&currentClass->statics, name);
+    if (value != NULL) {
+      return value;
+    }
+    value = msNameTableGet(&currentClass->methods, name);
+    if (value != NULL) {
+      return value;
+    }
+  }
+  return NULL;
 }
 
 static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, struct MsString* name,
@@ -549,12 +591,7 @@ static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, stru
     return msDictGetValue(L, module->attrs, (struct MsObject*)name);
   }
   if (msClassIsUserDefined(L, obj)) {
-    struct MsClass* klass = (struct MsClass*)obj;
-    struct MsObject* value = msClassFindStatic(klass, name);
-    if (value != NULL) {
-      return value;
-    }
-    return msClassFindMethod(klass, name);
+    return msClassFindClassAttr((struct MsClass*)obj, name);
   }
   return NULL;
 }

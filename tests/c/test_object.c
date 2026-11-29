@@ -1522,6 +1522,10 @@ MS_TEST(object, classMroVersionsAndHomeClass) {
   MS_ASSERT_TRUE(!msClassIsSubclass((struct MsObject*)first, (struct MsObject*)third));
   MS_ASSERT_EQ(1, first->subclassCount);
   MS_ASSERT_EQ(1, second->subclassCount);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msClassSetBase(L, third, &first->type));
+  MS_ASSERT_TRUE(third->type.base == &second->type);
+  MS_ASSERT_EQ(1, second->subclassCount);
+  msStateClearError(L);
 
   struct MsProto* proto = msAlloc(sizeof(*proto));
   memset(proto, 0, sizeof(*proto));

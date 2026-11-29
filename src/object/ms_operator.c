@@ -288,16 +288,13 @@ struct MsObject* msObjectBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs,
     return msObjectBinaryTypeError(L);
   }
   if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_INSTANCE) {
-    struct MsObject* contains = NULL;
-    if (msMagicCall(L, rhs, MS_MAGIC_CONTAINS, 1, &lhs, &contains) != MS_OK) {
+    bool contains = false;
+    bool found = false;
+    if (msObjectMagicBool(L, rhs, MS_MAGIC_CONTAINS, lhs, &contains, &found) != MS_OK) {
       return NULL;
     }
-    if (contains != NULL) {
-      if (msObjectTag(contains) != MS_TYPE_BOOL) {
-        msRaiseTypeError(L, "__contains__() must return bool");
-        return NULL;
-      }
-      return contains;
+    if (found) {
+      return msNewBool(L, contains);
     }
   }
   if (msObjectTag(lhs) == MS_TYPE_STRING && msObjectTag(rhs) == MS_TYPE_STRING) {
@@ -317,16 +314,13 @@ struct MsObject* msObjectBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs,
     MsMagicId id = op == MS_OP_LT ? MS_MAGIC_LT
         : op == MS_OP_LE ? MS_MAGIC_LE
         : op == MS_OP_GT ? MS_MAGIC_GT : MS_MAGIC_GE;
-    struct MsObject* compared = NULL;
-    if (msMagicCall(L, lhs, id, 1, &rhs, &compared) != MS_OK) {
+    bool compared = false;
+    bool found = false;
+    if (msObjectMagicBool(L, lhs, id, rhs, &compared, &found) != MS_OK) {
       return NULL;
     }
-    if (compared != NULL) {
-      if (msObjectTag(compared) != MS_TYPE_BOOL) {
-        msRaiseTypeError(L, "%s() must return bool", msStringData(L->magicNames[id]));
-        return NULL;
-      }
-      return compared;
+    if (found) {
+      return msNewBool(L, compared);
     }
   }
   MsMagicId binaryMagic = msObjectBinaryMagic(op);

@@ -597,10 +597,7 @@ static struct MsObject* msBuiltinIsInstance(MsState* L, int64_t argc, struct MsO
     msRaiseTypeError(L, "isinstance() second argument must be a class");
     return NULL;
   }
-  const struct MsObject* actualType = msObjectTag(argv[0]) == MS_TYPE_INSTANCE
-      ? (const struct MsObject*)((struct MsInstance*)argv[0])->klass
-      : (const struct MsObject*)argv[0]->header.type;
-  return msNewBool(L, msClassIsSubclass(actualType, argv[1]));
+  return msNewBool(L, msClassIsInstance(L, argv[0], argv[1]));
 }
 
 static struct MsObject* msBuiltinIsSubclass(MsState* L, int64_t argc, struct MsObject** argv) {
@@ -874,7 +871,7 @@ static struct MsObject* msBuiltinPow(MsState* L, int64_t argc, struct MsObject**
   if (!msBuiltinCheckArgc(L, "pow", argc, 2, 2)) {
     return NULL;
   }
-  return msObjectBinaryOp(L, MS_OP_POW, argv[0], argv[1]);
+  return msVmBinaryOp(L, MS_OP_POW, argv[0], argv[1]);
 }
 
 static struct MsObject* msBuiltinAbs(MsState* L, int64_t argc, struct MsObject** argv) {
