@@ -549,6 +549,6 @@ git add src include tests docs/tasks/25-class-inheritance.md docs/tasks/README.m
 git commit -m "📝 docs(class): complete task 25"
 ```
 
-- [ ] **Step 7: Merge and clean up after final green verification**
+- [x] **Step 7: Merge and clean up after final green verification**
 
 From the main Worktree, confirm it is clean, merge `task-25-class-inheritance` with a concise conforming merge commit if needed, delete the development branch, and remove only this task Worktree. Verify `main` contains the task commits and `git worktree list` no longer contains `.worktrees/task-25-class-inheritance`.
