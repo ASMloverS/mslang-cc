@@ -1277,14 +1277,6 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
     *out = msVmCompareNumeric(op, lhs, rhs);
     return MS_OK;
   }
-  if (op == MS_OP_EQ || op == MS_OP_NE) {
-    bool equal = lhs == rhs || msObjectValueEquals(L, lhs, rhs);
-    if (msStateErrorResult(L) != MS_OK) {
-      return msVmPropagatedErrorAt(L, frame);
-    }
-    *out = op == MS_OP_EQ ? equal : !equal;
-    return MS_OK;
-  }
   if (op == MS_OP_IN && msObjectTag(rhs) == MS_TYPE_LIST) {
     *out = msListContains(L, (struct MsList*)rhs, lhs);
     if (msStateErrorResult(L) != MS_OK) {
@@ -2090,6 +2082,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         if (result != MS_OK) {
           result = msVmPropagatedErrorAt(L, frame);
           break;
+        }
+        if (msClassFindMethod((struct MsClass*)klass, L->magicNames[MS_MAGIC_EQ]) != NULL
+            && msClassFindMethod((struct MsClass*)klass, L->magicNames[MS_MAGIC_HASH]) == NULL) {
+          fprintf(stderr, "warning: class '%s' defines __eq__ without __hash__; using identity hash\n",
+              msStringData((struct MsString*)nameObject));
         }
         co->stackTop = base;
         co->stack[co->stackTop++] = klass;

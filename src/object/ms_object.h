@@ -144,6 +144,7 @@ bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsOb
 // Hash consistent with msObjectValueEquals: equal values hash equal.
 // Returns false and sets TypeError for unsupported tags.
 bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out);
+uint32_t msObjectHashMix64(uint64_t value);
 
 // Truthiness per 02-types section 2: nil, false, numeric zero and empty
 // strings, lists and dicts are falsy. Heap objects of other tags are truthy.

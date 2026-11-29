@@ -273,11 +273,30 @@ struct MsObject* msObjectBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs,
     return msObjectStringBinaryOp(L, op, lhs, rhs);
   }
   if (op == MS_OP_EQ || op == MS_OP_NE) {
-    bool equal = msObjectValueEquals(L, lhs, rhs);
-    if (msStateErrorResult(L) != MS_OK) {
+    bool result = false;
+    MsResult status = op == MS_OP_EQ
+        ? msObjectEq(L, lhs, rhs, &result)
+        : msObjectNe(L, lhs, rhs, &result);
+    if (status != MS_OK) {
       return NULL;
     }
-    return msNewBool(L, op == MS_OP_EQ ? equal : !equal);
+    return msNewBool(L, result);
+  }
+  if (msObjectTag(lhs) == MS_TYPE_INSTANCE && op >= MS_OP_LT && op <= MS_OP_GE) {
+    MsMagicId id = op == MS_OP_LT ? MS_MAGIC_LT
+        : op == MS_OP_LE ? MS_MAGIC_LE
+        : op == MS_OP_GT ? MS_MAGIC_GT : MS_MAGIC_GE;
+    struct MsObject* compared = NULL;
+    if (msMagicCall(L, lhs, id, 1, &rhs, &compared) != MS_OK) {
+      return NULL;
+    }
+    if (compared != NULL) {
+      if (msObjectTag(compared) != MS_TYPE_BOOL) {
+        msRaiseTypeError(L, "%s() must return bool", msStringData(L->magicNames[id]));
+        return NULL;
+      }
+      return compared;
+    }
   }
   if (msObjectTag(lhs) == MS_TYPE_INT && msObjectTag(rhs) == MS_TYPE_INT) {
     return msObjectIntBinaryOp(L, op, lhs, rhs);

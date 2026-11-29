@@ -15,7 +15,8 @@ static int64_t msDictNextSlot(int64_t slot, int64_t mask) {
 static bool msDictKeysEqual(MsState* L, const struct MsObject* a, const struct MsObject* b, bool* failed) {
   MsResult previousResult = msStateErrorResult(L);
   const struct MsObject* previousError = L->error;
-  bool equal = msObjectValueEquals(L, a, b);
+  bool equal = false;
+  (void)msObjectEq(L, (struct MsObject*)a, (struct MsObject*)b, &equal);
   MsResult result = msStateErrorResult(L);
   // Read-only lookup remains usable with a sticky error; only a new comparison
   // error aborts probing.
@@ -115,7 +116,7 @@ static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
 MsResult msDictSetValue(MsState* L, struct MsDict* dict, struct MsObject* key, struct MsObject* value) {
   MS_ASSERT(L != NULL && dict != NULL && key != NULL && value != NULL);
   uint32_t hash = 0;
-  if (!msObjectHash(L, key, &hash)) {
+  if (msObjectHashValue(L, key, &hash) != MS_OK) {
     return msStateErrorResult(L);
   }
   return msDictSetValueHashed(L, dict, key, value, hash);
@@ -187,7 +188,7 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
 struct MsObject* msDictGetValue(MsState* L, struct MsDict* dict, struct MsObject* key) {
   MS_ASSERT(L != NULL && dict != NULL && key != NULL);
   uint32_t hash = 0;
-  if (!msObjectHash(L, key, &hash)) {
+  if (msObjectHashValue(L, key, &hash) != MS_OK) {
     return NULL;
   }
   int64_t entryIndex = msDictFindEntry(L, dict, key, hash, NULL);
@@ -202,7 +203,7 @@ static MsResult msDictRemoveEntry(MsState* L, struct MsDict* dict, struct MsObje
     bool raiseMissing, struct MsObject** valueOut) {
   MS_ASSERT(L != NULL && dict != NULL && key != NULL);
   uint32_t hash = 0;
-  if (!msObjectHash(L, key, &hash)) {
+  if (msObjectHashValue(L, key, &hash) != MS_OK) {
     return msStateErrorResult(L);
   }
   return msDictRemoveEntryHashed(L, dict, key, hash, raiseMissing, valueOut);
@@ -259,14 +260,18 @@ bool msDictEqual(MsState* L, struct MsDict* a, struct MsDict* b) {
   struct MsObject* value = NULL;
   while (msDictNext(a, &cursor, &key, &value)) {
     uint32_t hash = 0;
-    if (!msObjectHash(L, key, &hash)) {
+    if (msObjectHashValue(L, key, &hash) != MS_OK) {
       return false;
     }
     int64_t entryIndex = msDictFindEntry(L, b, key, hash, NULL);
     if (msStateErrorResult(L) != MS_OK) {
       return false;
     }
-    if (entryIndex < 0 || !msObjectValueEquals(L, value, b->entries[entryIndex].value)) {
+    if (entryIndex < 0) {
+      return false;
+    }
+    bool equal = false;
+    if (msObjectEq(L, value, b->entries[entryIndex].value, &equal) != MS_OK || !equal) {
       return false;
     }
   }

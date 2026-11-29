@@ -112,6 +112,93 @@ MsResult msObjectTruthy(MsState* L, struct MsObject* obj, bool* out) {
   return MS_OK;
 }
 
+static MsResult msObjectMagicBool(MsState* L, struct MsObject* obj, MsMagicId id,
+    struct MsObject* argument, bool* out, bool* found) {
+  struct MsObject* result = NULL;
+  MsResult status = msMagicCall(L, obj, id, 1, &argument, &result);
+  if (status != MS_OK) {
+    return status;
+  }
+  if (result == NULL) {
+    *found = false;
+    return MS_OK;
+  }
+  if (msObjectTag(result) != MS_TYPE_BOOL) {
+    msRaiseTypeError(L, "%s() must return bool", msStringData(L->magicNames[id]));
+    return msStateErrorResult(L);
+  }
+  *out = msBoolValue(result);
+  *found = true;
+  return MS_OK;
+}
+
+MsResult msObjectEq(MsState* L, struct MsObject* a, struct MsObject* b, bool* out) {
+  MS_ASSERT(L != NULL && a != NULL && b != NULL && out != NULL);
+  if (a == b) {
+    *out = true;
+    return MS_OK;
+  }
+  bool found = false;
+  if (msObjectTag(a) == MS_TYPE_INSTANCE) {
+    MsResult result = msObjectMagicBool(L, a, MS_MAGIC_EQ, b, out, &found);
+    if (result != MS_OK || found) {
+      return result;
+    }
+  }
+  if (msObjectTag(b) == MS_TYPE_INSTANCE) {
+    MsResult result = msObjectMagicBool(L, b, MS_MAGIC_EQ, a, out, &found);
+    if (result != MS_OK || found) {
+      return result;
+    }
+  }
+  *out = msObjectValueEquals(L, a, b);
+  return msStateErrorResult(L);
+}
+
+MsResult msObjectNe(MsState* L, struct MsObject* a, struct MsObject* b, bool* out) {
+  MS_ASSERT(L != NULL && a != NULL && b != NULL && out != NULL);
+  if (a == b) {
+    *out = false;
+    return MS_OK;
+  }
+  bool found = false;
+  if (msObjectTag(a) == MS_TYPE_INSTANCE) {
+    MsResult result = msObjectMagicBool(L, a, MS_MAGIC_NE, b, out, &found);
+    if (result != MS_OK || found) {
+      return result;
+    }
+  }
+  if (msObjectTag(b) == MS_TYPE_INSTANCE) {
+    MsResult result = msObjectMagicBool(L, b, MS_MAGIC_NE, a, out, &found);
+    if (result != MS_OK || found) {
+      return result;
+    }
+  }
+  MsResult result = msObjectEq(L, a, b, out);
+  if (result == MS_OK) {
+    *out = !*out;
+  }
+  return result;
+}
+
+MsResult msObjectHashValue(MsState* L, struct MsObject* obj, uint32_t* out) {
+  MS_ASSERT(L != NULL && obj != NULL && out != NULL);
+  struct MsObject* hash = NULL;
+  MsResult result = msMagicCall(L, obj, MS_MAGIC_HASH, 0, NULL, &hash);
+  if (result != MS_OK) {
+    return result;
+  }
+  if (hash != NULL) {
+    if (msObjectTag(hash) != MS_TYPE_INT) {
+      msRaiseTypeError(L, "__hash__() must return int");
+      return msStateErrorResult(L);
+    }
+    *out = msObjectHashMix64((uint64_t)msIntWordValue(hash));
+    return MS_OK;
+  }
+  return msObjectHash(L, obj, out) ? MS_OK : msStateErrorResult(L);
+}
+
 void msNameTableInit(struct MsNameTable* table) {
   MS_ASSERT(table != NULL);
   table->entries = NULL;

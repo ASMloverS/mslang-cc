@@ -830,6 +830,17 @@ static struct MsObject* msBuiltinRepr(MsState* L, int64_t argc, struct MsObject*
   return msObjectRepr(L, argv[0]);
 }
 
+static struct MsObject* msBuiltinHash(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "hash", argc, 1, 1)) {
+    return NULL;
+  }
+  uint32_t hash = 0;
+  if (msObjectHashValue(L, argv[0], &hash) != MS_OK) {
+    return NULL;
+  }
+  return msNewInt(L, (int64_t)hash);
+}
+
 static struct MsObject* msBuiltinAbs(MsState* L, int64_t argc, struct MsObject** argv) {
   if (!msBuiltinCheckArgc(L, "abs", argc, 1, 1)) {
     return NULL;
@@ -955,6 +966,7 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"bool", msBuiltinBool},
   {"str", msBuiltinStr},
   {"repr", msBuiltinRepr},
+  {"hash", msBuiltinHash},
   {"range", msBuiltinRange},
   {"abs", msBuiltinAbs},
   {"min", msBuiltinMin},

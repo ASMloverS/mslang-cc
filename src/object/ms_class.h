@@ -63,6 +63,9 @@ MsResult msMagicCall(MsState* L, struct MsObject* obj, MsMagicId id, int argc,
     struct MsObject** argv, struct MsObject** out);
 MsResult msObjectTruthy(MsState* L, struct MsObject* obj, bool* out);
 MsResult msObjectLength(MsState* L, struct MsObject* obj, int64_t* out);
+MsResult msObjectEq(MsState* L, struct MsObject* a, struct MsObject* b, bool* out);
+MsResult msObjectNe(MsState* L, struct MsObject* a, struct MsObject* b, bool* out);
+MsResult msObjectHashValue(MsState* L, struct MsObject* obj, uint32_t* out);
 
 void msNameTableInit(struct MsNameTable* table);
 void msNameTableDestroy(MsState* L, struct MsNameTable* table);

@@ -424,7 +424,7 @@ bool msBoolValue(const struct MsObject* obj) {
 }
 
 // splitmix64 finalizer: well-mixed 64 -> 32 bit reduction.
-static uint32_t msHashMix64(uint64_t x) {
+uint32_t msObjectHashMix64(uint64_t x) {
   x ^= x >> 30;
   x *= 0xbf58476d1ce4e5b9ULL;
   x ^= x >> 27;
@@ -512,23 +512,23 @@ bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out) {
       *out = 0x27d4eb2fu;
       return true;
     case MS_TYPE_BOOL:
-      *out = msHashMix64(((const struct MsBool*)obj)->value ? 1u : 0u);
+      *out = msObjectHashMix64(((const struct MsBool*)obj)->value ? 1u : 0u);
       return true;
     case MS_TYPE_INT:
-      *out = msHashMix64((uint64_t)((const struct MsInt*)obj)->value);
+      *out = msObjectHashMix64((uint64_t)((const struct MsInt*)obj)->value);
       return true;
     case MS_TYPE_FLOAT: {
       double v = ((const struct MsFloat*)obj)->value;
       if (v >= -9223372036854775808.0 && v < 9223372036854775808.0) {
         int64_t iv = (int64_t)v;
         if ((double)iv == v) {
-          *out = msHashMix64((uint64_t)iv);
+          *out = msObjectHashMix64((uint64_t)iv);
           return true;
         }
       }
       uint64_t bits;
       memcpy(&bits, &v, sizeof(bits));
-      *out = msHashMix64(bits);
+      *out = msObjectHashMix64(bits);
       return true;
     }
     case MS_TYPE_STRING:
@@ -536,7 +536,7 @@ bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out) {
       return true;
     case MS_TYPE_CLASS:
     case MS_TYPE_INSTANCE:
-      *out = msHashMix64((uint64_t)(uintptr_t)obj);
+      *out = msObjectHashMix64((uint64_t)(uintptr_t)obj);
       return true;
     default: {
       const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(obj))->name;
