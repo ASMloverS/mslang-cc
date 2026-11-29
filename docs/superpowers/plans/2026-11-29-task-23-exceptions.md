@@ -1,6 +1,6 @@
 # Task 23 Exceptions Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver mslang's complete script exception system with builtin hierarchy, zero-cost try tables, ordered except dispatch, all-path finally, chaining, traceback, SystemExit, and catchable runtime errors.
 
@@ -13,6 +13,12 @@
 **Worktree:** `.worktrees/task-23-exceptions`; branch `task-23-exceptions`.
 
 **Baseline:** `fade9a4`; Windows MSVC Debug 18/18 CTests and 252/252 scripts pass.
+
+**Execution record:** Implemented on 2026-11-29 through commits `2f9daa4` (acceptance fixtures), `316cf89` (Proto/opcode), `e6f4407` (object model and GC), `9755bdd` (raise/unwind), `9762bc3` (except dispatch), `db2774b` (exceptional finally), `e16988e` (control-flow finally), `51c4230` (chains/traceback/SystemExit), `ff02dd5` (runtime errors), `f0b0e60` and `f789755` (review fixes), `667658e` (simplification), and `350c247` (shared exports).
+
+**Review:** Two independent review passes covered GC roots, unwinding, control-flow overrides, upvalue closure, chaining, traceback, C callbacks, table boundaries, and REPL behavior. All findings were addressed; code simplification was then applied without behavior changes.
+
+**Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 18/18 CTests and 268/268 scripts. The exception headers pass an MSVC `/W4 /WX` standalone include probe; artifact and whitespace checks pass. Linux, macOS, and ASAN remain unverified. Sixteen exception acceptance fixtures are included in the script count.
 
 ---
 
@@ -37,7 +43,7 @@ Run all commands from the Worktree root. Configure static Debug in `build/`, sta
 **Files:**
 - Create: `tests/ms/exception/*.ms` and companion `.out`/`.err`/`.exit`/`.stdin` files
 
-- [ ] **Step 1: Add construction, matching, and raise fixtures**
+- [x] **Step 1: Add construction, matching, and raise fixtures**
 
 Create `try_except_basic.ms` with assertions equivalent to:
 
@@ -77,7 +83,7 @@ Create `raise_forms.ms` covering `raise ValueError("m")`, `raise ValueError`, sa
 
 Create `hierarchy.ms` referencing all 28 names from the design and exercising representative parent matches. Print `ok: hierarchy` last.
 
-- [ ] **Step 2: Add finally and propagation fixtures**
+- [x] **Step 2: Add finally and propagation fixtures**
 
 Create `finally.ms` with a list execution trace and functions covering normal completion, handled and unhandled exceptions, return, multiple return values, tail calls, break, continue, nested finally, return override, and raise override. The core return override case is:
 
@@ -96,7 +102,7 @@ Use separate functions for loop control so `break`/`continue` remain syntactical
 
 Create `propagation.ms` with three nested functions, a finally trace at every level, an outer `except ValueError`, and a closure whose captured local is read after unwinding. Assert inner-to-outer finally order and the closed upvalue, then print `ok: propagation`.
 
-- [ ] **Step 3: Add chaining, traceback, and runtime-error fixtures**
+- [x] **Step 3: Add chaining, traceback, and runtime-error fixtures**
 
 Create `chaining.ms`:
 
@@ -130,7 +136,7 @@ Create `traceback.ms` with a named inner function raising at a fixed line and an
 
 Create `runtime_errors.ms` with independent try/except blocks for `1 / 0`, `1 + "x"`, an undefined global read, `assert(false)`, and recursion. Assert the exact corresponding class and non-empty message, then print `ok: runtime_errors`.
 
-- [ ] **Step 4: Add top-level and REPL process fixtures**
+- [x] **Step 4: Add top-level and REPL process fixtures**
 
 Create `uncaught_top.ms` containing `raise ValueError("boom")`, `.exit` containing `1`, and `.err` containing `ValueError: boom`. Add `uncaught_chain.ms` with explicit cause and `.err` containing `The above exception was the direct cause of the following exception`. Traceback frame text is checked by the script-level structure tests and by a final direct CLI assertion on `File "` and `ValueError: boom`.
 
@@ -163,7 +169,7 @@ print("recovered")
 
 Its `.out` contains `ZeroDivisionError: division by zero` followed by `recovered`. Create `repl_system_exit.ms` with stdin `raise SystemExit(9)` and `.exit` `9`.
 
-- [ ] **Step 5: Run the new suite and record expected red behavior**
+- [x] **Step 5: Run the new suite and record expected red behavior**
 
 Run:
 
@@ -173,7 +179,7 @@ python run_tests.py --filter "exception/*.ms"
 
 Expected: new language fixtures fail during compilation with `statement construct is not implemented in task 07`; process fixtures fail because exceptions are not yet raised. No fixture may be weakened or marked expected-failure in the driver.
 
-- [ ] **Step 6: Commit acceptance fixtures**
+- [x] **Step 6: Commit acceptance fixtures**
 
 ```bash
 git add tests/ms/exception
@@ -186,7 +192,7 @@ git commit -m "✅ test(vm): add task 23 exception fixtures"
 - Modify: `src/vm/ms_proto.h`, `src/vm/ms_proto.c`, `src/vm/ms_opcode.h`, `src/vm/ms_opcode.c`
 - Test: `tests/c/test_proto.c`, `tests/c/test_opcode.c`
 
-- [ ] **Step 1: Write failing metadata and round-trip tests**
+- [x] **Step 1: Write failing metadata and round-trip tests**
 
 Add a Proto test that constructs:
 
@@ -206,7 +212,7 @@ Build the Proto, assert every field survives, dump it, and assert the dump conta
 
 Change the opcode count test from 82 to 83, add `MS_OP_EXCEPTION_MATCH` to the excluded v0.1 list and its count from 19 to 20, and assert `msOpName(MS_OP_EXCEPTION_MATCH)` and `MS_OPFMT_ABC`.
 
-- [ ] **Step 2: Run focused tests and verify compile/red failures**
+- [x] **Step 2: Run focused tests and verify compile/red failures**
 
 ```bash
 cmake --build build
@@ -215,7 +221,7 @@ ctest --test-dir build -R "test_(proto|opcode)" --output-on-failure
 
 Expected: compilation fails because `MsTryBlock` lacks the new fields and `msProtoAddTryBlockEntry`/`MS_OP_EXCEPTION_MATCH` do not exist.
 
-- [ ] **Step 3: Implement the complete entry and opcode**
+- [x] **Step 3: Implement the complete entry and opcode**
 
 Use this layout and signature:
 
@@ -236,7 +242,7 @@ MsResult msProtoAddTryBlockEntry(struct MsProtoBuilder* b, const struct MsTryBlo
 
 Keep `MS_PROTO_PC_NONE` as the absent-pc sentinel. Replace the old four-argument add function at all call sites, copy entries by value, preserve sticky OOM behavior, shrink with the existing array helpers, and print both slots in `msProtoDump`. Add `MS_OP_EXCEPTION_MATCH` immediately after `MS_OP_RERAISE`, with an ABC name-table entry.
 
-- [ ] **Step 4: Run focused and regression tests**
+- [x] **Step 4: Run focused and regression tests**
 
 ```bash
 cmake --build build
@@ -245,7 +251,7 @@ ctest --test-dir build -R "test_(proto|opcode|compiler|vm)" --output-on-failure
 
 Expected: all selected tests pass; script acceptance remains red only for unimplemented language behavior.
 
-- [ ] **Step 5: Commit bytecode support**
+- [x] **Step 5: Commit bytecode support**
 
 ```bash
 git add src/vm/ms_proto.* src/vm/ms_opcode.* tests/c/test_proto.c tests/c/test_opcode.c
@@ -260,7 +266,7 @@ git commit -m "✨ feat(vm): extend exception bytecode metadata"
 - Modify: `src/vm/ms_state_internal.h`, `src/vm/ms_state.c`, `src/api/ms_state.c`, `src/api/ms_error.c`, `src/gc/ms_gc.c`
 - Test: `tests/c/test_object.c`, `tests/c/test_gc.c`, `tests/c/test_c_api.c`, `tests/ms/exception/hierarchy.ms`
 
-- [ ] **Step 1: Add failing object-model and compatibility tests**
+- [x] **Step 1: Add failing object-model and compatibility tests**
 
 Add C tests that create a state and assert:
 
@@ -275,7 +281,7 @@ MS_ASSERT_EQ(MS_TYPE_INSTANCE, msObjectTag(object));
 
 Add GC tests with exception cycles through `__context__` and traceback lists, proving live objects survive a collection and unreachable cycles are reclaimed. Add C API tests asserting `msRaiseTypeError(L, "bad %d", 3)` produces an exception whose string is `TypeError: bad 3` and `msErrorGet` still clears the error.
 
-- [ ] **Step 2: Run focused tests and verify red failures**
+- [x] **Step 2: Run focused tests and verify red failures**
 
 ```bash
 cmake --build build
@@ -284,7 +290,7 @@ ctest --test-dir build -R "test_(object|gc|c_api)" --output-on-failure
 
 Expected: compilation fails on missing exception APIs.
 
-- [ ] **Step 3: Add the public-internal exception interface and hierarchy**
+- [x] **Step 3: Add the public-internal exception interface and hierarchy**
 
 Define all 28 IDs in the task-document order and these core interfaces:
 
@@ -302,7 +308,7 @@ struct MsObject* msExceptionStr(MsState* L, struct MsException* exception);
 
 Use a topological static `{id, name, parentId}` table. Add `struct MsClass* base` to `MsClass`, mark it in class traversal, and add `struct MsClass* exceptionTypes[MS_EXC_COUNT]` to `MsState`. Initialize all types after heap initialization and before scripts or builtins can run; root partially initialized classes across allocations and leave a valid closed-state error on OOM.
 
-- [ ] **Step 4: Implement extended instance storage and attribute behavior**
+- [x] **Step 4: Implement extended instance storage and attribute behavior**
 
 Use the design's `MsException` layout with `MsInstance` first. Allocate with `MS_TYPE_INSTANCE`, initialize the base attrs table, set `klass`, and initialize all four fields to nil. `msExceptionFromObject` must first verify the tag and exception base chain before casting.
 
@@ -310,7 +316,7 @@ Route instance get/set/delete/has operations through exception helpers for `mess
 
 Delegate exception conversion from `msObjectStr` to `msExceptionStr`. Update public raise helpers to construct the matching builtin exception, preserving `MS_ERROR_OOM` if allocation fails and preserving syntax-error strings.
 
-- [ ] **Step 5: Wire exception-class calls and run object/script tests**
+- [x] **Step 5: Wire exception-class calls and run object/script tests**
 
 In both VM class-call paths, detect an exception class before generic user-class instantiation and call `msExceptionInstantiate`; reject keywords and arity greater than one. Run:
 
@@ -322,7 +328,7 @@ python run_tests.py --filter "exception/hierarchy.ms"
 
 Expected: C tests and hierarchy visibility pass. Constructor/str assertions added to `try_except_basic.ms` still stop at unimplemented try compilation and are verified in Task 5.
 
-- [ ] **Step 6: Commit the exception object model**
+- [x] **Step 6: Commit the exception object model**
 
 ```bash
 git add CMakeLists.txt src/object src/vm/ms_state* src/api/ms_state.c src/api/ms_error.c src/gc/ms_gc.c tests/c
@@ -335,11 +341,11 @@ git commit -m "✨ feat(object): add builtin exception hierarchy"
 - Modify: `src/vm/ms_vm.c`, `src/vm/ms_vm.h`, `src/compiler/ms_compiler.c`
 - Test: `tests/ms/exception/raise_forms.ms`, `tests/c/test_vm.c`
 
-- [ ] **Step 1: Add focused failing raise tests**
+- [x] **Step 1: Add focused failing raise tests**
 
 Add a C VM fixture compiling a Proto with a hidden local containing an exception and `MS_OP_RAISE`, then assert `MS_ERROR_RUNTIME` and a `ValueError` in `MsState.error`. Add a nested-call test proving frames above the current `msVmRun` stop boundary remain intact. Keep `raise_forms.ms` as the script-level red test.
 
-- [ ] **Step 2: Run tests and confirm the missing unwind path**
+- [x] **Step 2: Run tests and confirm the missing unwind path**
 
 ```bash
 cmake --build build
@@ -348,7 +354,7 @@ python run_tests.py --filter "exception/raise_forms.ms"
 
 Expected: compiler rejects `MS_AST_RAISE`; the new C test does not compile until the VM interface is added.
 
-- [ ] **Step 3: Implement raise validation, traceback hook, and unwinding**
+- [x] **Step 3: Implement raise validation, traceback hook, and unwinding**
 
 Add these interfaces:
 
@@ -363,7 +369,7 @@ Implement table lookup with exact `[pcStart, pcEnd)` containment, smallest-range
 
 Implement `MS_OP_RAISE` and `MS_OP_RERAISE` with slot bounds checks. Replace the dispatch loop's unconditional runtime `msVmDiscardFrames` with propagation through `msVmRaiseAt`; OOM and syntax failures retain their old behavior.
 
-- [ ] **Step 4: Compile raise statements and run focused tests**
+- [x] **Step 4: Compile raise statements and run focused tests**
 
 For ordinary `raise`, compile the expression into a hidden local and emit `MS_OP_RAISE`. For `raise ... from`, evaluate the exception and cause, validate/set `__cause__` through existing attribute operations, then store the exception in the raise slot. Ensure every expression temporary is removed from the compiler's tracked stack depth.
 
@@ -377,7 +383,7 @@ python run_tests.py --filter "exception/raise_forms.ms"
 
 Expected: valid raise forms reach top-level runtime errors; nested invalid forms remain red until except dispatch lands in Task 5. The C frame-boundary test passes.
 
-- [ ] **Step 5: Commit raise and unwinding**
+- [x] **Step 5: Commit raise and unwinding**
 
 ```bash
 git add src/vm/ms_vm.* src/compiler/ms_compiler.c tests/c/test_vm.c
@@ -390,7 +396,7 @@ git commit -m "✨ feat(vm): add raise and frame unwinding"
 - Modify: `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`
 - Test: `tests/ms/exception/try_except_basic.ms`, `except_matching.ms`, `raise_forms.ms`, `hierarchy.ms`
 
-- [ ] **Step 1: Run the focused scripts and record their current failures**
+- [x] **Step 1: Run the focused scripts and record their current failures**
 
 ```bash
 python run_tests.py --filter "exception/try_except_basic.ms"
@@ -399,7 +405,7 @@ python run_tests.py --filter "exception/except_matching.ms"
 
 Expected: `MS_AST_TRY` remains unimplemented.
 
-- [ ] **Step 2: Add compiler try contexts and table emission**
+- [x] **Step 2: Add compiler try contexts and table emission**
 
 Extend `MsFuncCtx` with a growable try-context stack. Each context stores the AST node, start/end pcs, handler/finally pcs, exception and pending slots, exit patch list, and a disabled flag for finally compilation. Push before compiling the try body and pop only after all copies and entries are emitted.
 
@@ -418,7 +424,7 @@ struct MsTryBlock entry = {
 
 Insert nested entries before enclosing entries. Emit no setup/pop instruction.
 
-- [ ] **Step 3: Implement matching and clause bodies**
+- [x] **Step 3: Implement matching and clause bodies**
 
 Compile each type expression into a hidden local. Bare except loads `msExceptionTypeOf(c->state, MS_EXC_EXCEPTION)` as a compiler constant, independent of global shadowing. Emit:
 
@@ -431,7 +437,7 @@ For a parenthesized multi-type expression, generate one match chain per member a
 
 Implement `MS_OP_EXCEPTION_MATCH` by validating both slots, rejecting non-exception classes with `TypeError`, and pushing `msHeapBool`. Never retain raw frame pointers across an allocating error-creation call.
 
-- [ ] **Step 4: Run focused green and regression tests**
+- [x] **Step 4: Run focused green and regression tests**
 
 ```bash
 cmake --build build
@@ -444,7 +450,7 @@ ctest --test-dir build --output-on-failure
 
 Expected: the four focused scripts pass; the aggregate CTest's only new script failures are finally/chaining/traceback/runtime-error/SystemExit features not yet implemented. All pre-existing scripts retain their behavior except intended error-object formatting differences already covered by compatibility tests.
 
-- [ ] **Step 5: Commit except dispatch**
+- [x] **Step 5: Commit except dispatch**
 
 ```bash
 git add src/compiler/ms_compiler.c src/vm/ms_vm.c
@@ -457,7 +463,7 @@ git commit -m "✨ feat(compiler): compile ordered except handlers"
 - Modify: `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`
 - Test: `tests/ms/exception/finally.ms`, `propagation.ms`, `try_except_basic.ms`
 
-- [ ] **Step 1: Isolate normal/exception finally cases in failing scripts**
+- [x] **Step 1: Isolate normal/exception finally cases in failing scripts**
 
 Run:
 
@@ -468,7 +474,7 @@ python run_tests.py --filter "exception/propagation.ms"
 
 Expected: try/finally compilation is absent. During implementation, temporarily run focused fixtures with control-flow-only functions commented only in a local command-line snippet, never by editing or weakening committed fixtures.
 
-- [ ] **Step 2: Emit normal and exceptional copies outside protected ranges**
+- [x] **Step 2: Emit normal and exceptional copies outside protected ranges**
 
 Add a shared `msCompilerCompileFinallyCopy(c, context, kind)` that compiles the same AST body with the current context disabled. Place the try normal copy after `pcEnd`, each handler normal copy after `handlerEnd`, and the exceptional copy at `finallyPc` outside both ranges.
 
@@ -480,7 +486,7 @@ msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)context->pendingSlot, 0, 0);
 
 For no-match except with finally, emit `MS_OP_MOVE pendingSlot, excSlot` before jumping to `finallyPc`. For try/finally without except, use `handlerPc = MS_PROTO_PC_NONE`.
 
-- [ ] **Step 3: Add handler coverage and deterministic nested entries**
+- [x] **Step 3: Add handler coverage and deterministic nested entries**
 
 When except and finally coexist, add a second range covering dispatch and clause bodies:
 
@@ -497,7 +503,7 @@ struct MsTryBlock handlerGuard = {
 
 Do not include any finally copy in either range. Ensure re-raise begins at a pc outside the range just executed so nested finally blocks run once, inner to outer.
 
-- [ ] **Step 4: Run normal/exception propagation and regression tests**
+- [x] **Step 4: Run normal/exception propagation and regression tests**
 
 ```bash
 cmake --build build
@@ -508,7 +514,7 @@ python run_tests.py --filter "exception/finally.ms"
 
 Expected: propagation and basic pass. `finally.ms` may still fail only at return/break/continue/tail-call cases; normal, handled, unhandled, nested, and raise-override traces must be correct before proceeding.
 
-- [ ] **Step 5: Commit exceptional finally support**
+- [x] **Step 5: Commit exceptional finally support**
 
 ```bash
 git add src/compiler/ms_compiler.c src/vm/ms_vm.c
@@ -521,7 +527,7 @@ git commit -m "✨ feat(compiler): preserve exceptional finally paths"
 - Modify: `src/compiler/ms_compiler.c`
 - Test: `tests/ms/exception/finally.ms`, `tests/ms/closures/*.ms`, `tests/ms/functions/*.ms`
 
-- [ ] **Step 1: Add exact control-flow assertions and verify red**
+- [x] **Step 1: Add exact control-flow assertions and verify red**
 
 Ensure `finally.ms` asserts the complete trace for:
 
@@ -547,13 +553,13 @@ assert(loopPaths() == [0, 1, 2])
 
 Also include return inside nested finally, multiple returns, and a tail call whose result is saved before outer finally. Run the fixture and confirm at least one control-flow case fails before changing the compiler.
 
-- [ ] **Step 2: Add out-of-line control-flow trampolines**
+- [x] **Step 2: Add out-of-line control-flow trampolines**
 
 Before emitting return/break/continue, enumerate active try contexts from innermost to outermost and include only those with finally. Save return values in dedicated hidden locals, emit a jump to a newly registered out-of-line trampoline, and compile each trampoline after leaving its own protected range.
 
 A return trampoline restores saved values in original order and emits the ordinary return/tail-return only after all crossed finally copies. A break/continue trampoline closes upvalues to the existing loop scope target and emits the original back edge or patch-list jump. Compiling a finally copy disables only its own context, so return inside finally overrides the saved completion and still crosses outer finally contexts.
 
-- [ ] **Step 3: Verify stack depth, slot ownership, and closure behavior**
+- [x] **Step 3: Verify stack depth, slot ownership, and closure behavior**
 
 For every trampoline assert compiler stack depth before and after the copy. Use per-exit hidden return slots so sibling copies cannot overwrite each other. Confirm captured locals are closed exactly once by the original return/break/continue path, not by finally copies.
 
@@ -569,7 +575,7 @@ python run_tests.py --filter "functions/*.ms"
 
 Expected: all selected tests pass, including nested override order and closed upvalues.
 
-- [ ] **Step 4: Commit control-flow finally support**
+- [x] **Step 4: Commit control-flow finally support**
 
 ```bash
 git add src/compiler/ms_compiler.c tests/ms/exception/finally.ms
@@ -583,7 +589,7 @@ git commit -m "✨ feat(compiler): run finally before control flow exits"
 - Modify: `src/cli/main.c`, `src/cli/ms_repl.c`
 - Test: `tests/ms/exception/chaining.ms`, `traceback.ms`, `uncaught_*.ms`, `system_exit_*.ms`, `repl_*.ms`
 
-- [ ] **Step 1: Run focused tests and confirm missing behavior**
+- [x] **Step 1: Run focused tests and confirm missing behavior**
 
 ```bash
 python run_tests.py --filter "exception/chaining.ms"
@@ -594,13 +600,13 @@ python run_tests.py --filter "exception/system_exit_*.ms"
 
 Expected: chaining is incomplete, traceback is nil, and top-level/SystemExit formatting is not compliant.
 
-- [ ] **Step 2: Implement implicit and explicit chaining**
+- [x] **Step 2: Implement implicit and explicit chaining**
 
 During ordinary first raise, find the innermost active handler-coverage entry with `excSlot != MS_NO_SLOT`. If the active exception differs from the new exception and cause is nil, set context to the active exception. Skip this for explicit-from raises and instances that already have traceback. `MS_OP_RERAISE` never changes either link.
 
 Store cause/context as strong GC references. Validate explicit from before the ordinary raise. Add cycle detection to uncaught chain traversal using a small dynamically allocated identity array with overflow-checked growth.
 
-- [ ] **Step 3: Capture structured traceback before unwinding**
+- [x] **Step 3: Capture structured traceback before unwinding**
 
 Implement:
 
@@ -611,13 +617,13 @@ MsResult msExceptionCaptureTraceback(MsState* L, struct MsCoroutine* co,
 
 Return immediately for non-nil traceback. Otherwise allocate and root a list, then iterate frames from `co->frameCount - 1` to zero. Use `msProtoLineAt(frame->proto, frame->pc - 1)`, proto source file, and proto name; substitute `<module>` for the top-level name. Build each dict with rooted keys and values, append in inner-to-outer order, and assign the completed list to `exception->traceback` before removing its temporary root. Any OOM leaves `MS_ERROR_OOM` and does not substitute another exception.
 
-- [ ] **Step 4: Format uncaught exceptions and implement SystemExit**
+- [x] **Step 4: Format uncaught exceptions and implement SystemExit**
 
 Implement `msExceptionPrintUncaught(MsState*, MsObject*, FILE*)` with traceback and cause/context prefixes. Update CLI error reporting to use it instead of treating the error as a plain string. Update REPL to print ordinary uncaught exceptions, clear the error, and continue.
 
 Add a CLI helper that recognizes SystemExit in `MsState.error`: nil returns 0, int returns its process exit value, string writes the message and returns 1. Apply it in script, `-e`, and REPL paths without printing traceback. Other runtime exceptions return 1; syntax and OOM retain 2 and 3.
 
-- [ ] **Step 5: Run all chaining/process tests and regressions**
+- [x] **Step 5: Run all chaining/process tests and regressions**
 
 ```bash
 cmake --build build
@@ -631,7 +637,7 @@ python run_tests.py --filter "cli/repl_*.ms"
 
 Expected: all selected tests pass; traceback has stable line/function data and re-raise identity; no SystemExit case prints traceback.
 
-- [ ] **Step 6: Commit diagnostics and chaining**
+- [x] **Step 6: Commit diagnostics and chaining**
 
 ```bash
 git add src/object/ms_exception.* src/vm/ms_vm.c src/cli tests/ms/exception
@@ -645,7 +651,7 @@ git commit -m "✨ feat(vm): add exception chains and traceback"
 - Modify: `src/api/ms_error.c`, `src/cli/ms_repl.c`
 - Test: `tests/ms/exception/runtime_errors.ms`, existing error fixtures, `tests/c/test_c_api.c`
 
-- [ ] **Step 1: Run runtime-error acceptance and inventory old failures**
+- [x] **Step 1: Run runtime-error acceptance and inventory old failures**
 
 ```bash
 python run_tests.py --filter "exception/runtime_errors.ms"
@@ -653,13 +659,13 @@ python run_tests.py --filter "exception/runtime_errors.ms"
 
 Expected: explicit raises work, but one or more divide/type/name/assert/recursion cases bypass handlers or have the wrong class. Inventory all `msRaise*` call sites in the listed files and map prefix-bearing legacy messages to stable exception IDs.
 
-- [ ] **Step 2: Route direct VM failures through typed raise helpers**
+- [x] **Step 2: Route direct VM failures through typed raise helpers**
 
 Use `msVmRaiseFmt` for division by zero, undefined names, invalid types/calls, and recursion. For deep call failures that happen before a new frame exists, unwind from the actual current frame. For binary operations, leave operands rooted until exception construction completes.
 
 At C-function and container-operation return boundaries, if `L->error` already contains an exception, pass it to `msVmRaiseAt` rather than wrapping its formatted text. Remove location-prefix wrapping from script exceptions; traceback owns source locations. Avoid double capture when an exception crosses nested VM entries.
 
-- [ ] **Step 3: Update legacy public raise helpers and error compatibility**
+- [x] **Step 3: Update legacy public raise helpers and error compatibility**
 
 Map helper functions as follows:
 
@@ -673,7 +679,7 @@ msRaiseOSError        -> MS_EXC_OS_ERROR
 
 `msExceptionIdFromLegacyMessage` recognizes existing `NameError`, `IndexError`, `KeyError`, `AttributeError`, `RecursionError`, `ZeroDivisionError`, and `RuntimeError` prefixes, strips exactly that prefix from the stored message, and defaults unprefixed runtime failures to `RuntimeError`. Preserve full OS error text. Public `msRaise` accepts an existing exception object; invalid objects become TypeError.
 
-- [ ] **Step 4: Run all error and regression suites**
+- [x] **Step 4: Run all error and regression suites**
 
 ```bash
 cmake --build build
@@ -688,7 +694,7 @@ python run_tests.py
 
 Expected: every task 23 exception fixture and every pre-existing test passes. Update old expected stderr only where structured traceback intentionally replaces a one-line location-prefixed runtime message; do not change expected exit classes or suppress diagnostics.
 
-- [ ] **Step 5: Commit runtime-error integration**
+- [x] **Step 5: Commit runtime-error integration**
 
 ```bash
 git add src/vm src/object src/api/ms_error.c src/cli/ms_repl.c tests
@@ -701,13 +707,13 @@ git commit -m "✨ feat(vm): expose runtime failures as script exceptions"
 - Modify: `docs/tasks/23-exceptions.md`, `docs/tasks/README.md`, this plan
 - Test: all configurations and hygiene checks
 
-- [ ] **Step 1: Audit every acceptance requirement against code and fixtures**
+- [x] **Step 1: Audit every acceptance requirement against code and fixtures**
 
 Check all 28 classes and parent links, no runtime setup/pop instructions, complete Proto entries, ordered/multi/bare except, four raise forms, explicit/implicit links, traceback identity, every finally path and override, SystemExit, REPL recovery, catchable runtime errors, C API compatibility, and GC roots. Confirm no task 25/26/42/43 functionality leaked into the change.
 
 Run `git diff fade9a4 --stat` and inspect the complete diff. Invoke the requesting-code-review workflow, then the code-simplify workflow after findings stabilize. Any in-scope defect gets a failing regression first and a focused fix commit.
 
-- [ ] **Step 2: Run static Debug verification**
+- [x] **Step 2: Run static Debug verification**
 
 ```bash
 cmake --build build
@@ -717,7 +723,7 @@ python run_tests.py
 
 Expected: all CTests and all scripts, including task 23 fixtures, pass. Record exact counts.
 
-- [ ] **Step 3: Run static Release verification**
+- [x] **Step 3: Run static Release verification**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -728,7 +734,7 @@ python run_tests.py --mslang build/release/mslang.exe
 
 Expected: the same CTest and script counts pass.
 
-- [ ] **Step 4: Run shared Debug verification**
+- [x] **Step 4: Run shared Debug verification**
 
 ```bash
 cmake -S . -B build/shared -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMSLANG_BUILD_SHARED=ON
@@ -739,7 +745,7 @@ python run_tests.py --mslang build/shared/mslang.exe
 
 Expected: the same CTest and script counts pass with shared-library symbol exports intact.
 
-- [ ] **Step 5: Run header, formatting, artifact, and workspace checks**
+- [x] **Step 5: Run header, formatting, artifact, and workspace checks**
 
 From `build/`, compile a probe that includes only `object/ms_exception.h` using MSVC `/W4 /WX`, with `/Fo` and `/Fd` paths below `build/`; remove only the temporary probe source/object afterward. Then run from the Worktree root:
 
@@ -751,7 +757,7 @@ git status --short
 
 Expected: standalone header compilation succeeds, no artifacts exist outside `build/`, no whitespace errors occur, and only intended source/document changes are untracked or modified before committing records.
 
-- [ ] **Step 6: Update and commit completion records**
+- [x] **Step 6: Update and commit completion records**
 
 Mark task 23 and its acceptance boxes complete only after the preceding checks pass. Record actual test counts, commits, platform, and unverified Linux/macOS/ASAN in this plan and the task document. Update `docs/tasks/README.md` task 23 to ✅.
 
