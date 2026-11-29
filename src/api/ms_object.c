@@ -138,6 +138,7 @@ struct MsObject* msNewDict(MsState* L) {
   dict->fill = 0;
   dict->indices = NULL;
   dict->mask = -1;
+  dict->mutationVersion = 0;
   return (struct MsObject*)dict;
 }
 
@@ -204,7 +205,11 @@ bool msAsBool(MsState* L, MsObject* obj) {
     msRaiseTypeError(L, "msAsBool() requires an object");
     return false;
   }
-  return msObjectIsTruthy(obj);
+  bool truthy = false;
+  if (msObjectTruthy(L, obj, &truthy) != MS_OK) {
+    return false;
+  }
+  return truthy;
 }
 
 int64_t msAsInt(MsState* L, MsObject* obj) {

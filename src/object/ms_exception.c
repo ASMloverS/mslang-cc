@@ -61,7 +61,7 @@ static bool msExceptionMessageValid(MsState* L, const struct MsClass* klass,
     return true;
   }
   return msObjectTag(message) == MS_TYPE_INT
-      && klass == msExceptionTypeOf(L, MS_EXC_SYSTEM_EXIT);
+      && msExceptionClassIsA(klass, msExceptionTypeOf(L, MS_EXC_SYSTEM_EXIT));
 }
 
 static void msExceptionTypeError(MsState* L, const char* fmt, ...) {
@@ -127,7 +127,8 @@ bool msExceptionClassIsA(const struct MsClass* klass, const struct MsClass* pare
 }
 
 bool msExceptionIsExceptionClass(MsState* L, const struct MsClass* klass) {
-  return L != NULL && msExceptionClassIsA(klass, msExceptionTypeOf(L, MS_EXC_BASE_EXCEPTION));
+  return L != NULL && klass != NULL && msClassIsUserDefined(L, (const struct MsObject*)klass)
+      && msExceptionClassIsA(klass, msExceptionTypeOf(L, MS_EXC_BASE_EXCEPTION));
 }
 
 struct MsException* msExceptionFromObject(MsState* L, struct MsObject* object) {

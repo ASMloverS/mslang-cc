@@ -27,33 +27,43 @@ static bool msDictKeysEqual(MsState* L, const struct MsObject* a, const struct M
 
 static int64_t msDictFindEntry(MsState* L, const struct MsDict* dict, const struct MsObject* key,
     uint32_t hash, int64_t* slotOut) {
-  if (dict->indices == NULL) {
-    return -1;
-  }
-  int64_t slot = (int64_t)(hash & (uint32_t)dict->mask);
-  int64_t size = dict->mask + 1;
-  for (int64_t probes = 0; probes < size && dict->indices[slot] != 0; ++probes) {
-    int32_t stored = dict->indices[slot];
-    if (stored > 0) {
-      int64_t entryIndex = (int64_t)stored - 1;
-      const struct MsDictEntry* entry = &dict->entries[entryIndex];
-      if (entry->hash == hash) {
-        bool failed = false;
-        bool equal = msDictKeysEqual(L, entry->key, key, &failed);
-        if (failed) {
-          return -1;
-        }
-        if (equal) {
-          if (slotOut != NULL) {
-            *slotOut = slot;
+  for (;;) {
+    if (dict->indices == NULL) {
+      return -1;
+    }
+    uint64_t version = dict->mutationVersion;
+    int64_t slot = (int64_t)(hash & (uint32_t)dict->mask);
+    int64_t size = dict->mask + 1;
+    bool changed = false;
+    for (int64_t probes = 0; probes < size && dict->indices[slot] != 0; ++probes) {
+      int32_t stored = dict->indices[slot];
+      if (stored > 0) {
+        int64_t entryIndex = (int64_t)stored - 1;
+        const struct MsDictEntry* entry = &dict->entries[entryIndex];
+        if (entry->hash == hash) {
+          bool failed = false;
+          bool equal = msDictKeysEqual(L, entry->key, key, &failed);
+          if (failed) {
+            return -1;
           }
-          return entryIndex;
+          if (version != dict->mutationVersion) {
+            changed = true;
+            break;
+          }
+          if (equal) {
+            if (slotOut != NULL) {
+              *slotOut = slot;
+            }
+            return entryIndex;
+          }
         }
       }
+      slot = msDictNextSlot(slot, dict->mask);
     }
-    slot = msDictNextSlot(slot, dict->mask);
+    if (!changed) {
+      return -1;
+    }
   }
-  return -1;
 }
 
 static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
@@ -109,6 +119,7 @@ static MsResult msDictGrow(MsState* L, struct MsDict* dict) {
   dict->entriesLen = newCount;
   dict->fill = newCount;
   dict->mask = newMask;
+  ++dict->mutationVersion;
   msGcAccountAlloc(&L->gc, (size_t)newSize * (sizeof(*entries) + sizeof(*indices)));
   return MS_OK;
 }
@@ -154,18 +165,26 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
         int64_t entryIndex = (int64_t)stored - 1;
         struct MsDictEntry* entry = &dict->entries[entryIndex];
         if (entry->hash == hash) {
+          uint64_t version = dict->mutationVersion;
           bool failed = false;
           bool equal = msDictKeysEqual(L, entry->key, key, &failed);
           if (failed) {
             return msStateErrorResult(L);
           }
+          if (version != dict->mutationVersion) {
+            slot = -1;
+            break;
+          }
           if (equal) {
-            entry->value = value;
+            dict->entries[entryIndex].value = value;
             return MS_OK;
           }
         }
       }
       slot = msDictNextSlot(slot, dict->mask);
+    }
+    if (slot < 0) {
+      continue;
     }
     if (dict->indices[slot] == 0) {
       break;
@@ -182,6 +201,7 @@ MsResult msDictSetValueHashed(MsState* L, struct MsDict* dict, struct MsObject* 
   dict->entries[entryIndex].value = value;
   dict->entries[entryIndex].hash = hash;
   ++dict->used;
+  ++dict->mutationVersion;
   return MS_OK;
 }
 
@@ -235,6 +255,7 @@ MsResult msDictRemoveEntryHashed(MsState* L, struct MsDict* dict, struct MsObjec
   dict->entries[entryIndex].value = NULL;
   dict->entries[entryIndex].hash = 0;
   --dict->used;
+  ++dict->mutationVersion;
   return MS_OK;
 }
 

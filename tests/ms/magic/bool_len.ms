@@ -45,4 +45,12 @@ while falseValue {
     count += 1
 }
 assert(count == 0)
+caught := false
+try {
+    assert(falseValue)
+} except AssertionError {
+    caught = true
+}
+assert(caught)
+print("", end = "", flush = falseValue)
 print("magic bool len ok")

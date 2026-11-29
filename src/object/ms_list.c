@@ -70,8 +70,8 @@ bool msListRemove(MsState* L, struct MsList* list, struct MsObject* value) {
   MS_ASSERT(list != NULL);
   MS_ASSERT(value != NULL);
   for (int64_t i = 0; i < list->len; ++i) {
-    bool equal = msObjectValueEquals(L, list->items[i], value);
-    if (msStateErrorResult(L) != MS_OK) {
+    bool equal = false;
+    if (msObjectEq(L, list->items[i], value, &equal) != MS_OK) {
       return false;
     }
     if (!equal) {
@@ -91,11 +91,12 @@ bool msListContains(MsState* L, struct MsList* list, struct MsObject* value) {
   MS_ASSERT(list != NULL);
   MS_ASSERT(value != NULL);
   for (int64_t i = 0; i < list->len; ++i) {
-    if (msObjectValueEquals(L, list->items[i], value)) {
-      return true;
-    }
-    if (msStateErrorResult(L) != MS_OK) {
+    bool equal = false;
+    if (msObjectEq(L, list->items[i], value, &equal) != MS_OK) {
       return false;
+    }
+    if (equal) {
+      return true;
     }
   }
   return false;
@@ -109,7 +110,8 @@ bool msListEqual(MsState* L, struct MsList* a, struct MsList* b) {
     return false;
   }
   for (int64_t i = 0; i < a->len; ++i) {
-    if (!msObjectValueEquals(L, a->items[i], b->items[i])) {
+    bool equal = false;
+    if (msObjectEq(L, a->items[i], b->items[i], &equal) != MS_OK || !equal) {
       return false;
     }
   }

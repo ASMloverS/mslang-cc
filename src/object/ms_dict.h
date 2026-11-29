@@ -22,6 +22,7 @@ struct MsDict {
   int64_t fill;
   int32_t* indices;
   int64_t mask;
+  uint64_t mutationVersion;
 };
 
 struct MsObject* msNewDict(MsState* L);

@@ -226,10 +226,20 @@ static bool msBuiltinWriteValue(MsState* L, struct MsStrBuf* buffer,
       struct MsObject* key = NULL;
       struct MsObject* item = NULL;
       while (msDictNext(dict, &cursor, &key, &item)) {
-        if ((itemCount > 0 && !msBuiltinBufferAppend(L, buffer, ", ", 2))
-            || !msBuiltinWriteValue(L, buffer, key, true)
-            || !msBuiltinBufferAppend(L, buffer, ": ", 2)
-            || !msBuiltinWriteValue(L, buffer, item, true)) {
+        size_t rootDepth = L->gc.rootCount;
+        MsResult rootResult = msVmRootPush(L, key);
+        if (rootResult == MS_OK) {
+          rootResult = msVmRootPush(L, item);
+        }
+        bool written = rootResult == MS_OK
+            && (itemCount == 0 || msBuiltinBufferAppend(L, buffer, ", ", 2))
+            && msBuiltinWriteValue(L, buffer, key, true)
+            && msBuiltinBufferAppend(L, buffer, ": ", 2)
+            && msBuiltinWriteValue(L, buffer, item, true);
+        while (L->gc.rootCount > rootDepth) {
+          msVmRootPop(L);
+        }
+        if (!written) {
           return false;
         }
         ++itemCount;
@@ -396,7 +406,11 @@ static bool msBuiltinParsePrintOptions(MsState* L, int64_t argc, struct MsObject
         return false;
       }
     } else {
-      options->flush = msObjectIsTruthy(value);
+      bool flush = false;
+      if (msObjectTruthy(L, value, &flush) != MS_OK) {
+        return false;
+      }
+      options->flush = flush;
     }
   }
   return true;
@@ -441,7 +455,11 @@ static struct MsObject* msBuiltinAssert(MsState* L, int64_t argc, struct MsObjec
   if (!msBuiltinCheckArgc(L, "assert", argc, 1, 2)) {
     return NULL;
   }
-  if (msObjectIsTruthy(argv[0])) {
+  bool truthy = false;
+  if (msObjectTruthy(L, argv[0], &truthy) != MS_OK) {
+    return NULL;
+  }
+  if (truthy) {
     return msNewNil(L);
   }
   if (argc == 1) {
@@ -846,7 +864,8 @@ static struct MsObject* msBuiltinCallable(MsState* L, int64_t argc, struct MsObj
     return NULL;
   }
   MsObjTag tag = msObjectTag(argv[0]);
-  bool callable = msFunctionIsCallable(argv[0]) || tag == MS_TYPE_CLASS || tag == MS_TYPE_BOUND_METHOD
+  bool callable = msFunctionIsCallable(argv[0]) || tag == MS_TYPE_BOUND_METHOD
+      || msCTypeFromObject(L, argv[0]) != NULL || msClassIsUserDefined(L, argv[0])
       || (tag == MS_TYPE_INSTANCE && msMagicFind(L, argv[0], MS_MAGIC_CALL) != NULL);
   return msNewBool(L, callable);
 }

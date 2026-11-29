@@ -228,7 +228,13 @@ MS_TEST(cApi, instanceChecksFollowInheritance) {
   MS_ASSERT_EQ(MS_OK, msEvalString(L,
       "class A { pass }\n"
       "class B < A { pass }\n"
+      "class Sized {\n"
+      "    func __len__(self) {\n"
+      "        return 3\n"
+      "    }\n"
+      "}\n"
       "value := B()\n"
+      "sized := Sized()\n"
       "intClass := type(1)\n"));
   MsObject* value = msGetGlobal(L, "value");
   MsObject* first = msGetGlobal(L, "A");
@@ -238,6 +244,7 @@ MS_TEST(cApi, instanceChecksFollowInheritance) {
   MS_ASSERT_TRUE(msIsInstance(L, value, second));
   MS_ASSERT_TRUE(!msIsInstance(L, value, intClass));
   MS_ASSERT_TRUE(msIsInstance(L, msNewInt(L, 1), intClass));
+  MS_ASSERT_EQ(3, msLen(L, msGetGlobal(L, "sized")));
   MS_ASSERT_TRUE(!msIsInstance(L, value, msNewInt(L, 1)));
   MS_ASSERT_TRUE(msErrorOccurred(L));
   msCloseState(L);
@@ -803,6 +810,24 @@ MS_TEST(cApi, nullArguments) {
   msCloseState(L);
 }
 
+MS_TEST(cApi, cTypeCannotBeUsedAsExceptionClass) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  const MsTypeDef definition = {
+    .name = "NativeType",
+    .instanceSize = 1,
+  };
+  MsObject* type = msDefineType(L, &definition);
+  MS_ASSERT_TRUE(type != NULL);
+  msRootPush(L, type);
+  msSetGlobal(L, "NativeType", type);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msEvalString(L, "raise NativeType\n"));
+  MS_ASSERT_TRUE(msErrorOccurred(L));
+  MS_ASSERT_TRUE(msIsInstance(L, msErrorGet(L), msGetGlobal(L, "TypeError")));
+  msRootPop(L);
+  msCloseState(L);
+}
+
 MS_TEST(cApi, exceptionFormattingAndLegacyMessagesSurviveGc) {
   MsConfig config = {.gcThresholdBytes = 1};
   MsState* L = msNewStateWithConfig(&config);
@@ -846,6 +871,7 @@ static const MsTestCase msTestCases[] = {
   {"cApi.customTypeLifecycleAndAlignment", testcApicustomTypeLifecycleAndAlignment},
   {"cApi.callableAndClassTypeTags", testcApicallableAndClassTypeTags},
   {"cApi.nullArguments", testcApinullArguments},
+  {"cApi.cTypeCannotBeUsedAsExceptionClass", testcApicTypeCannotBeUsedAsExceptionClass},
   {"cApi.exceptionFormattingAndLegacyMessagesSurviveGc",
       testcApiexceptionFormattingAndLegacyMessagesSurviveGc},
 };

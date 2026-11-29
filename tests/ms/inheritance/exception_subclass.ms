@@ -17,6 +17,16 @@ class CustomError < Exception {
     }
 }
 
+class RaisedError < Exception {
+    func __init__(self, message = "raised") {
+        self.message = message
+    }
+}
+
+class MyExit < SystemExit {
+    pass
+}
+
 empty := MyError()
 assert(empty.message is nil)
 assert(str(empty) == "MyError")
@@ -50,5 +60,15 @@ try {
 } except CustomError as e {
     assert(e.code == 7)
     assert(str(e) == "custom:bad")
+}
+try {
+    raise RaisedError
+} except RaisedError as e {
+    assert(e.message == "raised")
+}
+try {
+    raise MyExit(7)
+} except SystemExit as e {
+    assert(e.message == 7)
 }
 print("exception subclass ok")
