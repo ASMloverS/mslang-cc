@@ -61,7 +61,7 @@ MsObject* msModulesNewMain(MsState* L, const char* scriptPath);
 
 `import "a/b/c"` 默认绑定末段 `c`，别名形式绑定别名。编译器发射 `MS_OP_IMPORT` 后复用现有名字存储逻辑。`from` 形式把路径常量与名字表常量编码到 `MS_OP_IMPORT_FROM`，再按序存储各名字；函数内导入使用局部槽，模块级导入写入模块属性。
 
-`MsCallFrame` 增加 `struct MsModule* module`。顶层帧持有当前模块，函数调用继承调用方模块。`MS_OP_LOAD_GLOBAL` 先查当前模块 `attrs`，再查现有内建/C API 全局表；`MS_OP_STORE_GLOBAL` 写当前模块 `attrs`。该回退保留内建函数和嵌入 API 兼容性，同时隔离不同脚本的顶层变量。
+`MsCallFrame` 增加 `struct MsModule* module`，函数对象记录定义模块。顶层帧持有当前模块，普通函数帧优先使用函数的定义模块，原始 Proto 调用可显式指定模块。`MS_OP_LOAD_GLOBAL` 先查当前模块 `attrs`，再查现有内建/C API 全局表；`MS_OP_STORE_GLOBAL` 写当前模块 `attrs`。该回退保留内建函数和嵌入 API 兼容性，同时隔离不同脚本的顶层变量。
 
 `MS_OP_IMPORT` 从当前帧 `proto->sourceFile` 推导导入方目录并压入模块对象。`MS_OP_IMPORT_FROM` 导入后逐项读取属性并压栈，缺失属性抛含模块名和属性名的 `AttributeError`。两条指令的异常统一进入任务 23 的 VM 展开路径。
 
