@@ -77,6 +77,17 @@ def test_command(mslang: Path, script: Path) -> list[str]:
     return [str(mslang), str(script)]
 
 
+def resolve_ms_path(value: str) -> str:
+    """Expands repository-relative MS_PATH entries to absolute paths."""
+    resolved: list[str] = []
+    for entry in value.split(os.pathsep):
+        path = Path(entry)
+        if entry and not path.is_absolute():
+            path = REPO_ROOT / path
+        resolved.append(str(path) if entry else "")
+    return os.pathsep.join(resolved)
+
+
 def fixture_environment(
     companion: Path,
     lines: list[str],
@@ -94,6 +105,8 @@ def fixture_environment(
             )
         if temporary_dir is not None:
             value = value.replace("{tmp}", str(temporary_dir))
+        if key == "MS_PATH":
+            value = resolve_ms_path(value)
         overrides[key] = value
     return overrides
 
