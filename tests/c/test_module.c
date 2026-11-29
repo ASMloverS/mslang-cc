@@ -72,8 +72,14 @@ MS_TEST(Module, RegistryRejectsDifferentModuleUnderSameKey) {
 MS_TEST(Module, SyntaxFailureIsNotCached) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);
-  char* importerDir = msPathNormalize("../tests/fixtures/modules");
+  char* testDir = msPathDirName(__FILE__);
+  MS_ASSERT_TRUE(testDir != NULL);
+  char* fixturePath = msPathJoin(testDir, "../fixtures/modules");
+  MS_ASSERT_TRUE(fixturePath != NULL);
+  char* importerDir = msPathNormalize(fixturePath);
   MS_ASSERT_TRUE(importerDir != NULL);
+  msFree(fixturePath);
+  msFree(testDir);
   for (int attempt = 0; attempt < 2; ++attempt) {
     MsObject* module = NULL;
     MS_ASSERT_EQ(MS_ERROR_SYNTAX, msModulesImportPathFrom(L, "./bad/syntax_err", importerDir, &module));
