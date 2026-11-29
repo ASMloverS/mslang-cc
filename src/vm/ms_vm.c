@@ -830,6 +830,28 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
     }
     return result;
   }
+  if (msObjectTag(callable) == MS_TYPE_INSTANCE
+      && msMagicFind(L, callable, MS_MAGIC_CALL) != NULL) {
+    if (args->posLen == INT_MAX || (size_t)(args->posLen + 1) > SIZE_MAX / sizeof(struct MsObject*)) {
+      return msVmOom(L);
+    }
+    int positionalCount = args->posLen + 1;
+    struct MsObject** positional = msAlloc((size_t)positionalCount * sizeof(*positional));
+    if (positional == NULL) {
+      return msVmOom(L);
+    }
+    positional[0] = callable;
+    if (args->posLen > 0) {
+      memcpy(positional + 1, args->pos, (size_t)args->posLen * sizeof(*positional));
+    }
+    struct MsCallArgs callArgs = *args;
+    callArgs.pos = positional;
+    callArgs.posLen = positionalCount;
+    struct MsObject* method = msMagicFind(L, callable, MS_MAGIC_CALL);
+    MsResult result = msVmCallObject(L, co, method, &callArgs, out);
+    msFree(positional);
+    return result;
+  }
   if (msObjectTag(callable) != MS_TYPE_FUNCTION) {
     const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
     msRaiseTypeError(L, "'%s' object is not callable", msStringData(typeName));
@@ -1597,6 +1619,21 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         break;
       }
       case MS_OP_ADD:
+        if (msOpDecodeA(instr) == 1) {
+          if (!msVmCanPop(co, frame)) {
+            result = msVmErrorAt(L, frame, "evaluation stack underflow");
+            break;
+          }
+          struct MsObject* operand = co->stack[--co->stackTop];
+          struct MsObject* value = msVmUnaryOp(L, MS_OP_ADD, operand);
+          if (value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stack[co->stackTop++] = value;
+          break;
+        }
+        // fallthrough
       case MS_OP_SUB:
       case MS_OP_MUL:
       case MS_OP_DIV:
@@ -1764,6 +1801,34 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         struct MsObject* target = co->stack[co->stackTop - required];
+        if (op != MS_OP_APPEND && msObjectTag(target) == MS_TYPE_INSTANCE) {
+          MsMagicId id = op == MS_OP_INDEX ? MS_MAGIC_GETITEM
+              : op == MS_OP_SET_INDEX ? MS_MAGIC_SETITEM : MS_MAGIC_DELITEM;
+          struct MsObject* arguments[2];
+          arguments[0] = co->stack[co->stackTop - required + 1];
+          int argc = 1;
+          if (op == MS_OP_SET_INDEX) {
+            arguments[1] = co->stack[co->stackTop - 1];
+            argc = 2;
+          }
+          struct MsObject* value = NULL;
+          result = msMagicCall(L, target, id, argc, arguments, &value);
+          if (result == MS_OK && value == NULL) {
+            msRaiseTypeError(L, "object is not subscriptable");
+            result = msStateErrorResult(L);
+          }
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          if (op == MS_OP_INDEX) {
+            co->stack[co->stackTop - 2] = value;
+            --co->stackTop;
+          } else {
+            co->stackTop -= required;
+          }
+          break;
+        }
         if (op != MS_OP_APPEND && msObjectTag(target) == MS_TYPE_DICT) {
           struct MsDict* dict = (struct MsDict*)target;
           struct MsObject* key = co->stack[co->stackTop - required + 1];
@@ -2211,9 +2276,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           }
           break;
         }
-        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD) {
+        if (msObjectTag(callable) == MS_TYPE_BOUND_METHOD || msObjectTag(callable) == MS_TYPE_INSTANCE) {
           struct MsObject* value = NULL;
-          result = msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, &args, &value);
+          result = msObjectTag(callable) == MS_TYPE_BOUND_METHOD
+              ? msVmCallBoundMethod(L, co, (struct MsBoundMethod*)callable, &args, &value)
+              : msVmCallObject(L, co, callable, &args, &value);
           if (result != MS_OK || value == NULL) {
             result = msVmPropagatedErrorAt(L, frame);
             break;

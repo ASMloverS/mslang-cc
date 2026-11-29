@@ -1187,10 +1187,8 @@ static void msCompilerCompileBinary(struct MsCompiler* c, const struct MsAst* no
 
 static void msCompilerCompileUnary(struct MsCompiler* c, const struct MsAst* node) {
   if (node->as.unary.op == MS_TOKEN_PLUS) {
-    struct MsConstValue zero = {.kind = MS_CONST_INT, .intValue = 0};
-    msCompilerEmitConst(c, &zero);
     msCompilerCompileExpr(c, node->as.unary.operand);
-    msCompilerEmitABC(c, MS_OP_ADD, 0, 0, -1);
+    msCompilerEmitABC(c, MS_OP_ADD, 1, 0, 0);
     return;
   }
   msCompilerCompileExpr(c, node->as.unary.operand);

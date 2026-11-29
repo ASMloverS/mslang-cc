@@ -841,6 +841,23 @@ static struct MsObject* msBuiltinHash(MsState* L, int64_t argc, struct MsObject*
   return msNewInt(L, (int64_t)hash);
 }
 
+static struct MsObject* msBuiltinCallable(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "callable", argc, 1, 1)) {
+    return NULL;
+  }
+  MsObjTag tag = msObjectTag(argv[0]);
+  bool callable = msFunctionIsCallable(argv[0]) || tag == MS_TYPE_CLASS || tag == MS_TYPE_BOUND_METHOD
+      || (tag == MS_TYPE_INSTANCE && msMagicFind(L, argv[0], MS_MAGIC_CALL) != NULL);
+  return msNewBool(L, callable);
+}
+
+static struct MsObject* msBuiltinPow(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "pow", argc, 2, 2)) {
+    return NULL;
+  }
+  return msObjectBinaryOp(L, MS_OP_POW, argv[0], argv[1]);
+}
+
 static struct MsObject* msBuiltinAbs(MsState* L, int64_t argc, struct MsObject** argv) {
   if (!msBuiltinCheckArgc(L, "abs", argc, 1, 1)) {
     return NULL;
@@ -967,6 +984,8 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"str", msBuiltinStr},
   {"repr", msBuiltinRepr},
   {"hash", msBuiltinHash},
+  {"callable", msBuiltinCallable},
+  {"pow", msBuiltinPow},
   {"range", msBuiltinRange},
   {"abs", msBuiltinAbs},
   {"min", msBuiltinMin},
