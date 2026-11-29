@@ -1,3 +1,5 @@
+import "strings"
+
 import "basic/shared_log" as sharedLog
 
 try {
@@ -11,14 +13,14 @@ try {
     import "no/such/module"
     assert(false, "missing import must fail")
 } except ImportError as error {
-    assert("no/such/module" in error.message)
+    assert(strings.contains(error.message, "no/such/module"))
 }
 
 try {
     from "basic/greeter" import noSuchName
     assert(false, "missing attribute must fail")
 } except AttributeError as error {
-    assert("noSuchName" in error.message)
+    assert(strings.contains(error.message, "noSuchName"))
 }
 
 attempt := 0

@@ -40,6 +40,14 @@ static void pathUseForwardSlashes(char* path) {
   }
 }
 
+char msPathListSeparator(void) {
+#if defined(_WIN32)
+  return ';';
+#else
+  return ':';
+#endif
+}
+
 bool msPathIsAbsolute(const char* path) {
   if (path == NULL || path[0] == '\0') {
     return false;
@@ -220,6 +228,11 @@ static char* pathNormalizeAbsolute(const char* absolute) {
   }
   output[outputLen] = '\0';
   pathUseForwardSlashes(output);
+#if defined(_WIN32)
+  for (size_t i = 0; output[i] != '\0'; ++i) {
+    output[i] = (char)tolower((unsigned char)output[i]);
+  }
+#endif
   return output;
 }
 

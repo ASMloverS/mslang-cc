@@ -1,3 +1,5 @@
+import "strings"
+
 import "cycle/cycle_a" as cycleA
 
 assert(cycleA.definedBefore == 41)
@@ -9,7 +11,7 @@ while attempt < 2 {
         import "cycle_hard/hard_a"
         assert(false, "hard circular import must fail")
     } except AttributeError as error {
-        assert("later" in error.message)
+        assert(strings.contains(error.message, "later"))
     }
     attempt += 1
 }

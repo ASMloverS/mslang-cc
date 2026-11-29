@@ -187,6 +187,9 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
     case MS_TYPE_FUNCTION: {
       struct MsFunction* function = (struct MsFunction*)obj;
       result = msGcMarkObject(gc, (struct MsObject*)function->proto);
+      if (result == MS_OK) {
+        result = msGcMarkObject(gc, (struct MsObject*)function->module);
+      }
       for (int i = 0; result == MS_OK && i < function->defaultsLen; ++i) {
         result = msGcMarkValue(gc, function->defaults[i]);
       }

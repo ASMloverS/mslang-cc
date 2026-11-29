@@ -1,4 +1,4 @@
-import "./cycle_a"
+import "./cycle_a" as cycleA
 
 before := cycleA.definedBefore
 

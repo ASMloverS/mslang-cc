@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 
+char msPathListSeparator(void);
 bool msPathIsAbsolute(const char* path);
 bool msPathIsFile(const char* path);
 char* msPathJoin(const char* dir, const char* name);

@@ -20,6 +20,7 @@ struct MsObject* msNewFunction(MsState* L, struct MsProto* proto) {
     return NULL;
   }
   function->proto = msProtoRef(proto);
+  function->module = NULL;
   function->upvalues = NULL;
   function->upvalueCount = 0;
   function->defaults = NULL;

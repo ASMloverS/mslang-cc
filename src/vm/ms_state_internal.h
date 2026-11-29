@@ -25,6 +25,7 @@ struct MsState {
   int globalsLen;
   int globalsCap;
   struct MsObject* modules;
+  struct MsObject* mainModule;
   struct MsObject* cTypes;
   struct MsObject* error;
   struct MsString* initName;

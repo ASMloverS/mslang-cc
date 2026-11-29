@@ -7,6 +7,7 @@
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
 #include "object/ms_list.h"
+#include "object/ms_module.h"
 #include "object/ms_string.h"
 #include "stdlib/ms_stdlib.h"
 #include "vm/ms_builtin.h"
@@ -120,7 +121,13 @@ MsObject* msGetGlobal(MsState* L, const char* name) {
     msStateRestoreRoots(L, rootDepth);
     return NULL;
   }
-  struct MsObject* value = msStateGetGlobal(L, internalName);
+  struct MsObject* value = NULL;
+  if (L->mainModule != NULL) {
+    value = msDictGetValue(L, ((struct MsModule*)L->mainModule)->attrs, (struct MsObject*)internalName);
+  }
+  if (value == NULL) {
+    value = msStateGetGlobal(L, internalName);
+  }
   if (value == NULL) {
     value = msNewNil(L);
   }
@@ -147,7 +154,11 @@ void msSetGlobal(MsState* L, const char* name, MsObject* value) {
     return;
   }
   if (msGcRootPush(L, (struct MsObject*)internalName) == MS_OK) {
-    (void)msStateSetGlobal(L, internalName, value);
+    if (L->mainModule != NULL) {
+      (void)msDictSetValue(L, ((struct MsModule*)L->mainModule)->attrs, (struct MsObject*)internalName, value);
+    } else {
+      (void)msStateSetGlobal(L, internalName, value);
+    }
   }
   msStateRestoreRoots(L, rootDepth);
 }

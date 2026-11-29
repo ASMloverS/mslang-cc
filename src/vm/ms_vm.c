@@ -13,8 +13,11 @@
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
+#include "object/ms_module.h"
 #include "object/ms_operator.h"
 #include "object/ms_string.h"
+#include "module/ms_module.h"
+#include "platform/ms_path.h"
 #include "vm/ms_builtin.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
@@ -639,6 +642,9 @@ static MsResult msVmTailCallFunctionAt(MsState* L, struct MsCoroutine* co,
   co->stackTop = base + proto->localCount;
   frame->function = function;
   frame->proto = proto;
+  if (function->module != NULL) {
+    frame->module = function->module;
+  }
   frame->pc = 0;
   frame->upvalues = function->upvalues;
   frame->upvalueCount = function->upvalueCount;
@@ -727,9 +733,13 @@ static MsResult msVmPushFrameAt(MsState* L, struct MsCoroutine* co, struct MsFun
   }
   co->stackTop = base + proto->localCount;
 
+  struct MsModule* parentModule = function != NULL && function->module != NULL
+      ? function->module
+      : co->frameCount > 0 ? co->frames[co->frameCount - 1].module : (struct MsModule*)L->mainModule;
   struct MsCallFrame* frame = &co->frames[co->frameCount++];
   frame->function = function;
   frame->proto = proto;
+  frame->module = parentModule;
   frame->pc = 0;
   frame->baseIndex = base;
   frame->upvalues = function->upvalues;
@@ -1352,6 +1362,22 @@ static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, int frameIndex
   return result == MS_OK ? MS_OK : msVmPropagatedErrorAt(L, frame);
 }
 
+static MsResult msVmImport(MsState* L, const struct MsCallFrame* frame, struct MsString* path,
+    struct MsObject** outModule) {
+  const char* sourceFile = frame->proto->sourceFile == NULL ? NULL : msStringData(frame->proto->sourceFile);
+  char* importerDir = NULL;
+  if (sourceFile != NULL && sourceFile[0] != '<' && strcmp(sourceFile, "-e") != 0) {
+    importerDir = msPathDirName(sourceFile);
+    if (importerDir == NULL) {
+      msStateSetOom(L);
+      return msStateErrorResult(L);
+    }
+  }
+  MsResult result = msModulesImportPathFrom(L, msStringData(path), importerDir, outModule);
+  msFree(importerDir);
+  return result;
+}
+
 MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
   int entryFrames = co->frameCount;
   int entryTop = co->stackTop;
@@ -1490,7 +1516,13 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           break;
         }
         const struct MsString* name = (const struct MsString*)nameObject;
-        struct MsObject* value = msStateGetGlobal(L, name);
+        struct MsObject* value = NULL;
+        if (frame->module != NULL) {
+          value = msDictGetValue(L, frame->module->attrs, nameObject);
+        }
+        if (value == NULL) {
+          value = msStateGetGlobal(L, name);
+        }
         if (value == NULL) {
           result = msVmUndefinedGlobalAt(L, frame, name);
           break;
@@ -1511,8 +1543,70 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           result = msVmErrorAt(L, frame, "evaluation stack underflow");
           break;
         }
-        struct MsObject* value = co->stack[--co->stackTop];
-        result = msStateSetGlobal(L, (const struct MsString*)nameObject, value);
+        struct MsObject* value = co->stack[co->stackTop - 1];
+        if (frame->module != NULL) {
+          result = msDictSetValue(L, frame->module->attrs, nameObject, value);
+        } else {
+          result = msStateSetGlobal(L, (const struct MsString*)nameObject, value);
+        }
+        if (result == MS_OK) {
+          --co->stackTop;
+        }
+        break;
+      }
+      case MS_OP_IMPORT:
+      case MS_OP_IMPORT_FROM: {
+        struct MsObject* pathObject = msVmConstAt(L, frame, msOpDecodeA(instr), &result);
+        if (pathObject == NULL) {
+          break;
+        }
+        if (msObjectTag(pathObject) != MS_TYPE_STRING) {
+          result = msVmErrorAt(L, frame, "invalid import path");
+          break;
+        }
+        struct MsObject* module = NULL;
+        result = msVmImport(L, frame, (struct MsString*)pathObject, &module);
+        frame = &co->frames[co->frameCount - 1];
+        windowEnd = frame->baseIndex + frame->proto->localCount + frame->proto->stackSize;
+        if (result != MS_OK) {
+          break;
+        }
+        if (msOpDecodeOp(instr) == MS_OP_IMPORT) {
+          if (!msVmCanPush(co, frame, windowEnd)) {
+            result = msVmErrorAt(L, frame, "evaluation stack overflow");
+            break;
+          }
+          co->stack[co->stackTop++] = module;
+          break;
+        }
+        struct MsObject* namesObject = msVmConstAt(L, frame, msOpDecodeBx(instr), &result);
+        if (namesObject == NULL) {
+          break;
+        }
+        if (msObjectTag(namesObject) != MS_TYPE_LIST) {
+          result = msVmErrorAt(L, frame, "invalid import name table");
+          break;
+        }
+        struct MsList* names = (struct MsList*)namesObject;
+        for (int64_t i = 0; i < names->len; ++i) {
+          struct MsObject* nameObject = names->items[i];
+          if (nameObject == NULL || msObjectTag(nameObject) != MS_TYPE_STRING) {
+            result = msVmErrorAt(L, frame, "invalid import name");
+            break;
+          }
+          struct MsObject* value = msDictGetValue(L, ((struct MsModule*)module)->attrs, nameObject);
+          if (value == NULL) {
+            msRaiseRuntimeError(L, "AttributeError: module '%s' has no attribute '%s'",
+                msStringData(((struct MsModule*)module)->name), msStringData((struct MsString*)nameObject));
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          if (!msVmCanPush(co, frame, windowEnd)) {
+            result = msVmErrorAt(L, frame, "evaluation stack overflow");
+            break;
+          }
+          co->stack[co->stackTop++] = value;
+        }
         break;
       }
       case MS_OP_ADD:
@@ -1996,6 +2090,9 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           memcpy(defaults, co->stack + defaultsBase, (size_t)defaultCount * sizeof(*defaults));
         }
         struct MsObject* function = msNewFunction(L, (struct MsProto*)proto);
+        if (function != NULL) {
+          ((struct MsFunction*)function)->module = frame->module;
+        }
         if (function == NULL) {
           msFree(defaults);
           result = msVmPropagatedErrorAt(L, frame);
@@ -2271,6 +2368,29 @@ MsResult msCallProto(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
   }
 
   result = msVmRun(L, co, entryFrames);
+  if (result != MS_OK) {
+    co->frameCount = entryFrames;
+    co->stackTop = entryTop;
+    return result;
+  }
+  MS_ASSERT(co->stackTop == entryTop + 1);
+  *out = co->stack[entryTop];
+  return MS_OK;
+}
+
+MsResult msCallProtoInModule(MsState* L, struct MsCoroutine* co, struct MsModule* module,
+    struct MsProto* proto, int argc, struct MsObject** argv, struct MsObject** out) {
+  if (out == NULL || module == NULL) {
+    return msVmRuntimeError(L, "invalid module call arguments");
+  }
+  *out = NULL;
+  int entryFrames = co->frameCount;
+  int entryTop = co->stackTop;
+  MsResult result = msVmPushFrame(L, co, proto, argc, argv);
+  if (result == MS_OK) {
+    co->frames[co->frameCount - 1].module = module;
+    result = msVmRun(L, co, entryFrames);
+  }
   if (result != MS_OK) {
     co->frameCount = entryFrames;
     co->stackTop = entryTop;

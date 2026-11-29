@@ -11,6 +11,7 @@
 struct MsFunction {
   struct MsObjectHeader header;
   struct MsProto* proto;
+  struct MsModule* module;
   struct MsUpvalue** upvalues;
   int upvalueCount;
   struct MsObject** defaults;

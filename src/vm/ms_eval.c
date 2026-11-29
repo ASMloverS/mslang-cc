@@ -1,15 +1,19 @@
-#include <mslang/state.h>
+#include "vm/ms_eval.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
+#include <mslang/state.h>
+
 #include "compiler/ms_compiler.h"
 #include "core/ms_diag.h"
 #include "core/ms_memory.h"
 #include "lexer/ms_lexer.h"
+#include "module/ms_module.h"
 #include "parser/ms_ast.h"
 #include "parser/ms_parser.h"
+#include "platform/ms_path.h"
 #include "vm/ms_proto.h"
 #include "vm/ms_state_internal.h"
 #include "vm/ms_vm.h"
@@ -89,13 +93,13 @@ static void msEvalSetDiagnostics(MsState* L, const struct MsDiagList* diags) {
   msFree(message);
 }
 
-MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
-    const char* chunkName, uint32_t flags) {
-  if (L == NULL) {
+static MsResult msEvalSourceInModule(MsState* L, struct MsModule* module, const char* source,
+    size_t sourceLen, const char* chunkName, uint32_t flags) {
+  if (L == NULL || module == NULL) {
     return MS_ERROR_RUNTIME;
   }
   if (source == NULL || chunkName == NULL) {
-    msRaiseRuntimeError(L, "msEvalSource() requires source and chunk name");
+    msRaiseRuntimeError(L, "module evaluation requires source and chunk name");
     return MS_ERROR_RUNTIME;
   }
   msStateClearError(L);
@@ -147,7 +151,9 @@ MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
   }
   if (result == MS_OK) {
     struct MsObject* ignored = NULL;
-    result = msCallProto(L, &L->main, proto, 0, NULL, &ignored);
+    int entryTop = L->main.stackTop;
+    result = msCallProtoInModule(L, &L->main, module, proto, 0, NULL, &ignored);
+    L->main.stackTop = entryTop;
   }
   if (rooted) {
     msGcRootPop(L);
@@ -162,8 +168,57 @@ MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
   return result;
 }
 
+static MsResult msEvalEnsureMain(MsState* L, const char* scriptPath) {
+  if (L->mainModule != NULL) {
+    return MS_OK;
+  }
+  struct MsObject* module = msModulesNewMain(L, scriptPath);
+  if (module == NULL) {
+    return msStateErrorResult(L);
+  }
+  L->mainModule = module;
+  return MS_OK;
+}
+
+MsResult msEvalSourceWithFlags(MsState* L, const char* source, size_t sourceLen,
+    const char* chunkName, uint32_t flags) {
+  if (L == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  MsResult result = msEvalEnsureMain(L, NULL);
+  if (result != MS_OK) {
+    return result;
+  }
+  return msEvalSourceInModule(L, (struct MsModule*)L->mainModule, source, sourceLen, chunkName, flags);
+}
+
 MsResult msEvalSource(MsState* L, const char* source, size_t sourceLen, const char* chunkName) {
   return msEvalSourceWithFlags(L, source, sourceLen, chunkName, MS_COMPILE_DEFAULT);
+}
+
+MsResult msEvalFileInModule(MsState* L, struct MsModule* module, const char* filePath) {
+  if (L == NULL || module == NULL) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (filePath == NULL) {
+    msRaiseRuntimeError(L, "module evaluation requires a path");
+    return MS_ERROR_RUNTIME;
+  }
+  char* normalized = msPathNormalize(filePath);
+  if (normalized == NULL) {
+    msStateSetOom(L);
+    return msStateErrorResult(L);
+  }
+  size_t sourceLen = 0;
+  char* source = msEvalReadFile(L, normalized, &sourceLen);
+  if (source == NULL) {
+    msFree(normalized);
+    return msStateErrorResult(L);
+  }
+  MsResult result = msEvalSourceInModule(L, module, source, sourceLen, normalized, MS_COMPILE_DEFAULT);
+  msFree(source);
+  msFree(normalized);
+  return result;
 }
 
 MsResult msEvalFile(MsState* L, const char* path) {
@@ -174,13 +229,15 @@ MsResult msEvalFile(MsState* L, const char* path) {
     msRaiseRuntimeError(L, "msEvalFile() requires a path");
     return MS_ERROR_RUNTIME;
   }
-  msStateClearError(L);
-  size_t sourceLen = 0;
-  char* source = msEvalReadFile(L, path, &sourceLen);
-  if (source == NULL) {
+  char* normalized = msPathNormalize(path);
+  if (normalized == NULL) {
+    msStateSetOom(L);
     return msStateErrorResult(L);
   }
-  MsResult result = msEvalSource(L, source, sourceLen, path);
-  msFree(source);
+  MsResult result = msEvalEnsureMain(L, normalized);
+  msFree(normalized);
+  if (result == MS_OK) {
+    result = msEvalFileInModule(L, (struct MsModule*)L->mainModule, path);
+  }
   return result;
 }
