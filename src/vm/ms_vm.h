@@ -9,6 +9,7 @@
 #include "vm/ms_upvalue.h"
 
 typedef struct MsState MsState;
+struct MsModule;
 
 #define MS_VM_STACK_INIT_CAP 64
 #define MS_VM_STACK_MAX_CAP (1 << 20)
@@ -18,6 +19,7 @@ typedef struct MsState MsState;
 struct MsCallFrame {
   struct MsFunction* function;
   struct MsProto* proto;
+  struct MsModule* module;
   int pc;
   int baseIndex;
   struct MsUpvalue** upvalues;
@@ -52,5 +54,7 @@ MsResult msVmCallObject(MsState* L, struct MsCoroutine* co, struct MsObject* cal
 // Raw Proto calls require full ordinary arity and do not synthesize function-object defaults.
 MsResult msCallProto(MsState* L, struct MsCoroutine* co, struct MsProto* proto,
     int argc, struct MsObject** argv, struct MsObject** out);
+MsResult msCallProtoInModule(MsState* L, struct MsCoroutine* co, struct MsModule* module,
+    struct MsProto* proto, int argc, struct MsObject** argv, struct MsObject** out);
 
 #endif  // MSLANG_SRC_VM_MS_VM_H_

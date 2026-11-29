@@ -129,6 +129,9 @@ MsResult msGcMarkCoroutine(MsState* L, struct MsCoroutine* co) {
     if (result == MS_OK) {
       result = msGcMarkObject(&L->gc, (struct MsObject*)frame->proto);
     }
+    if (result == MS_OK) {
+      result = msGcMarkObject(&L->gc, (struct MsObject*)frame->module);
+    }
     for (int j = 0; result == MS_OK && j < frame->upvalueCount; ++j) {
       struct MsUpvalue* upvalue = frame->upvalues[j];
       struct MsObject* value = upvalue->location != NULL ? *upvalue->location : upvalue->closed;
@@ -154,7 +157,10 @@ MsResult msGcMarkRoots(MsState* L) {
     }
   }
   if (result == MS_OK) {
-    result = msGcMarkObject(&L->gc, L->builtinModules);
+    result = msGcMarkObject(&L->gc, L->modules);
+  }
+  if (result == MS_OK) {
+    result = msGcMarkObject(&L->gc, L->mainModule);
   }
   if (result == MS_OK) {
     result = msGcMarkObject(&L->gc, L->cTypes);

@@ -1,3 +1,5 @@
+import "fmt"
+
 class Both {
     func __str__(self) {
         return "str"

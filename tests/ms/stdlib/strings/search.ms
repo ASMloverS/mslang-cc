@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.contains("héllo", "llo"))
 assert(not strings.contains("héllo", "xyz"))
 assert(strings.contains("abc", ""))

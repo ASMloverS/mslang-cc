@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [23 异常系统](23-exceptions.md) |
+| v0.2 | ✅ | [23 异常系统](23-exceptions.md) |
 
 ## 任务目标
 
@@ -278,16 +278,24 @@ VM 指令语义（任务 08 的 VM 扩展，契约同上）：
 - `import_repl_relative.ms`（配 `.cliargs` 注入 `-e 'import "./x"'` 与 `.exit` 内容 `1`）：`-e` 片段中的相对导入报 `ImportError` 并以退出码 1 结束。
 - `import_failure_retry.ms`（配 `.env`）：`import "bad/syntax_err"` 报语法诊断失败；两次尝试均失败（不缓存失败模块）。
 
+## 实现与验证记录
+
+- 已交付模块对象元数据、统一注册表、平台路径层、四级解析、双键缓存、循环导入、失败回滚、三种 import 形式、模块命名空间和主模块判定；函数对象保存定义模块，保证跨模块调用读取正确的全局环境。
+- `tests/ms/modules/` 包含 10 个验收脚本，`tests/fixtures/modules/` 覆盖文件/包优先级、相对导入、内建防遮蔽、循环与失败模块；C 测试另覆盖路径、注册表、原生元数据、语法失败重试和 import 字节码。
+- 2026-11-29 在 Windows MSVC 上完成 static Debug、static Release、shared Debug 验证：每种配置均为 20/20 CTests、278/278 脚本通过；新内部头文件通过 `/W4 /WX` 独立编译探针。
+- 已通过独立安装布局验证解释器上级 `lib/` 的脚本导入；构建产物检查与 `git diff --check` 通过。
+- Linux、macOS 与 ASAN 未在本环境验证。
+
 ## 验收标准
 
-- [ ] `src/module/ms_module.{c,h}` 与 `src/platform/ms_path.{c,h}` 存在，guard 分别为 `MSLANG_SRC_MODULE_MS_MODULE_H_` / `MSLANG_SRC_PLATFORM_MS_PATH_H_`，头文件自包含，代码风格通过 10-c-style 检查（2 空格缩、120 列、K&R、星号贴类型、`struct MsModule` 不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`、平台代码仅在 `src/platform/`）。
-- [ ] 模块对象（`MS_TYPE_MODULE`）以 `attrs` dict 为命名空间，预置 `__name__`/`__file__`/`__doc__`；模块级变量即模块属性，`m.x` 访问与 `dir(m)` 枚举可用；注册表是 GC 根且 `attrs` 参与标记遍历。
-- [ ] 注册表双键（路径键 + 名键）语义符合「详细设计」第 3 节；`msModuleRegistryFind`/`msModuleRegistryAdd`/`msModuleRegistryRemove`/`msModulesLookupByName` 与任务 33/56 的假定定名一致。
-- [ ] 解析顺序完整实现：注册表优先（C 内建模块不可被同名脚本遮蔽）→ 相对路径（导入方文件目录基准）→ `MS_PATH`（平台分隔符、每次导入重新读取）→ 安装目录 `lib/`；`x.ms` 优先于 `x/__init__.ms`；动态库候选挂接点预留并注释。
-- [ ] 首次导入执行一次并缓存（重复导入 `is` 恒等）；先注册后执行支持循环导入的部分初始化语义；执行失败回滚注册表、异常原样传播、重试可行。
-- [ ] `__name__` 规则实现：入口脚本 `"__main__"`（不入注册表）、被导入模块为导入路径原文；`__file__` 为规范化绝对路径（内建 C 模块为 nil）。
-- [ ] import 三形式（末段名绑定、`as` 别名、`from` 绑定含括号形式）经 `MS_OP_IMPORT`/`MS_OP_IMPORT_FROM` 工作，模块级与函数内绑定作用域正确；`from` 导入缺失名字抛 `AttributeError`。
-- [ ] v0.1 标准库全局预绑定已移除，任务 19/20/21 既有测试补 `import` 后全部保持绿色。
-- [ ] `tests/ms/modules/` 与 `tests/fixtures/modules/` 覆盖「测试方案」全部清单项，`python run_tests.py` 全绿（含 `.exit` 负向用例），`ctest --test-dir build` 并入通过；构建产物只落在 `build/`。
-- [ ] 三平台 Debug/Release 构建通过；Debug（ASAN / `/RTC`）与任务 02 分配统计下无泄漏（解析路径串与失败回滚路径全数释放）。
-- [ ] 无 TBD/TODO 占位；对任务 06/07/08 的接口假定（dict 内部接口、`msCompileFile`/`msVmRunModule`、帧 `module` 字段）在实现时已按对应任务文档对齐命名；`ImportError`/`AttributeError` 抛出点使用任务 23 的 `msVmRaiseFmt` 与 `MS_EXC_IMPORT_ERROR`/`MS_EXC_ATTRIBUTE_ERROR`。
+- [x] `src/module/ms_module.{c,h}` 与 `src/platform/ms_path.{c,h}` 存在，guard 分别为 `MSLANG_SRC_MODULE_MS_MODULE_H_` / `MSLANG_SRC_PLATFORM_MS_PATH_H_`，头文件自包含，代码风格通过 10-c-style 检查（2 空格缩、120 列、K&R、星号贴类型、`struct MsModule` 不 typedef、堆分配只经 `msAlloc/msRealloc/msFree`、平台代码仅在 `src/platform/`）。
+- [x] 模块对象（`MS_TYPE_MODULE`）以 `attrs` dict 为命名空间，预置 `__name__`/`__file__`/`__doc__`；模块级变量即模块属性，`m.x` 访问与 `dir(m)` 枚举可用；注册表是 GC 根且 `attrs` 参与标记遍历。
+- [x] 注册表双键（路径键 + 名键）语义符合「详细设计」第 3 节；`msModuleRegistryFind`/`msModuleRegistryAdd`/`msModuleRegistryRemove`/`msModulesLookupByName` 与任务 33/56 的假定定名一致。
+- [x] 解析顺序完整实现：注册表优先（C 内建模块不可被同名脚本遮蔽）→ 相对路径（导入方文件目录基准）→ `MS_PATH`（平台分隔符、每次导入重新读取）→ 安装目录 `lib/`；`x.ms` 优先于 `x/__init__.ms`；动态库候选挂接点预留并注释。
+- [x] 首次导入执行一次并缓存（重复导入 `is` 恒等）；先注册后执行支持循环导入的部分初始化语义；执行失败回滚注册表、异常原样传播、重试可行。
+- [x] `__name__` 规则实现：入口脚本 `"__main__"`（不入注册表）、被导入模块为导入路径原文；`__file__` 为规范化绝对路径（内建 C 模块为 nil）。
+- [x] import 三形式（末段名绑定、`as` 别名、`from` 绑定含括号形式）经 `MS_OP_IMPORT`/`MS_OP_IMPORT_FROM` 工作，模块级与函数内绑定作用域正确；`from` 导入缺失名字抛 `AttributeError`。
+- [x] v0.1 标准库全局预绑定已移除，任务 19/20/21 既有测试补 `import` 后全部保持绿色。
+- [x] `tests/ms/modules/` 与 `tests/fixtures/modules/` 覆盖「测试方案」全部清单项，`python run_tests.py` 全绿（含 `.exit` 负向用例），`ctest --test-dir build` 并入通过；构建产物只落在 `build/`。
+- [ ] 三平台 Debug/Release 构建通过；Debug（ASAN / `/RTC`）与任务 02 分配统计下无泄漏（解析路径串与失败回滚路径全数释放）。Windows 三种配置与 `/RTC` 已验证，Linux、macOS、ASAN 未验证。
+- [x] 无 TBD/TODO 占位；对任务 06/07/08 的接口假定（dict 内部接口、`msCompileFile`/`msVmRunModule`、帧 `module` 字段）在实现时已按对应任务文档对齐命名；`ImportError`/`AttributeError` 抛出点使用任务 23 的 `msVmRaiseFmt` 与 `MS_EXC_IMPORT_ERROR`/`MS_EXC_ATTRIBUTE_ERROR`。

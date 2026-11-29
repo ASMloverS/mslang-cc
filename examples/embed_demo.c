@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
   if (msErrorOccurred(L)) {
     return msEmbedFail(L, "clear duplicate module error");
   }
-  if (msEvalString(L, "assert(fmt.sprintf(\"%d\", 7) == \"7\")\n") != MS_OK) {
+  if (msEvalString(L, "import \"fmt\"\nassert(fmt.sprintf(\"%d\", 7) == \"7\")\n") != MS_OK) {
     return msEmbedFail(L, "verify fmt after duplicate registration");
   }
   if (printf("mslang %s\n", runtimeVersion) < 0) {

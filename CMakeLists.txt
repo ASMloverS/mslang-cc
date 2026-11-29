@@ -64,8 +64,10 @@ set(MSLANG_SOURCES
     src/core/ms_diag.c
     src/gc/ms_gc.c
     src/lexer/ms_lexer.c
+    src/module/ms_module.c
     src/parser/ms_ast.c
     src/parser/ms_parser.c
+    src/platform/ms_path.c
     src/vm/ms_builtin.c
     src/vm/ms_eval.c
     src/vm/ms_function.c
@@ -169,6 +171,8 @@ if(MSLANG_BUILD_TESTS)
   mslang_add_c_test(test_string)
   mslang_add_c_test(test_common)
   mslang_add_c_test(test_memory)
+  mslang_add_c_test(test_module)
+  mslang_add_c_test(test_path)
   mslang_add_c_test(test_diag)
   mslang_add_c_test(test_lexer)
   mslang_add_c_test(test_parser)

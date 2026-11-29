@@ -2094,6 +2094,179 @@ static void msCompilerCompileRaise(struct MsCompiler* c, const struct MsAst* nod
   msCompilerEmitABC(c, MS_OP_RAISE, (uint8_t)slot, encodedCause, 0);
 }
 
+static char* msCompilerImportPathText(struct MsCompiler* c, const char* path, size_t pathLen,
+    size_t* outLen) {
+  if (pathLen >= 2 && path[0] == '`') {
+    *outLen = pathLen - 2;
+    char* decoded = msAlloc(*outLen + 1);
+    if (decoded != NULL) {
+      memcpy(decoded, path + 1, *outLen);
+      decoded[*outLen] = '\0';
+    }
+    return decoded;
+  }
+  if (pathLen >= 2 && path[0] == '"') {
+    char* decoded = NULL;
+    MsResult result = msLexerUnescape(path + 1, pathLen - 2, &decoded, outLen);
+    if (result != MS_OK) {
+      msCompilerFail(c, c->fn->currentNode, result, result == MS_ERROR_OOM ? 0 : 307,
+          result == MS_ERROR_OOM ? "out of memory" : "string decoding failed");
+      return NULL;
+    }
+    return decoded;
+  }
+  *outLen = pathLen;
+  char* decoded = msAlloc(pathLen + 1);
+  if (decoded != NULL) {
+    memcpy(decoded, path, pathLen);
+    decoded[pathLen] = '\0';
+  }
+  return decoded;
+}
+
+static int msCompilerImportPathConst(struct MsCompiler* c, const char* path, size_t pathLen) {
+  struct MsString* string = msStringNew(c->heap, path, pathLen);
+  if (string == NULL) {
+    msCompilerFail(c, c->fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+    return -1;
+  }
+  int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)string);
+  if (index < 0 || index > UINT8_MAX) {
+    if (index > UINT8_MAX) {
+      msCompilerFail(c, c->fn->currentNode, MS_ERROR_SYNTAX, 312, "too many constants");
+    } else {
+      msCompilerSyncBuilder(c);
+    }
+    return -1;
+  }
+  return index;
+}
+
+static void msCompilerDeclareImportBinding(struct MsCompiler* c, const struct MsAst* nameNode) {
+  struct MsString* name = msCompilerNameFromSlice(c, nameNode->as.literal.start, nameNode->as.literal.length);
+  if (name == NULL) {
+    return;
+  }
+  if (msScopeIsMarkedGlobal(&c->fn->scope, name)) {
+    return;
+  }
+  if (c->fn->isModule && c->fn->scope.scopeDepth == 0) {
+    if (msScopeMarkGlobal(&c->fn->scope, name) != MS_OK) {
+      msCompilerFail(c, nameNode, MS_ERROR_OOM, 0, "out of memory");
+    }
+    return;
+  }
+  if (!msScopeHasLocalAtDepth(&c->fn->scope, name)) {
+    (void)msCompilerDeclareLocal(c, name);
+  }
+}
+
+static int msCompilerImportNamesConst(struct MsCompiler* c, const struct MsAstList* names) {
+  struct MsList* list = (struct MsList*)msObjectAlloc(c->heap, MS_TYPE_LIST, sizeof(*list));
+  if (list == NULL) {
+    msCompilerFail(c, c->fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+    return -1;
+  }
+  list->items = NULL;
+  list->len = 0;
+  list->capacity = 0;
+  int index = msProtoAddConst(&c->fn->builder, (struct MsObject*)list);
+  if (index < 0) {
+    msCompilerSyncBuilder(c);
+    return -1;
+  }
+  if (names->count > 0) {
+    if (names->count > SIZE_MAX / sizeof(*list->items)) {
+      msCompilerFail(c, c->fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+      return -1;
+    }
+    list->items = msAlloc(names->count * sizeof(*list->items));
+    if (list->items == NULL) {
+      msCompilerFail(c, c->fn->currentNode, MS_ERROR_OOM, 0, "out of memory");
+      return -1;
+    }
+    list->capacity = (int64_t)names->count;
+  }
+  for (size_t i = 0; i < names->count; ++i) {
+    const struct MsAst* nameNode = names->items[i];
+    list->items[i] = (struct MsObject*)msCompilerNameFromSlice(c,
+        nameNode->as.literal.start, nameNode->as.literal.length);
+    if (list->items[i] == NULL) {
+      return -1;
+    }
+    ++list->len;
+  }
+  return index;
+}
+
+static void msCompilerCompileImport(struct MsCompiler* c, const struct MsAst* node) {
+  bool fromImport = node->kind == MS_AST_FROM_IMPORT;
+  const char* rawPath = fromImport ? node->as.fromImport.path : node->as.importStmt.path;
+  size_t rawPathLen = fromImport ? node->as.fromImport.pathLen : node->as.importStmt.pathLen;
+  size_t pathLen = 0;
+  char* path = msCompilerImportPathText(c, rawPath, rawPathLen, &pathLen);
+  if (path == NULL) {
+    if (c->sticky == MS_OK) {
+      msCompilerFail(c, node, MS_ERROR_OOM, 0, "out of memory");
+    }
+    return;
+  }
+  int pathIndex = msCompilerImportPathConst(c, path, pathLen);
+  if (pathIndex < 0) {
+    msFree(path);
+    return;
+  }
+  if (fromImport) {
+    const struct MsAstList* names = &node->as.fromImport.names;
+    for (size_t i = 0; i < names->count; ++i) {
+      msCompilerDeclareImportBinding(c, names->items[i]);
+    }
+    int namesIndex = msCompilerImportNamesConst(c, names);
+    if (c->sticky != MS_OK || namesIndex < 0) {
+      msFree(path);
+      return;
+    }
+    msCompilerEmitABC(c, MS_OP_IMPORT_FROM, (uint8_t)pathIndex, (uint16_t)namesIndex, (int)names->count);
+    for (size_t i = names->count; i > 0; --i) {
+      const struct MsAst* nameNode = names->items[i - 1];
+      struct MsString* name = msCompilerNameFromSlice(c, nameNode->as.literal.start, nameNode->as.literal.length);
+      if (name != NULL) {
+        msCompilerEmitStoreName(c, name);
+      }
+    }
+    msFree(path);
+    return;
+  }
+
+  const char* alias = node->as.importStmt.alias;
+  size_t aliasLen = node->as.importStmt.aliasLen;
+  if (alias == NULL) {
+    alias = path;
+    for (size_t i = 0; i < pathLen; ++i) {
+      if (path[i] == '/' || path[i] == '\\') {
+        alias = path + i + 1;
+      }
+    }
+    aliasLen = pathLen - (size_t)(alias - path);
+  }
+  struct MsAst nameNode = {
+      .kind = MS_AST_IDENT,
+      .line = node->line,
+      .column = node->column,
+  };
+  nameNode.as.literal.start = alias;
+  nameNode.as.literal.length = aliasLen;
+  msCompilerDeclareImportBinding(c, &nameNode);
+  if (c->sticky == MS_OK) {
+    msCompilerEmitABC(c, MS_OP_IMPORT, (uint8_t)pathIndex, 0, 1);
+    struct MsString* name = msCompilerNameFromSlice(c, alias, aliasLen);
+    if (name != NULL) {
+      msCompilerEmitStoreName(c, name);
+    }
+  }
+  msFree(path);
+}
+
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
@@ -2174,6 +2347,10 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_RAISE:
       msCompilerCompileRaise(c, node);
+      break;
+    case MS_AST_IMPORT:
+    case MS_AST_FROM_IMPORT:
+      msCompilerCompileImport(c, node);
       break;
     case MS_AST_FUNC_DECL:
       msCompilerCompileFunction(c, node);

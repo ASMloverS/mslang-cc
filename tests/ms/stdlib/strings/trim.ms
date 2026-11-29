@@ -1,3 +1,5 @@
+import "strings"
+
 assert(strings.trimSpace("　 hello\u00a0") == "hello")
 assert(strings.trimSpace(" \t\n") == "")
 assert(strings.trimSpace("") == "")

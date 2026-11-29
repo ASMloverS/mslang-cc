@@ -16,6 +16,7 @@
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
+#include "object/ms_module.h"
 #include "object/ms_operator.h"
 #include "object/ms_str_op.h"
 #include "object/ms_string.h"
@@ -856,6 +857,40 @@ static struct MsObject* msBuiltinMax(MsState* L, int64_t argc, struct MsObject**
   return msBuiltinMinMax(L, argc, argv, "max", true);
 }
 
+static struct MsObject* msBuiltinDir(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "dir", argc, 1, 1)) {
+    return NULL;
+  }
+  if (msObjectTag(argv[0]) != MS_TYPE_MODULE) {
+    msRaiseTypeError(L, "dir() currently requires a module");
+    return NULL;
+  }
+  struct MsObject* result = msNewList(L, 0);
+  if (result == NULL) {
+    return NULL;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  if (msGcRootPush(L, result) != MS_OK) {
+    return NULL;
+  }
+  struct MsModule* module = (struct MsModule*)argv[0];
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  MsResult status = MS_OK;
+  while (msDictNext(module->attrs, &cursor, &key, &value)) {
+    status = msListAppendValue(L, (struct MsList*)result, key);
+    if (status != MS_OK) {
+      result = NULL;
+      break;
+    }
+  }
+  while (L->gc.rootCount > rootDepth) {
+    msGcRootPop(L);
+  }
+  return result;
+}
+
 struct MsBuiltinEntry {
   const char* name;
   MsCFunction func;
@@ -865,6 +900,7 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"print", msBuiltinPrint},
   {"assert", msBuiltinAssert},
   {"len", msBuiltinLen},
+  {"dir", msBuiltinDir},
   {"type", msBuiltinType},
   {"isinstance", msBuiltinIsInstance},
   {"hasattr", msBuiltinHasAttr},

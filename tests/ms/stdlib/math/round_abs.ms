@@ -1,3 +1,5 @@
+import "math"
+
 assert(math.floor(7) == 7 and type(math.floor(7)) == type(0))
 assert(math.ceil(-7) == -7 and type(math.ceil(-7)) == type(0))
 assert(math.trunc(0) == 0 and type(math.trunc(0)) == type(0))

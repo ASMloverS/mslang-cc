@@ -1,6 +1,6 @@
 #include <mslang/module.h>
 
-#include "object/ms_dict.h"
+#include "module/ms_module.h"
 #include "object/ms_module.h"
 #include "vm/ms_state_internal.h"
 
@@ -27,9 +27,7 @@ MsResult msRegisterModule(MsState* L, const MsModuleDef* def) {
   }
   MsResult result = msGcRootPush(L, module);
   if (result == MS_OK) {
-    struct MsModule* internalModule = (struct MsModule*)module;
-    result = msDictSetValue(L, (struct MsDict*)L->builtinModules,
-        (struct MsObject*)internalModule->name, module);
+    result = msModuleRegistryAdd(L, def->name, module);
   }
   while (L->gc.rootCount > rootDepth) {
     msGcRootPop(L);

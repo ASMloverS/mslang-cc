@@ -1,3 +1,5 @@
+import "math"
+
 assert(math.__name__ == "math")
 assert(math.__doc__ == "mathematical functions and constants")
 names := [
