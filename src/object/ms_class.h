@@ -22,11 +22,13 @@ struct MsNameTable {
 };
 
 struct MsClass {
-  struct MsObjectHeader header;
-  struct MsString* name;
-  struct MsClass* base;
+  struct MsType type;
   struct MsNameTable methods;
   struct MsNameTable statics;
+  uint32_t methodVersion;
+  struct MsClass** subclasses;
+  int subclassCount;
+  int subclassCap;
 };
 
 struct MsInstance {
@@ -54,6 +56,9 @@ MsResult msClassAddMethod(MsState* L, struct MsClass* klass, struct MsString* na
 MsResult msClassAddStatic(MsState* L, struct MsClass* klass, struct MsString* name, struct MsObject* fn);
 struct MsObject* msClassFindMethod(struct MsClass* klass, const struct MsString* name);
 struct MsObject* msClassFindStatic(struct MsClass* klass, const struct MsString* name);
+MsResult msClassSetBase(MsState* L, struct MsClass* klass, struct MsType* base);
+void msClassNoteMethodChanged(struct MsClass* klass);
+bool msClassIsSubclass(const struct MsObject* derived, const struct MsObject* base);
 struct MsObject* msNewInstance(MsState* L, struct MsClass* klass);
 struct MsObject* msNewBoundMethod(MsState* L, struct MsObject* receiver, struct MsObject* callable);
 bool msClassIsUserDefined(MsState* L, const struct MsObject* obj);

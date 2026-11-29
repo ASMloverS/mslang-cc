@@ -52,10 +52,15 @@ struct MsFloat {
   double value;              // IEEE 754 double
 };
 
-// Builtin type object; user-defined classes live in ms_class, and MRO is task 25.
+#define MS_TYPE_FLAG_SCRIPT_CLASS 0x1u
+#define MS_TYPE_FLAG_EXCEPTION 0x2u
+
+// Builtin type object; user-defined classes embed this as their first member.
 struct MsType {
   struct MsObjectHeader header;   // tag == MS_TYPE_CLASS; type == &heap->types[MS_TYPE_CLASS]
   struct MsString* name;          // interned type name ("int", "str", ...)
+  struct MsType* base;
+  uint32_t flags;
 };
 
 #define MS_INT_CACHE_MIN (-256)

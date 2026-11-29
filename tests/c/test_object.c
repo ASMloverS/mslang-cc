@@ -1505,6 +1505,60 @@ MS_TEST(object, classNameTableGrowthDeleteAndIdentityHash) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, classMroVersionsAndHomeClass) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsClass* first = (struct MsClass*)msNewClass(L, msStringFromCStr(&L->heap, "First"));
+  struct MsClass* second = (struct MsClass*)msNewClass(L, msStringFromCStr(&L->heap, "Second"));
+  struct MsClass* third = (struct MsClass*)msNewClass(L, msStringFromCStr(&L->heap, "Third"));
+  MS_ASSERT_EQ(MS_OK, msClassSetBase(L, second, &first->type));
+  MS_ASSERT_EQ(MS_OK, msClassSetBase(L, third, &second->type));
+  MS_ASSERT_TRUE(msClassIsSubclass((struct MsObject*)third, (struct MsObject*)first));
+  MS_ASSERT_TRUE(msClassIsSubclass((struct MsObject*)third, (struct MsObject*)third));
+  MS_ASSERT_TRUE(!msClassIsSubclass((struct MsObject*)first, (struct MsObject*)third));
+  MS_ASSERT_EQ(1, first->subclassCount);
+  MS_ASSERT_EQ(1, second->subclassCount);
+
+  struct MsProto* proto = msAlloc(sizeof(*proto));
+  memset(proto, 0, sizeof(*proto));
+  proto->header.tag = MS_TYPE_PROTO;
+  proto->refcount = 1;
+  struct MsObject* function = msNewFunction(L, proto);
+  struct MsString* inheritedName = msStringFromCStr(&L->heap, "inherited");
+  struct MsString* overriddenName = msStringFromCStr(&L->heap, "overridden");
+  struct MsObject* override = msNewInt(L, 22);
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, first, inheritedName, function));
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, first, overriddenName, msNewInt(L, 11)));
+  MS_ASSERT_EQ(MS_OK, msClassAddMethod(L, second, overriddenName, override));
+  MS_ASSERT_TRUE(msClassFindMethod(third, inheritedName) == function);
+  MS_ASSERT_TRUE(msClassFindMethod(third, overriddenName) == override);
+  MS_ASSERT_TRUE(((struct MsFunction*)function)->homeClass == first);
+
+  uint32_t firstVersion = first->methodVersion;
+  uint32_t secondVersion = second->methodVersion;
+  uint32_t thirdVersion = third->methodVersion;
+  MS_ASSERT_EQ(MS_OK, msClassAddStatic(L, first, msStringFromCStr(&L->heap, "static"), msNewInt(L, 1)));
+  MS_ASSERT_EQ(firstVersion + 1, first->methodVersion);
+  MS_ASSERT_EQ(secondVersion + 1, second->methodVersion);
+  MS_ASSERT_EQ(thirdVersion + 1, third->methodVersion);
+  MS_ASSERT_EQ(1, msIntWordValue(msClassFindStatic(third, msStringFromCStr(&L->heap, "static"))));
+
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, (struct MsObject*)first));
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_TRUE(msClassFindMethod(third, inheritedName) == function);
+  MS_ASSERT_TRUE(((struct MsFunction*)function)->homeClass == first);
+  msGcRootPop(L);
+  msProtoFree(proto);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 MS_TEST(object, exceptionHierarchyAndExtendedLayout) {
   msMemResetStats();
   MsState* L = msNewState();
@@ -1579,6 +1633,7 @@ static const MsTestCase msTestCases[] = {
   {"object.unhashableKeysSetErrors", testobjectunhashableKeysSetErrors},
   {"object.publicContainerApi", testobjectpublicContainerApi},
   {"object.classNameTableGrowthDeleteAndIdentityHash", testobjectclassNameTableGrowthDeleteAndIdentityHash},
+  {"object.classMroVersionsAndHomeClass", testobjectclassMroVersionsAndHomeClass},
   {"object.exceptionHierarchyAndExtendedLayout", testobjectexceptionHierarchyAndExtendedLayout},
 };
 

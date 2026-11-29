@@ -150,33 +150,149 @@ struct MsObject* msNewClass(MsState* L, struct MsString* name) {
     msStateSetOom(L);
     return NULL;
   }
-  klass->name = name;
-  klass->base = NULL;
+  klass->type.name = name;
+  klass->type.base = NULL;
+  klass->type.flags = MS_TYPE_FLAG_SCRIPT_CLASS;
   msNameTableInit(&klass->methods);
   msNameTableInit(&klass->statics);
+  klass->methodVersion = 0;
+  klass->subclasses = NULL;
+  klass->subclassCount = 0;
+  klass->subclassCap = 0;
   return (struct MsObject*)klass;
 }
 
 MsResult msClassAddMethod(MsState* L, struct MsClass* klass, struct MsString* name,
     struct MsObject* fn) {
   MS_ASSERT(klass != NULL);
-  return msNameTableSet(L, &klass->methods, name, fn);
+  MsResult result = msNameTableSet(L, &klass->methods, name, fn);
+  if (result == MS_OK) {
+    if (msObjectTag(fn) == MS_TYPE_FUNCTION) {
+      ((struct MsFunction*)fn)->homeClass = klass;
+    }
+    msClassNoteMethodChanged(klass);
+  }
+  return result;
 }
 
 MsResult msClassAddStatic(MsState* L, struct MsClass* klass, struct MsString* name,
     struct MsObject* fn) {
   MS_ASSERT(klass != NULL);
-  return msNameTableSet(L, &klass->statics, name, fn);
+  MsResult result = msNameTableSet(L, &klass->statics, name, fn);
+  if (result == MS_OK) {
+    msClassNoteMethodChanged(klass);
+  }
+  return result;
 }
 
 struct MsObject* msClassFindMethod(struct MsClass* klass, const struct MsString* name) {
   MS_ASSERT(klass != NULL);
-  return msNameTableGet(&klass->methods, name);
+  for (struct MsType* current = &klass->type; current != NULL; current = current->base) {
+    if ((current->flags & MS_TYPE_FLAG_SCRIPT_CLASS) == 0) {
+      continue;
+    }
+    struct MsClass* currentClass = (struct MsClass*)current;
+    struct MsObject* method = msNameTableGet(&currentClass->methods, name);
+    if (method != NULL) {
+      return method;
+    }
+  }
+  return NULL;
 }
 
 struct MsObject* msClassFindStatic(struct MsClass* klass, const struct MsString* name) {
   MS_ASSERT(klass != NULL);
-  return msNameTableGet(&klass->statics, name);
+  for (struct MsType* current = &klass->type; current != NULL; current = current->base) {
+    if ((current->flags & MS_TYPE_FLAG_SCRIPT_CLASS) == 0) {
+      continue;
+    }
+    struct MsClass* currentClass = (struct MsClass*)current;
+    struct MsObject* method = msNameTableGet(&currentClass->statics, name);
+    if (method != NULL) {
+      return method;
+    }
+  }
+  return NULL;
+}
+
+static bool msClassObjectIsCType(const struct MsObject* obj) {
+  return msObjectTag(obj) == MS_TYPE_CLASS && obj->header.type != NULL
+      && obj->header.type->header.tag == MS_TYPE_C_TYPE;
+}
+
+MsResult msClassSetBase(MsState* L, struct MsClass* klass, struct MsType* base) {
+  MS_ASSERT(L != NULL && klass != NULL);
+  if (base == &klass->type) {
+    msRaiseTypeError(L, "class cannot inherit from itself");
+    return msStateErrorResult(L);
+  }
+  for (struct MsType* current = base; current != NULL; current = current->base) {
+    if (current == &klass->type) {
+      msRaiseTypeError(L, "class inheritance cycle");
+      return msStateErrorResult(L);
+    }
+  }
+  if (base != NULL && (base->flags & MS_TYPE_FLAG_SCRIPT_CLASS) == 0) {
+    msRaiseTypeError(L, "built-in non-exception types cannot be base classes");
+    return msStateErrorResult(L);
+  }
+  if (base != NULL && (base->flags & MS_TYPE_FLAG_SCRIPT_CLASS) != 0 && klass->type.base != base) {
+    struct MsClass* baseClass = (struct MsClass*)base;
+    if (baseClass->subclassCount == baseClass->subclassCap) {
+      if (baseClass->subclassCap > INT_MAX / 2) {
+        msStateSetOom(L);
+        return MS_ERROR_OOM;
+      }
+      int newCap = baseClass->subclassCap == 0 ? 4 : baseClass->subclassCap * 2;
+      if ((size_t)newCap > SIZE_MAX / sizeof(*baseClass->subclasses)) {
+        msStateSetOom(L);
+        return MS_ERROR_OOM;
+      }
+      struct MsClass** subclasses = msRealloc(baseClass->subclasses,
+          (size_t)newCap * sizeof(*subclasses));
+      if (subclasses == NULL) {
+        msStateSetOom(L);
+        return MS_ERROR_OOM;
+      }
+      baseClass->subclasses = subclasses;
+      baseClass->subclassCap = newCap;
+    }
+    baseClass->subclasses[baseClass->subclassCount++] = klass;
+  }
+  klass->type.base = base;
+  if (base != NULL && (base->flags & MS_TYPE_FLAG_EXCEPTION) != 0) {
+    klass->type.flags |= MS_TYPE_FLAG_EXCEPTION;
+  }
+  return MS_OK;
+}
+
+void msClassNoteMethodChanged(struct MsClass* klass) {
+  MS_ASSERT(klass != NULL);
+  ++klass->methodVersion;
+  for (int i = 0; i < klass->subclassCount; ++i) {
+    msClassNoteMethodChanged(klass->subclasses[i]);
+  }
+}
+
+bool msClassIsSubclass(const struct MsObject* derived, const struct MsObject* base) {
+  if (derived == NULL || base == NULL || msObjectTag(derived) != MS_TYPE_CLASS
+      || msObjectTag(base) != MS_TYPE_CLASS) {
+    return false;
+  }
+  if (derived == base) {
+    return true;
+  }
+  if (msClassObjectIsCType(derived) || msClassObjectIsCType(base)) {
+    return false;
+  }
+  const struct MsType* baseType = (const struct MsType*)base;
+  for (const struct MsType* current = ((const struct MsType*)derived)->base;
+      current != NULL; current = current->base) {
+    if (current == baseType) {
+      return true;
+    }
+  }
+  return false;
 }
 
 struct MsObject* msNewInstance(MsState* L, struct MsClass* klass) {
@@ -206,15 +322,9 @@ struct MsObject* msNewBoundMethod(MsState* L, struct MsObject* receiver, struct 
 }
 
 bool msClassIsUserDefined(MsState* L, const struct MsObject* obj) {
-  if (L == NULL || obj == NULL || msObjectTag(obj) != MS_TYPE_CLASS || msCTypeFromObject(L, obj) != NULL) {
-    return false;
-  }
-  for (int i = 0; i < MS_TYPE_COUNT; ++i) {
-    if (obj == (const struct MsObject*)msHeapType(&L->heap, (MsObjTag)i)) {
-      return false;
-    }
-  }
-  return true;
+  MS_UNUSED(L);
+  return obj != NULL && msObjectTag(obj) == MS_TYPE_CLASS && !msClassObjectIsCType(obj)
+      && (((const struct MsType*)obj)->flags & MS_TYPE_FLAG_SCRIPT_CLASS) != 0;
 }
 
 static struct MsObject* msClassLookupAttr(MsState* L, struct MsObject* obj, struct MsString* name,
@@ -270,7 +380,7 @@ static const char* msClassObjectName(struct MsObject* obj) {
     return msStringData(msCTypeFromInstance(obj)->name);
   }
   if (msObjectTag(obj) == MS_TYPE_INSTANCE) {
-    return msStringData(((struct MsInstance*)obj)->klass->name);
+    return msStringData(((struct MsInstance*)obj)->klass->type.name);
   }
   if (msObjectTag(obj) == MS_TYPE_CLASS) {
     return "class";
@@ -397,9 +507,12 @@ static void msClassVisitTable(const struct MsNameTable* table, MsClassChildVisit
 
 static void msClassVisitClassChildren(const struct MsClass* klass, MsClassChildVisitor visitor,
     void* context) {
-  visitor((struct MsObject*)klass->name, context);
-  if (klass->base != NULL) {
-    visitor((struct MsObject*)klass->base, context);
+  visitor((struct MsObject*)klass->type.name, context);
+  if (klass->type.base != NULL) {
+    visitor((struct MsObject*)klass->type.base, context);
+  }
+  for (int i = 0; i < klass->subclassCount; ++i) {
+    visitor((struct MsObject*)klass->subclasses[i], context);
   }
   msClassVisitTable(&klass->methods, visitor, context);
   msClassVisitTable(&klass->statics, visitor, context);
@@ -443,6 +556,10 @@ void msClassReleaseStorage(struct MsClass* klass) {
   MS_ASSERT(klass != NULL);
   msNameTableDestroy(NULL, &klass->methods);
   msNameTableDestroy(NULL, &klass->statics);
+  msFree(klass->subclasses);
+  klass->subclasses = NULL;
+  klass->subclassCount = 0;
+  klass->subclassCap = 0;
 }
 
 void msInstanceReleaseStorage(struct MsInstance* instance) {

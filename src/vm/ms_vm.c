@@ -917,7 +917,7 @@ static MsResult msVmInstantiateClass(MsState* L, struct MsCoroutine* co, struct 
   struct MsObject* init = msClassFindMethod(klass, L->initName);
   if (init == NULL) {
     if (args->posLen != 0 || args->kwLen != 0) {
-      msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->name));
+      msRaiseTypeError(L, "%s() takes no arguments", msStringData(klass->type.name));
       return msStateErrorResult(L);
     }
     *out = instance;

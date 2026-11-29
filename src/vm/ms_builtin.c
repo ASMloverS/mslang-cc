@@ -162,8 +162,8 @@ static bool msBuiltinWriteInstance(MsState* L, struct MsStrBuf* buffer,
   }
   const struct MsInstance* instance = (const struct MsInstance*)value;
   return msBuiltinBufferAppendChar(L, buffer, '<')
-      && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->name),
-          msStringByteLen(instance->klass->name))
+      && msBuiltinBufferAppend(L, buffer, msStringData(instance->klass->type.name),
+          msStringByteLen(instance->klass->type.name))
       && msBuiltinBufferAppend(L, buffer, " instance>", 10);
 }
 

@@ -190,6 +190,9 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
       if (result == MS_OK) {
         result = msGcMarkObject(gc, (struct MsObject*)function->module);
       }
+      if (result == MS_OK) {
+        result = msGcMarkObject(gc, (struct MsObject*)function->homeClass);
+      }
       for (int i = 0; result == MS_OK && i < function->defaultsLen; ++i) {
         result = msGcMarkValue(gc, function->defaults[i]);
       }
@@ -326,6 +329,8 @@ MsResult msHeapInit(MsState* L, struct MsHeap* heap) {
     heap->types[i].header.markColor = MS_GC_BLACK;
     heap->types[i].header.gcNext = NULL;
     heap->types[i].name = NULL;
+    heap->types[i].base = NULL;
+    heap->types[i].flags = 0;
   }
   // Type names come from the intern table; on OOM roll back in reverse
   // acquisition order via msHeapDestroy (which also re-zeroes *heap).
