@@ -13,6 +13,7 @@
 #include "platform/ms_path.h"
 #include "vm/ms_eval.h"
 #include "vm/ms_state_internal.h"
+#include "vm/ms_vm.h"
 
 static bool moduleRegistryKeyEquals(const struct MsObject* key, const char* text) {
   if (msObjectTag(key) != MS_TYPE_STRING) {
@@ -114,14 +115,22 @@ static MsResult moduleRaiseV(MsState* L, MsExceptionId id, const char* fmt, va_l
   if (msStateErrorResult(L) == MS_ERROR_OOM) {
     return MS_ERROR_OOM;
   }
+  size_t rootDepth = L->gc.rootCount;
   struct MsObject* message = L->error;
-  struct MsObject* exception = msExceptionNew(L, msExceptionTypeOf(L, id), message);
-  if (exception == NULL) {
-    return msStateErrorResult(L);
+  if (msGcRootPush(L, message) != MS_OK) {
+    return MS_ERROR_OOM;
   }
-  L->error = exception;
-  L->errorResult = MS_ERROR_RUNTIME;
-  return MS_ERROR_RUNTIME;
+  msStateClearError(L);
+  struct MsCoroutine empty;
+  msCoroutineInit(&empty);
+  MsResult result = msVmRaiseFmt(L, &empty, id, "%s", msStringData((struct MsString*)message));
+  struct MsException* exception = msExceptionFromObject(L, L->error);
+  if (exception != NULL) {
+    exception->traceback = msNewNil(L);
+  }
+  msCoroutineDestroy(&empty);
+  moduleRestoreRoots(L, rootDepth);
+  return result;
 }
 
 static MsResult moduleRaise(MsState* L, MsExceptionId id, const char* fmt, ...) {
@@ -393,6 +402,21 @@ MsResult msModulesExecFile(MsState* L, struct MsObject* module, const char* file
     return msStateErrorResult(L);
   }
   return msEvalFileInModule(L, (struct MsModule*)module, filePath);
+}
+
+struct MsObject* msModulesGetAttr(MsState* L, struct MsObject* module, struct MsString* name) {
+  if (L == NULL || module == NULL || msObjectTag(module) != MS_TYPE_MODULE || name == NULL) {
+    if (L != NULL) {
+      msRaiseTypeError(L, "module attribute lookup requires a module and name");
+    }
+    return NULL;
+  }
+  struct MsObject* value = msDictGetValue(L, ((struct MsModule*)module)->attrs, (struct MsObject*)name);
+  if (value == NULL) {
+    moduleRaise(L, MS_EXC_ATTRIBUTE_ERROR, "module '%s' has no attribute '%s'",
+        msStringData(((struct MsModule*)module)->name), msStringData(name));
+  }
+  return value;
 }
 
 MsResult msModulesImportPathFrom(MsState* L, const char* path, const char* importerDir,

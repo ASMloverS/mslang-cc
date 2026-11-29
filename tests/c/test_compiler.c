@@ -1531,8 +1531,42 @@ MS_TEST(compiler, emptyClassShape) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, importFormsAndBindings) {
+  MsTestFixture fix;
+  msTestCompile(&fix,
+      "import \"strings\"\n"
+      "import \"a/b\"\n"
+      "import \"a/b\" as c\n"
+      "from \"strings\" import toUpper, split\n",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_IMPORT, MS_OP_STORE_GLOBAL,
+    MS_OP_IMPORT, MS_OP_STORE_GLOBAL,
+    MS_OP_IMPORT, MS_OP_STORE_GLOBAL,
+    MS_OP_IMPORT_FROM, MS_OP_STORE_GLOBAL, MS_OP_STORE_GLOBAL,
+    MS_OP_LOAD_NIL, MS_OP_RETURN,
+  };
+  msTestAssertOps(fix.proto, expected, sizeof(expected) / sizeof(expected[0]));
+  const struct MsObject* path = msTestConstAt(fix.proto, msOpDecodeA(msTestCodeAt(fix.proto, 0)), MS_TYPE_STRING);
+  MS_ASSERT_TRUE(path != NULL && strcmp(msStringData((const struct MsString*)path), "strings") == 0);
+  const struct MsObject* binding = msTestConstAt(fix.proto, msOpDecodeBx(msTestCodeAt(fix.proto, 3)), MS_TYPE_STRING);
+  MS_ASSERT_TRUE(binding != NULL && strcmp(msStringData((const struct MsString*)binding), "b") == 0);
+  binding = msTestConstAt(fix.proto, msOpDecodeBx(msTestCodeAt(fix.proto, 5)), MS_TYPE_STRING);
+  MS_ASSERT_TRUE(binding != NULL && strcmp(msStringData((const struct MsString*)binding), "c") == 0);
+  const struct MsObject* names = msTestConstAt(fix.proto, msOpDecodeBx(msTestCodeAt(fix.proto, 6)), MS_TYPE_LIST);
+  MS_ASSERT_TRUE(names != NULL && ((const struct MsList*)names)->len == 2);
+  if (names != NULL && ((const struct MsList*)names)->len == 2) {
+    const struct MsList* list = (const struct MsList*)names;
+    MS_ASSERT_TRUE(strcmp(msStringData((const struct MsString*)list->items[0]), "toUpper") == 0);
+    MS_ASSERT_TRUE(strcmp(msStringData((const struct MsString*)list->items[1]), "split") == 0);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 static const MsTestCase msTestCases[] = {
   {"Compiler.EmptyModule", testcompileremptyModule},
+  {"Compiler.ImportFormsAndBindings", testcompilerimportFormsAndBindings},
   {"Compiler.EmptyClassShape", testcompileremptyClassShape},
   {"Compiler.ScalarLiteralsAndDedup", testcompilerscalarLiteralsAndDedup},
   {"Compiler.NumericLiteralBasesAndUnderscores", testcompilernumericLiteralBasesAndUnderscores},

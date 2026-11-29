@@ -1594,10 +1594,8 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             result = msVmErrorAt(L, frame, "invalid import name");
             break;
           }
-          struct MsObject* value = msDictGetValue(L, ((struct MsModule*)module)->attrs, nameObject);
+          struct MsObject* value = msModulesGetAttr(L, module, (struct MsString*)nameObject);
           if (value == NULL) {
-            msRaiseRuntimeError(L, "AttributeError: module '%s' has no attribute '%s'",
-                msStringData(((struct MsModule*)module)->name), msStringData((struct MsString*)nameObject));
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }

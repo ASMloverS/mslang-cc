@@ -10,7 +10,6 @@
 #include "gc/ms_gc.h"
 #include "object/ms_ctype.h"
 #include "object/ms_list.h"
-#include "object/ms_module.h"
 #include "object/ms_str_op.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"

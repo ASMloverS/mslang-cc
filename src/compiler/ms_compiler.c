@@ -2107,8 +2107,10 @@ static char* msCompilerImportPathText(struct MsCompiler* c, const char* path, si
   }
   if (pathLen >= 2 && path[0] == '"') {
     char* decoded = NULL;
-    if (msLexerUnescape(path + 1, pathLen - 2, &decoded, outLen) != MS_OK) {
-      msCompilerFail(c, c->fn->currentNode, MS_ERROR_SYNTAX, 307, "string decoding failed");
+    MsResult result = msLexerUnescape(path + 1, pathLen - 2, &decoded, outLen);
+    if (result != MS_OK) {
+      msCompilerFail(c, c->fn->currentNode, result, result == MS_ERROR_OOM ? 0 : 307,
+          result == MS_ERROR_OOM ? "out of memory" : "string decoding failed");
       return NULL;
     }
     return decoded;
