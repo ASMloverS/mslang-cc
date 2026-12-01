@@ -177,6 +177,110 @@ MS_TEST(compiler, listComprehensionFilterBytecode) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, cascadingComprehensionBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := [x + y for x in xs for y in ys]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  int iterCount = 0;
+  int nextCount = 0;
+  for (int pc = 0; pc < fix.proto->codeLen; ++pc) {
+    MsOpCode op = msOpDecodeOp(msTestCodeAt(fix.proto, pc));
+    iterCount += op == MS_OP_GET_ITER;
+    nextCount += op == MS_OP_ITER_NEXT;
+  }
+  MS_ASSERT_EQ(2, iterCount);
+  MS_ASSERT_EQ(2, nextCount);
+  int appendPc = msTestFindOp(fix.proto, MS_OP_APPEND, 0);
+  MS_ASSERT_TRUE(appendPc >= 0);
+  MS_ASSERT_EQ(3, msOpDecodeA(msTestCodeAt(fix.proto, appendPc)));
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "values := [x + y + z for x in xs for y in ys for z in zs]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  appendPc = msTestFindOp(fix.proto, MS_OP_APPEND, 0);
+  MS_ASSERT_TRUE(appendPc >= 0);
+  MS_ASSERT_EQ(4, msOpDecodeA(msTestCodeAt(fix.proto, appendPc)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(6, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, comprehensionUnpackReservesTemporarySlot) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := [first for first, second in pairs]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  int unpackPc = msTestFindOp(fix.proto, MS_OP_UNPACK, 0);
+  MS_ASSERT_TRUE(unpackPc >= 0);
+  uint32_t unpack = msTestCodeAt(fix.proto, unpackPc);
+  MS_ASSERT_EQ(2, msOpDecodeA(unpack));
+  MS_ASSERT_EQ(MS_UNPACK_NO_STAR, msOpDecodeBx(unpack));
+  int appendPc = msTestFindOp(fix.proto, MS_OP_APPEND, unpackPc + 1);
+  MS_ASSERT_TRUE(appendPc >= 0);
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, appendPc)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(5, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, comprehensionClosesCapturesFromCurrentLevel) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := [(lambda: x) for x in xs for y in ys]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  int closeCount = 0;
+  for (int pc = 0; pc < fix.proto->codeLen; ++pc) {
+    uint32_t instr = msTestCodeAt(fix.proto, pc);
+    if (msOpDecodeOp(instr) == MS_OP_CLOSE_UPVALS) {
+      ++closeCount;
+      MS_ASSERT_EQ(1, msOpDecodeA(instr));
+    }
+  }
+  MS_ASSERT_EQ(2, closeCount);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "values := [(lambda: x + y) for x in xs for y in ys]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const uint8_t expectedSlots[] = {2, 1, 1};
+  int closeIndex = 0;
+  for (int pc = 0; pc < fix.proto->codeLen; ++pc) {
+    uint32_t instr = msTestCodeAt(fix.proto, pc);
+    if (msOpDecodeOp(instr) == MS_OP_CLOSE_UPVALS) {
+      MS_ASSERT_TRUE(closeIndex < (int)MS_ARRAY_LEN(expectedSlots));
+      MS_ASSERT_EQ(expectedSlots[closeIndex], msOpDecodeA(instr));
+      ++closeIndex;
+    }
+  }
+  MS_ASSERT_EQ((int)MS_ARRAY_LEN(expectedSlots), closeIndex);
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, dictComprehensionBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := {key: value for key, value in source}\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  MS_ASSERT_TRUE(msTestFindOp(fix.proto, MS_OP_BUILD_DICT, 0) >= 0);
+  int addPc = msTestFindOp(fix.proto, MS_OP_DICT_ADD, 0);
+  MS_ASSERT_TRUE(addPc >= 2);
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, addPc)));
+  MS_ASSERT_EQ(MS_OP_LOAD_LOCAL, msOpDecodeOp(msTestCodeAt(fix.proto, addPc - 2)));
+  MS_ASSERT_EQ(1, msOpDecodeA(msTestCodeAt(fix.proto, addPc - 2)));
+  MS_ASSERT_EQ(MS_OP_LOAD_LOCAL, msOpDecodeOp(msTestCodeAt(fix.proto, addPc - 1)));
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, addPc - 1)));
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, setComprehensionBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := {x for x in xs}\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  MS_ASSERT_TRUE(msTestFindOp(fix.proto, MS_OP_BUILD_SET, 0) >= 0);
+  int addPc = msTestFindOp(fix.proto, MS_OP_SET_ADD, 0);
+  MS_ASSERT_TRUE(addPc >= 0);
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, addPc)));
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, emptyModule) {
   MsTestFixture fix;
   msTestCompile(&fix, "", MS_COMPILE_DEFAULT);
@@ -1640,6 +1744,11 @@ MS_TEST(compiler, importFormsAndBindings) {
 static const MsTestCase msTestCases[] = {
   {"Compiler.ListComprehensionBytecode", testcompilerlistComprehensionBytecode},
   {"Compiler.ListComprehensionFilterBytecode", testcompilerlistComprehensionFilterBytecode},
+  {"Compiler.CascadingComprehensionBytecode", testcompilercascadingComprehensionBytecode},
+  {"Compiler.ComprehensionUnpackReservesTemporarySlot", testcompilercomprehensionUnpackReservesTemporarySlot},
+  {"Compiler.ComprehensionClosesCapturesFromCurrentLevel", testcompilercomprehensionClosesCapturesFromCurrentLevel},
+  {"Compiler.DictComprehensionBytecode", testcompilerdictComprehensionBytecode},
+  {"Compiler.SetComprehensionBytecode", testcompilersetComprehensionBytecode},
   {"Compiler.EmptyModule", testcompileremptyModule},
   {"Compiler.ImportFormsAndBindings", testcompilerimportFormsAndBindings},
   {"Compiler.EmptyClassShape", testcompileremptyClassShape},

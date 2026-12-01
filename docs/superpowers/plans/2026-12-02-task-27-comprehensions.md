@@ -236,19 +236,19 @@ git commit -m "✨ feat(compiler): compile filtered list comprehensions"
 - Modify: `src/compiler/ms_compiler.c`
 - Test: `tests/c/test_compiler.c`, `tests/ms/comprehensions/list_multi_for.ms`, `unpack.ms`, `nested.ms`, `scope.ms`, `closure_capture.ms`, negative scope/unpack fixtures
 
-- [ ] **Step 1: Add failing nested bytecode and closure regressions**
+- [x] **Step 1: Add failing nested bytecode and closure regressions**
 
 Compile `[x + y for x in xs for y in ys]` and assert two `GET_ITER`/`ITER_NEXT` pairs and `APPEND A == 3`. Compile a dict/list source with multiple targets and assert `UNPACK` plus reverse stores. Compile `[(lambda: x) for x in xs]` and a two-level capture where only the outer `x` is captured; assert inner back edges do not close the outer slot and outer back edges close from their own target base. Assert three-level `stackSize` and that outer `break`/`continue` bytecode still targets the statement loop.
 
 Run the focused C test and new scripts; expected failures are missing recursive clause support or incorrect capture-slot behavior.
 
-- [ ] **Step 2: Complete recursive FOR and IF consumption**
+- [x] **Step 2: Complete recursive FOR and IF consumption**
 
 For each subsequent `MS_AST_FOR`, compile its iterable at runtime on every outer iteration, emit `GET_ITER`, then recurse with `levelCount + 1`. Consume all `MS_AST_IF` nodes before the next `FOR` as filters for the current level. Validate target counts `1..255`, reject non-identifier targets with the existing E301 style, support star targets through the same `UNPACK` operands as for-in, and destroy every jump-patch list on all exits.
 
 Emit key/value only for dict nodes and use the selected add opcode at the innermost level. Nested comprehensions naturally re-enter the top-level helper and push their own scope.
 
-- [ ] **Step 3: Verify cascading, unpacking, nesting, scope, and captures**
+- [x] **Step 3: Verify cascading, unpacking, nesting, scope, and captures**
 
 ```bash
 cmake --build build
@@ -263,7 +263,7 @@ python run_tests.py --mslang build/mslang.exe --filter "comprehensions/comp_*.ms
 
 Expected: all selected positive and negative fixtures pass, including each closure returning its own iteration value and `comp_var_leak.ms` exiting 1.
 
-- [ ] **Step 4: Commit complete list semantics**
+- [x] **Step 4: Commit complete list semantics**
 
 ```bash
 git add src/compiler/ms_compiler.c tests/c/test_compiler.c tests/ms/comprehensions

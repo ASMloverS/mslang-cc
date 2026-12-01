@@ -1706,6 +1706,9 @@ static void msCompilerCompileComprehensionLevel(struct MsCompiler* c, const stru
   } else {
     msCompilerEmitABC(c, MS_OP_UNPACK, (uint8_t)targets->count,
         starIndex < 0 ? MS_UNPACK_NO_STAR : (uint16_t)starIndex, (int)targets->count - 1);
+    if (c->sticky == MS_OK && c->fn->stackMax < c->fn->stackDepth + 1) {
+      c->fn->stackMax = c->fn->stackDepth + 1;
+    }
     for (size_t i = targets->count; i > 0; --i) {
       const struct MsAst* target = msCompilerTargetIdent(targets->items[i - 1]);
       struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start,
