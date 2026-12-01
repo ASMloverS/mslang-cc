@@ -1673,6 +1673,10 @@ static void msCompilerCompileComprehensionLevel(struct MsCompiler* c, const stru
     size_t clauseIndex, int levelCount) {
   const struct MsAstList* clauses = &node->as.comprehension.clauses;
   const struct MsAst* forNode = clauses->items[clauseIndex];
+  if (levelCount >= 255) {
+    msCompilerReport(c, forNode, 306, "comprehension nesting depth exceeded");
+    return;
+  }
   const struct MsAstList* targets = &forNode->as.forStmt.targets;
   int baseDepth = c->fn->stackDepth - 1;
   int targetBase = c->fn->scope.localCount;
@@ -1791,6 +1795,8 @@ static void msCompilerCompileComprehension(struct MsCompiler* c, const struct Ms
       : node->kind == MS_AST_DICT_COMP ? MS_OP_BUILD_DICT : MS_OP_BUILD_SET;
   msCompilerEmitABC(c, buildOp, 0, 0, 1);
   msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)iteratorSlot, 0, 1);
+  msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+  msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)iteratorSlot, 0, -1);
   msCompilerCompileComprehensionLevel(c, node, 0, 1);
   if (c->sticky == MS_OK) {
     MS_ASSERT(c->fn->stackDepth == baseDepth + 1);

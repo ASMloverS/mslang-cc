@@ -145,12 +145,12 @@ MS_TEST(compiler, listComprehensionBytecode) {
   MS_ASSERT_EQ(MS_OK, fix.result);
   static const MsOpCode expected[] = {
     MS_OP_LOAD_GLOBAL, MS_OP_GET_ITER, MS_OP_STORE_LOCAL, MS_OP_BUILD_LIST,
-    MS_OP_LOAD_LOCAL, MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL,
-    MS_OP_LOAD_LOCAL, MS_OP_MUL, MS_OP_APPEND, MS_OP_JUMP,
-    MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+    MS_OP_LOAD_LOCAL, MS_OP_LOAD_NIL, MS_OP_STORE_LOCAL, MS_OP_ITER_NEXT,
+    MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_MUL,
+    MS_OP_APPEND, MS_OP_JUMP, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, expected, MS_ARRAY_LEN(expected));
-  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, 10)));
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, 12)));
   if (fix.proto != NULL) {
     MS_ASSERT_EQ(4, fix.proto->stackSize);
   }
@@ -163,14 +163,15 @@ MS_TEST(compiler, listComprehensionFilterBytecode) {
   MS_ASSERT_EQ(MS_OK, fix.result);
   static const MsOpCode expected[] = {
     MS_OP_LOAD_GLOBAL, MS_OP_GET_ITER, MS_OP_STORE_LOCAL, MS_OP_BUILD_LIST,
-    MS_OP_LOAD_LOCAL, MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL,
-    MS_OP_LOAD_CONST, MS_OP_GT, MS_OP_JUMP_IF_FALSE, MS_OP_LOAD_LOCAL,
-    MS_OP_APPEND, MS_OP_JUMP, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+    MS_OP_LOAD_LOCAL, MS_OP_LOAD_NIL, MS_OP_STORE_LOCAL, MS_OP_ITER_NEXT,
+    MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_LOAD_CONST, MS_OP_GT,
+    MS_OP_JUMP_IF_FALSE, MS_OP_LOAD_LOCAL, MS_OP_APPEND, MS_OP_JUMP,
+    MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, expected, MS_ARRAY_LEN(expected));
-  uint32_t filter = msTestCodeAt(fix.proto, 10);
-  MS_ASSERT_EQ(13, 10 + 1 + msOpDecodeSAx(filter));
-  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, 12)));
+  uint32_t filter = msTestCodeAt(fix.proto, 12);
+  MS_ASSERT_EQ(15, 12 + 1 + msOpDecodeSAx(filter));
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, 14)));
   if (fix.proto != NULL) {
     MS_ASSERT_EQ(4, fix.proto->stackSize);
   }
@@ -278,6 +279,20 @@ MS_TEST(compiler, setComprehensionBytecode) {
   int addPc = msTestFindOp(fix.proto, MS_OP_SET_ADD, 0);
   MS_ASSERT_TRUE(addPc >= 0);
   MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, addPc)));
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, comprehensionRejectsAddDepthOverflow) {
+  char source[4096];
+  size_t used = (size_t)snprintf(source, sizeof(source), "values := [x");
+  for (int i = 0; i < 255; ++i) {
+    used += (size_t)snprintf(source + used, sizeof(source) - used, " for x in xs");
+  }
+  snprintf(source + used, sizeof(source) - used, "]\n");
+  MsTestFixture fix;
+  msTestCompile(&fix, source, MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
   msTestFixtureDestroy(&fix);
 }
 
@@ -1749,6 +1764,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.ComprehensionClosesCapturesFromCurrentLevel", testcompilercomprehensionClosesCapturesFromCurrentLevel},
   {"Compiler.DictComprehensionBytecode", testcompilerdictComprehensionBytecode},
   {"Compiler.SetComprehensionBytecode", testcompilersetComprehensionBytecode},
+  {"Compiler.ComprehensionRejectsAddDepthOverflow", testcompilercomprehensionRejectsAddDepthOverflow},
   {"Compiler.EmptyModule", testcompileremptyModule},
   {"Compiler.ImportFormsAndBindings", testcompilerimportFormsAndBindings},
   {"Compiler.EmptyClassShape", testcompileremptyClassShape},

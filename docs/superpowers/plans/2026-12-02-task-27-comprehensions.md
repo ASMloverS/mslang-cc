@@ -182,7 +182,8 @@ Compile `values := [x * x for x in xs]` and `values := [x for x in xs if x > 0]`
 
 ```c
 MS_OP_GET_ITER, MS_OP_STORE_LOCAL, MS_OP_BUILD_LIST, MS_OP_LOAD_LOCAL,
-MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_MUL, MS_OP_APPEND
+MS_OP_LOAD_NIL, MS_OP_STORE_LOCAL, MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL,
+MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_MUL, MS_OP_APPEND
 ```
 
 For the filtered form, locate `JUMP_IF_FALSE` and verify its target is the back-edge region. Assert `APPEND A == 2`, `stackSize` covers result/iterator/value peaks, and the loop variable is not visible to a following expression. Run `ctest --test-dir build -R test_compiler --output-on-failure` and confirm the existing E307 rejection causes the failure.
@@ -276,11 +277,11 @@ git commit -m "✨ feat(compiler): support nested comprehension bindings"
 - Modify: `src/compiler/ms_compiler.c` if earlier tasks left dict/set emission incomplete
 - Test: `tests/c/test_compiler.c`, `tests/ms/comprehensions/dict_*.ms`, `dict_unhashable_key.ms`, `set_comp_placeholder.ms`
 
-- [ ] **Step 1: Add and run failing dict/set bytecode assertions**
+- [x] **Step 1: Add and run failing dict/set bytecode assertions**
 
 Compile `{k: v for k, v in source}` and `{x for x in xs}`. Assert `BUILD_DICT 0`, key-before-value evaluation, `DICT_ADD A == levelCount + 1`, `BUILD_SET 0`, and `SET_ADD A == levelCount + 1`. Run `ctest --test-dir build -R test_compiler --output-on-failure`; fix only missing or incorrect emission revealed by these assertions.
 
-- [ ] **Step 2: Run all dict/set behavior and negative cases**
+- [x] **Step 2: Run all dict/set behavior and negative cases**
 
 ```bash
 cmake --build build
@@ -291,7 +292,7 @@ python run_tests.py --mslang build/mslang.exe --filter "comprehensions/set_comp_
 
 Expected: dict conversion, filtering, duplicate-key order, and unhashable-key behavior pass; set compilation succeeds and runtime exits 1 with the exact placeholder message.
 
-- [ ] **Step 3: Commit dict/set integration**
+- [x] **Step 3: Commit dict/set integration**
 
 ```bash
 git add src/compiler/ms_compiler.c tests/c/test_compiler.c
@@ -304,7 +305,7 @@ git commit -m "✨ feat(compiler): emit dict and set comprehensions"
 - Modify: any files needed for confirmed review findings
 - Modify: `docs/tasks/27-comprehensions.md`, `docs/tasks/README.md`, this plan
 
-- [ ] **Step 1: Review the complete diff against every acceptance item**
+- [x] **Step 1: Review the complete diff against every acceptance item**
 
 Check AST clause handling, outer-iterable scope, repeated inner iterable evaluation, all jump targets, add depths, target shadowing, per-level capture closure, stack maxima, invalid bytecode errors, GC rooting, and exact set errors. Add a failing regression for each confirmed defect before fixing it; do not make unrelated changes.
 
