@@ -20,6 +20,8 @@
 
 **Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 20/20 CTests and 347/347 scripts. Two changed headers pass standalone `/W4 /WX` probes; artifact, whitespace, line-width, and `git diff --check` checks pass. Linux, macOS, and ASAN remain unverified.
 
+**Merge:** Merge commit `9b4a08c` is on `main`; the task worktree and development branch were deleted. Merged `main` also passes 20/20 Debug CTests and 347/347 scripts.
+
 ---
 
 ## File map
@@ -353,7 +355,7 @@ git add docs/tasks/27-comprehensions.md docs/tasks/README.md docs/superpowers/pl
 git commit -m "📝 docs(comprehension): complete task 27"
 ```
 
-- [ ] **Step 6: Merge and clean up after a final clean-status check**
+- [x] **Step 6: Merge and clean up after a final clean-status check**
 
 From the main worktree, confirm no uncommitted user changes, merge `task-27-comprehensions` with a concise conventional merge commit, remove the task worktree, and delete the local development branch:
 
