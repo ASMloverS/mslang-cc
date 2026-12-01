@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [16 容器 list 与 dict](16-containers-list-dict.md)、[26 for-in 迭代协议](26-iteration-protocol.md) |
+| v0.2 | ✅ | [16 容器 list 与 dict](16-containers-list-dict.md)、[26 for-in 迭代协议](26-iteration-protocol.md) |
 
 ## 任务目标
 
@@ -88,28 +88,32 @@ static void compileComprehensionEmit(struct MsCompiler* c, const struct MsAst* n
 
 set 占位策略：`MS_OP_BUILD_SET` 与 `MS_OP_SET_ADD` 的 VM 分支在任务 32 之前一律置运行时错误 "set type not implemented (task 32)"；编译器对 `MS_AST_SET_COMP` 正常生成完整字节码（含 `MS_OP_GET_ITER` / 循环 / `MS_OP_SET_ADD`），**不**在编译期拒绝——这样任务 32 只需实现 set 对象与两条指令的真实分支，编译器零改动。此占位在任务 32 验收时删除。
 
+指令预算适配：任务 26 后 `MS_OP_COUNT` 恰为 80。为保持既有已实现指令编号不变并容纳本任务两条新指令，实现时移除 5 个没有 VM 实现的 v0.3 并发占位指令（`SPAWN`/`AWAIT`/`CHAN_NEW`/`CHAN_SEND`/`CHAN_RECV`），再把 `DICT_ADD`/`SET_ADD` 追加到枚举末尾；最终 `MS_OP_COUNT == 77`，未来并发任务随实现重新登记。
+
 ### 4. list 推导式的字节码模板
 
-以 `[elem for t in iter0 if cond]`（单层、带过滤）为例。栈布局不变量：进入推导式后，求值栈上常驻 `[it0, result]`（迭代器在下、结果容器在上之前——见下），编译期可静态算出每个 `MS_OP_*_ADD` 的 A。
+以 `[elem for t in iter0 if cond]`（单层、带过滤）为例。任务 26 定稿的 `ITER_NEXT` 要求迭代器位于栈顶，因此实现采用 `[result, it0]` 布局：最外层迭代器先暂存于隐藏局部槽，结果构建后重新载入迭代器并立即把暂存槽清为 `nil`。后续各级迭代器依次压在结果上方，编译期可静态算出每个 `MS_OP_*_ADD` 的 A。
 
 ```
   ; ---- 外层（推导式隐式作用域之外）----
   <iter0 表达式求值>                  ; 栈: [iterable]
   MS_OP_GET_ITER                     ; 栈: [it0]
+  MS_OP_STORE_LOCAL hidden           ; 暂存最外层迭代器
   ; ---- 压入推导式隐式块作用域 ----
-  MS_OP_BUILD_LIST 0                 ; 栈: [it0, result]
-L0:                                  ; 循环头（任务 26 约定：迭代器须在栈顶）
-  ; 交换使迭代器置顶由 ITER_NEXT 的既定约定决定；
-  ; 若任务 26 约定 ITER_NEXT 以 A 操作数定位迭代器，则此处无需调整。
-  MS_OP_ITER_NEXT -> Lend            ; 成功: [it0, result, v]；耗尽: 弹 it0，跳 Lend
+  MS_OP_BUILD_LIST 0                 ; 栈: [result]
+  MS_OP_LOAD_LOCAL hidden            ; 栈: [result, it0]
+  MS_OP_LOAD_NIL
+  MS_OP_STORE_LOCAL hidden           ; 清除临时引用
+L0:                                  ; 循环头，it0 在栈顶
+  MS_OP_ITER_NEXT -> Lend            ; 成功: [result, it0, v]；耗尽: 弹 it0，跳 Lend
   ; ---- 绑定目标 ----
   MS_OP_STORE_LOCAL t                ; 单目标；多目标先 MS_OP_UNPACK n 再逐个 STORE_LOCAL
   ; ---- if 过滤（可选）----
-  <cond 表达式求值>                  ; 栈: [it0, result, c]
+  <cond 表达式求值>                  ; 栈: [result, it0, c]
   MS_OP_JUMP_IF_FALSE -> Lnext       ; 假: 跳过元素发射
   ; ---- 元素发射 ----
-  <elem 表达式求值>                  ; 栈: [it0, result, e]
-  MS_OP_APPEND A=1                   ; 弹 e，追加到 result（弹出后 result 距栈顶 1 槽）
+  <elem 表达式求值>                  ; 栈: [result, it0, e]
+  MS_OP_APPEND A=2                   ; 弹 e 后 result 上方还有 it0，故深度为 2
 Lnext:                               ; if 为假的汇合点
   ; ---- 迭代级 upvalue 关闭（第 7 节）----
   [MS_OP_CLOSE_UPVALS t]             ; 仅当 t 被闭包捕获
@@ -131,39 +135,40 @@ Lend:                                ; 栈: [result]（迭代器已被 ITER-NEXT
 dict 推导式 `{k: v * 2 for k, v in m}` 与 list 模板同构，差异仅在结果构建与元素发射：
 
 ```
-  MS_OP_BUILD_DICT 0                 ; 结果容器
+  MS_OP_BUILD_DICT 0                 ; 结果容器，随后恢复 [result, it0]
   ...
   ; ---- 绑定目标：MS_OP_UNPACK 2 展开键值对，逐个 STORE_LOCAL ----
   ; ---- if 过滤（同上）----
-  <key 表达式求值>                   ; 栈: [it0, result, k]
-  <elem 表达式求值>                  ; 栈: [it0, result, k, v]
-  MS_OP_DICT_ADD A=1                 ; 弹 v、弹 k，写入 result
+  <key 表达式求值>                   ; 栈: [result, it0, k]
+  <elem 表达式求值>                  ; 栈: [result, it0, k, v]
+  MS_OP_DICT_ADD A=2                 ; 弹 v、弹 k，按深度 2 写入 result
 ```
 
 - 重复键语义直接继承 `msDictSet`：后者覆盖值、不改变首次插入位置（任务 16），与 Python dict 推导式一致。
 - 键不可哈希（如 list 键）在 `MS_OP_DICT_ADD` 的 VM 分支报运行时错误，错误传播链路与任务 16 的 `m[k] = v` 相同。
 
-set 推导式：`MS_OP_BUILD_SET 0` 构建结果、元素发射用 `MS_OP_SET_ADD A=1`；任务 32 落地前两条指令为占位运行时错误（第 3 节）。去重语义（相等即去重、保持首插序）由任务 32 定义，本文不预定。
+set 推导式：`MS_OP_BUILD_SET 0` 构建结果、元素发射用 `MS_OP_SET_ADD A=2`（单层）；任务 32 落地前两条指令为占位运行时错误（第 3 节）。去重语义（相等即去重、保持首插序）由任务 32 定义，本文不预定。
 
 ### 6. 多重 `for` 级联
 
 `[x + y for x in a for y in b]` 编译为嵌套循环：`compileComprehensionLevel` 按 `clauseIx` 递归——第 i 级先求值该级 iterable 并 `MS_OP_GET_ITER`，再发射本级循环头；循环体若还有下一级则递归进入（**内层 iterable 在每轮外层迭代中重新求值、重新取迭代器**，与 Python 一致），最后一级循环体才是元素发射。栈布局逐级加深：
 
 ```
-  <a 求值> MS_OP_GET_ITER            ; [it0]
-  MS_OP_BUILD_LIST 0                 ; [it0, result]
-L0: MS_OP_ITER_NEXT -> Lend0         ; [it0, result, x] → 绑定 x
-  <b 求值> MS_OP_GET_ITER            ; [it0, result, it1]
-L1: MS_OP_ITER_NEXT -> Lend1         ; [it0, result, it1, y] → 绑定 y
-  <x + y> MS_OP_APPEND A=2           ; 弹出 e 后 result 距栈顶 2 槽（it1 在其上）
+  <a 求值> MS_OP_GET_ITER            ; [it0]，暂存隐藏局部
+  MS_OP_BUILD_LIST 0                 ; [result]，再载入并清除暂存槽
+  MS_OP_LOAD_LOCAL hidden            ; [result, it0]
+L0: MS_OP_ITER_NEXT -> Lend0         ; [result, it0, x] → 绑定 x
+  <b 求值> MS_OP_GET_ITER            ; [result, it0, it1]
+L1: MS_OP_ITER_NEXT -> Lend1         ; [result, it0, it1, y] → 绑定 y
+  <x + y> MS_OP_APPEND A=3           ; 弹出 e 后 result 上方有 it0、it1
   [CLOSE_UPVALS y] MS_OP_JUMP -> L1
-Lend1:                               ; it1 已弹 → [it0, result]
+Lend1:                               ; it1 已弹 → [result, it0]
   [CLOSE_UPVALS x] MS_OP_JUMP -> L0
 Lend0:                               ; [result]
 ```
 
 - 每级 `for` 子句的 `if` 过滤只影响该级：第 i 级条件为假跳到第 i 级的回边（`Lnext_i`），即「内层整轮跳过」由外层条件自然实现。
-- 各级的 `MS_OP_APPEND`/`MS_OP_DICT_ADD` 的 A 操作数由编译器按当前存活的内层迭代器个数静态计算（A = 1 + 该指令点上方迭代器数），无运行时调整指令。
+- 各级的 `MS_OP_APPEND`/`MS_OP_DICT_ADD`/`MS_OP_SET_ADD` 的 A 操作数由编译器按当前存活迭代器总数静态计算：第 n 级结果上方有 n 个迭代器，故 A = n + 1；编译器拒绝会使 8 位操作数回绕的 255 层级联。`UNPACK` 另按既有赋值路径预留一个临时栈槽，保证 `stackSize` 覆盖解包峰值。
 - 作用域上，多重 `for` 级联共享**同一个**推导式隐式作用域（所有循环变量同级声明，后声明的遮蔽先声明的同名变量——`[x for x in a for x in b]` 内层 `x` 遮蔽外层，作用域弹栈时一并结束）；嵌套推导式（下节）才引入新作用域。
 
 ### 7. 嵌套推导式与作用域
@@ -171,7 +176,7 @@ Lend0:                               ; [result]
 - 推导式可出现在任意表达式位置：元素表达式（`[[y * y for y in row] for row in grid]`）、内层 iterable（`[y for row in grid for y in [v for v in row]]`）、条件表达式、dict 的 key/value 等。编译上无特殊路径——`compileComprehension` 是表达式编译的常规一级，递归命中。
 - 每条推导式压入自己的隐式块作用域；嵌套时形成作用域栈上的父子关系。就地展开下内层推导式引用外层循环变量是普通局部读取（`grid`/`row`/`y` 都在同一 proto 的局部窗口内），无闭包机制介入。
 - 循环变量**不外泄**：推导式作用域弹栈后，外层同名变量不受影响，`x := 100; ys := [x * 2 for x in [1, 2]]; x` 仍为 100。若外层无同名变量，推导式后引用 `x` 报未定义名字错误（任务 07/11 的常规名字解析路径）。
-- 循环变量的迭代级绑定：若循环变量被其迭代内的 lambda/闭包捕获（编译器作用域解析阶段已标记 escape），在回边前发射 `MS_OP_CLOSE_UPVALS`，使下一轮迭代的重新绑定产生新单元——`fs := [(lambda: x) for x in [1, 2, 3]]` 中 `fs[0]()` / `fs[1]()` / `fs[2]()` 分别为 1/2/3，与 Python 一致。未被捕获时不发射，无开销。
+- 循环变量的迭代级绑定：若循环变量被其迭代内的 lambda/闭包捕获（编译器作用域解析阶段已标记 escape），在回边前发射 `MS_OP_CLOSE_UPVALS`，使下一轮迭代的重新绑定产生新单元——`fs := [(lambda: x) for x in [1, 2, 3]]` 中 `fs[0]()` / `fs[1]()` / `fs[2]()` 分别为 1/2/3，与 Python 一致。未被捕获时不发射，无开销。多级目标共享作用域时，每级从自己的目标槽位起点查找捕获，内层回边不会提前关闭外层目标。
 - 推导式出现在模块顶层与函数体内走同一代码路径（顶层即主 proto 的局部窗口）。
 
 ### 8. 错误与边界语义
@@ -195,7 +200,7 @@ Lend0:                               ; [result]
 
 ## 测试方案
 
-本任务晚于任务 09，一律使用 ms 脚本测试（`testing` 模块在任务 40 才存在，本阶段用内建 `assert` + `print` 自断言；负向用例以 `<name>.exit` 同伴文件声明预期退出码 1，由仓库根 `run_tests.py` 驱动，设施约定见任务 09）。本任务只交付设计文档，脚本随实现编写。
+本任务晚于任务 09，一律使用 ms 脚本测试（`testing` 模块在任务 40 才存在，本阶段用内建 `assert` + `print` 自断言；负向用例以 `<name>.exit` 同伴文件声明预期退出码 1，由仓库根 `run_tests.py` 驱动，设施约定见任务 09）。下列脚本已随实现交付并纳入统一测试驱动。
 
 测试文件清单（`tests/ms/comprehensions/`）与覆盖点：
 
@@ -212,13 +217,21 @@ Lend0:                               ; [result]
 
 ## 验收标准
 
-- [ ] 编译器接通 `MS_AST_LIST_COMP` / `MS_AST_DICT_COMP` / `MS_AST_SET_COMP` 三种节点，采用就地展开策略：最外层 iterable 在推导式隐式作用域之外求值，循环变量经作用域栈声明、推导式结束不外泄。
-- [ ] `if` 条件过滤以 `MS_OP_JUMP_IF_FALSE` 跳本级回边实现；多重 `for` 级联经逐级递归展开，内层 iterable 每轮外层迭代重新求值，各级 `if` 独立生效。
-- [ ] 新增 `MS_OP_DICT_ADD` 指令并接线 `msDictSet` 语义（重复键原位覆盖、不可哈希键报错）；`MS_OP_APPEND` 的 A 操作数口径与本文统一；指令总数仍在 08-vm-internals §2.2 的 80 条目标内。
-- [ ] set 推导式编译管线完整（发射 `MS_OP_BUILD_SET` / `MS_OP_SET_ADD`），任务 32 落地前 VM 分支为 "set type not implemented (task 32)" 占位运行时错误，且该占位在任务 32 验收时删除。
-- [ ] 循环变量被闭包捕获时回边前发射 `MS_OP_CLOSE_UPVALS`，`[(lambda: x) for x in ...]` 各闭包读到各自迭代的值；未被捕获时无该指令。
-- [ ] 推导式不干扰外层循环的 `break`/`continue` 语境；推导式栈布局纳入 `MsProto.stackSize` 统计，任意嵌套/级联下无求值栈越界。
-- [ ] `tests/ms/comprehensions/` 下「测试方案」全部清单项实现并全数通过，`python run_tests.py` 退出码为 0；负例脚本以预期退出码 1 失败。
-- [ ] 代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）；跨分配存活的局部 `MsObject*` 遵守根纪律，`msCloseState` 后分配统计归零；Debug 构建（ASAN / `/RTC`）无报告；构建产物只落在 `build/`。
-- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过。
-- [ ] 无 TBD/TODO 占位（set 指令的 VM 占位分支为本文明确设计的过渡语义，不属此类）；与任务 07/26 的接口假定（`struct MsCompiler` 作用域接口、`MS_OP_GET_ITER`/`MS_OP_ITER_NEXT`/`MS_OP_UNPACK` 栈约定等）在实现时已对齐对应任务文档的定名。
+- [x] 编译器接通 `MS_AST_LIST_COMP` / `MS_AST_DICT_COMP` / `MS_AST_SET_COMP` 三种节点，采用就地展开策略：最外层 iterable 在推导式隐式作用域之外求值，循环变量经作用域栈声明、推导式结束不外泄。
+- [x] `if` 条件过滤以 `MS_OP_JUMP_IF_FALSE` 跳本级回边实现；多重 `for` 级联经逐级递归展开，内层 iterable 每轮外层迭代重新求值，各级 `if` 独立生效。
+- [x] 新增 `MS_OP_DICT_ADD` 指令并接线 `msDictSet` 语义（重复键原位覆盖、不可哈希键报错）；`MS_OP_APPEND` 的 A 操作数口径与本文统一；指令总数仍在 08-vm-internals §2.2 的 80 条目标内。
+- [x] set 推导式编译管线完整（发射 `MS_OP_BUILD_SET` / `MS_OP_SET_ADD`），任务 32 落地前 VM 分支为 "set type not implemented (task 32)" 占位运行时错误，且该占位在任务 32 验收时删除。
+- [x] 循环变量被闭包捕获时回边前发射 `MS_OP_CLOSE_UPVALS`，`[(lambda: x) for x in ...]` 各闭包读到各自迭代的值；未被捕获时无该指令。
+- [x] 推导式不干扰外层循环的 `break`/`continue` 语境；推导式栈布局纳入 `MsProto.stackSize` 统计，任意嵌套/级联下无求值栈越界。
+- [x] `tests/ms/comprehensions/` 下「测试方案」全部清单项实现并全数通过，`python run_tests.py` 退出码为 0；负例脚本以预期退出码 1 失败。
+- [ ] 代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）；跨分配存活的局部 `MsObject*` 遵守根纪律，`msCloseState` 后分配统计归零；Debug 构建（ASAN / `/RTC`）无报告；构建产物只落在 `build/`。（Windows `/RTC`、脚本、C 回归与内存检查已通过，ASAN 未验证。）
+- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过。（Windows 已通过，Linux/macOS 未验证。）
+- [x] 无 TBD/TODO 占位（set 指令的 VM 占位分支为本文明确设计的过渡语义，不属此类）；与任务 07/26 的接口假定（`struct MsCompiler` 作用域接口、`MS_OP_GET_ITER`/`MS_OP_ITER_NEXT`/`MS_OP_UNPACK` 栈约定等）在实现时已对齐对应任务文档的定名。
+
+## 实现验证记录
+
+- Windows MSVC static Debug、static Release、shared Debug 均完成构建；三种配置均为 CTest 20/20、`python run_tests.py` 347/347 通过。Debug 使用 `/RTC1`，C 回归覆盖 opcode、VM、编译器、逐级捕获槽位、解包栈峰值和操作数深度边界。
+- `tests/ms/comprehensions/` 共 14 个脚本，覆盖任务清单中的 list/dict/set 编译管线、过滤、级联、解包、嵌套、作用域、逐轮闭包及全部负例；set 负例同时校验精确的 task-32 占位错误。
+- 完整差异审查修正了 `ITER_NEXT` 的栈顶迭代器布局，采用 `[result, it0, it1...]` 与 A = 级数 + 1；最外层迭代器的隐藏暂存槽在重新载入后立即清为 `nil`，避免长帧额外持有迭代器。
+- 为满足 opcode ≤80 的验收，移除 5 个没有 VM 实现的 v0.3 并发占位符；当前 `MS_OP_COUNT == 77`，已实现指令编号与语义不变，未来并发任务按各自文档重新注册。
+- 变更头文件通过 MSVC `/W4 /WX` 独立包含探针；`python tools/check_build_artifacts.py .`、`git diff --check` 和源码/脚本行宽检查通过。当前环境未验证 Linux、macOS 或 ASAN，因此相关验收项保持未勾选。

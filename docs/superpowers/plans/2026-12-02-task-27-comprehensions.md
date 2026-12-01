@@ -14,6 +14,12 @@
 
 **Starting point:** `d319101`; Task 1 records the fresh baseline in this worktree.
 
+**Execution record:** Implemented through commits `8f053b2` (container opcodes), `b83d750` (basic compilation), `97acfa7` (nested bindings and dict/set pipelines), and `0a593fc` (review hardening).
+
+**Review:** Complete-diff review fixed the iterator/result stack order, reserved the `UNPACK` temporary stack slot, cleared the hidden iterator reference after reload, and rejected add-depth overflow. The actual AST stores `FOR` and `IF` as separate ordered clauses; the implementation follows that shape rather than the task's early per-for condition assumption.
+
+**Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 20/20 CTests and 347/347 scripts. Two changed headers pass standalone `/W4 /WX` probes; artifact, whitespace, line-width, and `git diff --check` checks pass. Linux, macOS, and ASAN remain unverified.
+
 ---
 
 ## File map
@@ -309,7 +315,7 @@ git commit -m "✨ feat(compiler): emit dict and set comprehensions"
 
 Check AST clause handling, outer-iterable scope, repeated inner iterable evaluation, all jump targets, add depths, target shadowing, per-level capture closure, stack maxima, invalid bytecode errors, GC rooting, and exact set errors. Add a failing regression for each confirmed defect before fixing it; do not make unrelated changes.
 
-- [ ] **Step 2: Run complete Debug verification**
+- [x] **Step 2: Run complete Debug verification**
 
 ```bash
 cmake --build build
@@ -321,7 +327,7 @@ git diff --check
 
 Expected: 20/20 CTests and 347/347 scripts pass. Compile every changed header standalone with MSVC `/W4 /WX`, writing objects and PDB only below `build/`. Check changed C/MS lines for the 120-column limit and trailing whitespace.
 
-- [ ] **Step 3: Run Release and shared Debug verification**
+- [x] **Step 3: Run Release and shared Debug verification**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -336,11 +342,11 @@ python run_tests.py --mslang build/shared/mslang.exe
 
 Expected: each configuration passes 20/20 CTests and 347/347 scripts. Record exact results; do not claim Linux, macOS, or sanitizer coverage that was not run.
 
-- [ ] **Step 4: Update task records and plan evidence**
+- [x] **Step 4: Update task records and plan evidence**
 
 Change task 27 status to `✅` in the task file and index. Check only acceptance items actually verified; leave cross-platform items explicitly unchecked with a Windows-only verification note. Mark executed plan steps `[x]`, record commits and any code-level deviations, and preserve the explicit set-placeholder and opcode-budget decisions.
 
-- [ ] **Step 5: Commit verified implementation records**
+- [x] **Step 5: Commit verified implementation records**
 
 ```bash
 git add docs/tasks/27-comprehensions.md docs/tasks/README.md docs/superpowers/plans/2026-12-02-task-27-comprehensions.md
