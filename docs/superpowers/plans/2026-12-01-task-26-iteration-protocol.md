@@ -20,6 +20,8 @@
 
 **Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 20/20 CTests and 333/333 scripts. Four changed headers pass standalone `/W4 /WX` probes; artifact, whitespace, line-width, and `git diff --check` checks pass. Linux, macOS, and ASAN remain unverified.
 
+**Merge:** Merge commit `7840dd7` is on `main`; the task worktree and development branch were deleted. Merged `main` also passes 20/20 Debug CTests and 333/333 scripts.
+
 ---
 
 ## File map
@@ -500,7 +502,7 @@ git add docs/tasks/26-iteration-protocol.md docs/tasks/README.md docs/superpower
 git commit -m "📝 docs(iteration): complete task 26"
 ```
 
-- [ ] **Step 6: Merge and clean up after a final clean-status check**
+- [x] **Step 6: Merge and clean up after a final clean-status check**
 
 From the main worktree, confirm no uncommitted user changes, merge `task-26-iteration-protocol` with a concise conventional merge commit, remove the task worktree, and delete the local development branch:
 
