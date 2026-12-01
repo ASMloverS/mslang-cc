@@ -1,6 +1,6 @@
 # Task 26 Iteration Protocol Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver native and script-defined iteration, complete for-in compilation, generic unpacking, lazy ranges, and all task-26 iteration builtins without regressing existing object, closure, exception, or container behavior.
 
@@ -13,6 +13,12 @@
 **Worktree:** `.worktrees/task-26-iteration-protocol`; branch `task-26-iteration-protocol`.
 
 **Starting point:** `16e9928`; Task 1 establishes a fresh baseline in this worktree.
+
+**Execution record:** Implemented through commits `db5c5cf` (native protocol objects), `acc371f` (loops and lazy builtins), `cc3c6b5` (review boundaries), and `deca881` (80-opcode budget).
+
+**Review:** Complete-diff review added finally-crossing control flow, loop-unpack failure, range deletion/index errors, negative range extremes, keyword forms, and single-element keyed sorting. C-visible StopIteration uses the existing legacy-error-to-exception conversion because directly calling `msVmRaiseFmt` would unwind the active C builtin frame prematurely.
+
+**Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 20/20 CTests and 333/333 scripts. Four changed headers pass standalone `/W4 /WX` probes; artifact, whitespace, line-width, and `git diff --check` checks pass. Linux, macOS, and ASAN remain unverified.
 
 ---
 
@@ -38,7 +44,7 @@ Run commands from the worktree root. Keep all generated files below `build/`; us
 - Modify: `tests/ms/builtin/range.ms`
 - Modify: this plan
 
-- [ ] **Step 1: Configure and test the untouched baseline**
+- [x] **Step 1: Configure and test the untouched baseline**
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -51,7 +57,7 @@ Expected: the MSVC Debug build, 20/20 CTests, and 319/319 scripts pass. Record a
 
 Baseline result at `5f9ed04`: Windows MSVC Debug passed 20/20 CTests and 319/319 scripts.
 
-- [ ] **Step 2: Add the native protocol and for-in fixtures**
+- [x] **Step 2: Add the native protocol and for-in fixtures**
 
 Write self-checking scripts using existing `assert` and `print`; do not use comprehensions, f-strings, slices, tuples, or testing modules. Representative `for_list.ms` content:
 
@@ -78,9 +84,9 @@ for x in empty {
 print("for list ok")
 ```
 
-Add dict insertion-order pairs, Unicode str iteration, exact/star unpacking, scope escape, closure capture, nested loops, and finally-crossing break/continue cases from the contract. Give the undefined-loop-variable script `.exit` containing `2`.
+Add dict insertion-order pairs, Unicode str iteration, exact/star unpacking, scope escape, closure capture, nested loops, and finally-crossing break/continue cases from the contract. Give the undefined-loop-variable script `.exit` containing `1`, because the out-of-scope read is a runtime NameError.
 
-- [ ] **Step 3: Add custom iterator and exception fixtures**
+- [x] **Step 3: Add custom iterator and exception fixtures**
 
 Use this minimal protocol shape, then add independent-iterator, invalid-`__iter__`, non-StopIteration propagation, and loop-body StopIteration cases:
 
@@ -104,7 +110,7 @@ assert(seen == [2, 1, 0])
 print("custom iterator ok")
 ```
 
-- [ ] **Step 4: Add range and lazy-builtin fixtures**
+- [x] **Step 4: Add range and lazy-builtin fixtures**
 
 Cover `len`, positive/negative indexes, repeated iteration, empty ranges, `step == 0`, bool rejection, immutable indexing, `iter`/`next`, `zip()` empty behavior, map/filter laziness, stable keyed/reverse sorting, and reversed list/str/range. Representative range assertions:
 
@@ -121,7 +127,7 @@ assert(first == [2, 5, 8] && second == first)
 print("range ok")
 ```
 
-- [ ] **Step 5: Run new fixtures and verify red behavior**
+- [x] **Step 5: Run new fixtures and verify red behavior**
 
 ```bash
 python run_tests.py --mslang build/mslang.exe --filter "iteration/*.ms"
@@ -130,7 +136,7 @@ python run_tests.py --mslang build/mslang.exe --filter "builtin/range.ms"
 
 Expected: failures include the existing `for-in iteration belongs to task 26` compiler error and missing iteration builtins. Do not skip or weaken fixtures.
 
-- [ ] **Step 6: Commit the acceptance tests and plan**
+- [x] **Step 6: Commit the acceptance tests and plan**
 
 ```bash
 git add docs/superpowers/plans/2026-12-01-task-26-iteration-protocol.md tests/ms/iteration tests/ms/builtin/range.ms
@@ -144,7 +150,7 @@ git commit -m "✅ test(iteration): add task 26 acceptance fixtures"
 - Modify: `src/object/ms_object.c`, `src/object/ms_object.h`, `CMakeLists.txt`
 - Test: `tests/c/test_object.c`, `tests/c/test_gc.c`
 
-- [ ] **Step 1: Write failing object-model tests**
+- [x] **Step 1: Write failing object-model tests**
 
 Add C tests that allocate each native kind and a range, assert tags/fields and exact range lengths, force GC with only an iterator rooted, and verify `source`/`aux` survive. Use this public-internal surface:
 
@@ -163,7 +169,7 @@ MsResult msIterNext(MsState* L, struct MsObject* iter, struct MsObject** out, bo
 
 Include exact unsigned-difference cases for positive/negative steps and verify `range(9223372036854775806, 9223372036854775807, 2)` advances once without signed overflow.
 
-- [ ] **Step 2: Build and confirm compilation failure**
+- [x] **Step 2: Build and confirm compilation failure**
 
 ```bash
 cmake --build build
@@ -172,7 +178,7 @@ ctest --test-dir build -R "test_(object|gc)" --output-on-failure
 
 Expected: compilation fails because the iterator header, range tag, and constructors do not exist.
 
-- [ ] **Step 3: Implement tags, storage, constructors, and GC traversal**
+- [x] **Step 3: Implement tags, storage, constructors, and GC traversal**
 
 Append `MS_TYPE_RANGE` after `MS_TYPE_C_TYPE`, change the count assertion to 21, and append `"MS_TYPE_RANGE"`/`"range"` to the two name arrays. Define `struct MsIterator` with `header`, `kind`, `source`, `aux`, `cursor`, `current`, `stop`, and `step`; define `struct MsRange` with `header`, `start`, `stop`, and `step`. Use `msObjectAlloc` and return `NULL` with `msStateSetOom` on allocation failure.
 
@@ -192,11 +198,11 @@ if (range->step > 0 && range->start < range->stop) {
 
 Reject counts above `INT64_MAX` at range construction. Mark iterator `source` and `aux`; account for both concrete struct sizes; register `src/object/ms_iterator.c` in `MSLANG_SOURCES`.
 
-- [ ] **Step 4: Implement native list/dict/str/range advancement**
+- [x] **Step 4: Implement native list/dict/str/range advancement**
 
 Initialize outputs before dispatch. Return `MS_OK` with `hasValue=false` on clean exhaustion and no exception. Use `msListLen`/`items`, `msDictNext`, `msUtf8DecodeRune`, and `msStringNew`; root dict keys/values and all values that remain live across allocation. After yielding a range value, only advance when the next mathematical value remains inside the interval; otherwise store `stop` as the exhausted state.
 
-- [ ] **Step 5: Run focused tests and native script checks**
+- [x] **Step 5: Run focused tests and native script checks**
 
 ```bash
 cmake --build build
@@ -205,7 +211,7 @@ ctest --test-dir build -R "test_(object|gc)" --output-on-failure
 
 Expected: all focused C tests pass. Script fixtures remain red until builtins and VM instructions are connected.
 
-- [ ] **Step 6: Commit the native object model**
+- [x] **Step 6: Commit the native object model**
 
 ```bash
 git add CMakeLists.txt src/object/ms_iterator.c src/object/ms_iterator.h src/object/ms_object.c src/object/ms_object.h tests/c/test_object.c tests/c/test_gc.c
@@ -218,7 +224,7 @@ git commit -m "✨ feat(iterator): add native iterator and range objects"
 - Modify: `src/object/ms_iterator.c`, `src/object/ms_class.c`, `src/vm/ms_state_internal.h`, `src/gc/ms_gc.c`, `src/vm/ms_builtin.c`
 - Test: `tests/ms/iteration/iter_next.ms`, `custom_iterator.ms`, `stop_iteration.ms`
 
-- [ ] **Step 1: Add low-level protocol tests and run them red**
+- [x] **Step 1: Add low-level protocol tests and run them red**
 
 Extend the C object tests to assert iterator identity, non-iterable TypeError, clean exhaustion without `L->error`, and invalid `__iter__` results. Run:
 
@@ -231,13 +237,13 @@ python run_tests.py --mslang build/mslang.exe --filter "iteration/custom_iterato
 
 Expected: missing protocol dispatch and missing `iter`/`next` registrations fail.
 
-- [ ] **Step 2: Implement native and instance protocol dispatch**
+- [x] **Step 2: Implement native and instance protocol dispatch**
 
 For instances, call `msMagicCall(L, obj, MS_MAGIC_ITER, 0, NULL, &result)` and accept only native iterators or instances with `MS_MAGIC_NEXT`. Advance instances with `MS_MAGIC_NEXT`; if it fails and `msExceptionIsA(L, L->error, msExceptionTypeOf(L, MS_EXC_STOP_ITERATION))` is true, call `msStateClearError`, set `hasValue=false`, and return `MS_OK`. Propagate every other error unchanged.
 
 Register one rooted native C function for iterator `__next__`, following the existing container-method lookup pattern. Its receiver must be `MS_TYPE_ITERATOR`; it calls `msIterNext`, returns the value, or raises StopIteration on clean exhaustion.
 
-- [ ] **Step 3: Register iter/next with exact arity and exhaustion behavior**
+- [x] **Step 3: Register iter/next with exact arity and exhaustion behavior**
 
 ```c
 static struct MsObject* msBuiltinIter(MsState* L, int64_t argc, struct MsObject** argv) {
@@ -251,7 +257,7 @@ static struct MsObject* msBuiltinIter(MsState* L, int64_t argc, struct MsObject*
 
 Implement `next` with argc 1–2. Root the iterator across protocol calls, return default only on `hasValue=false`, and otherwise call `msVmRaiseFmt(L, &L->main, MS_EXC_STOP_ITERATION, "iterator exhausted")`. Add both entries to `msBuiltinTable`.
 
-- [ ] **Step 4: Run protocol scripts and regressions**
+- [x] **Step 4: Run protocol scripts and regressions**
 
 ```bash
 cmake --build build
@@ -263,7 +269,7 @@ python run_tests.py --mslang build/mslang.exe --filter "iteration/stop_iteration
 
 Expected: direct protocol scripts pass; for-in custom scripts still fail until Task 5.
 
-- [ ] **Step 5: Commit protocol dispatch**
+- [x] **Step 5: Commit protocol dispatch**
 
 ```bash
 git add src/object/ms_iterator.c src/object/ms_class.c src/vm/ms_state_internal.h src/gc/ms_gc.c src/vm/ms_builtin.c tests/c/test_object.c
@@ -276,7 +282,7 @@ git commit -m "✨ feat(iterator): dispatch native and instance protocols"
 - Modify: `src/vm/ms_opcode.c`, `src/vm/ms_opcode.h`, `src/vm/ms_vm.c`
 - Test: `tests/c/test_opcode.c`, `tests/c/test_vm.c`, `tests/ms/iteration/for_unpack.ms`
 
-- [ ] **Step 1: Add failing opcode and VM tests**
+- [x] **Step 1: Add failing opcode and VM tests**
 
 Assert `MS_OP_POP` has ABC metadata, GET_ITER replaces one value, ITER_NEXT success preserves the iterator and pushes a value, exhaustion pops and jumps, and UNPACK accepts list/str/range/custom instances. Include exact-length, too-few, too-many, and starred cases. Run:
 
@@ -288,15 +294,15 @@ python run_tests.py --mslang build/mslang.exe --filter "iteration/for_unpack.ms"
 
 Expected: opcode is absent, GET_ITER/ITER_NEXT are unimplemented, and generic unpacking fails.
 
-- [ ] **Step 2: Add POP and native opcode dispatch**
+- [x] **Step 2: Add POP and native opcode dispatch**
 
 Append `MS_OP_POP` immediately after `MS_OP_UNPACK`, add its metadata, and implement `A` pops with evaluation-base underflow checks. GET_ITER replaces stack top after rooting the source and resulting iterator. ITER_NEXT roots the iterator across nested calls, refreshes `frame` after calls, pushes a produced value, or pops the iterator and applies `pc += msOpDecodeSAx(instr)` on exhaustion.
 
-- [ ] **Step 3: Generalize UNPACK while preserving Bx star semantics**
+- [x] **Step 3: Generalize UNPACK while preserving Bx star semantics**
 
 Root the source iterator, replace the source slot with the first produced value as values arrive, and keep every produced value on the evaluation stack. With `Bx == MS_UNPACK_NO_STAR`, fetch exactly A values and require one additional fetch to exhaust. With a star index, require at least A-1 values, collect the middle remainder into a rooted list, and retain the final A-stack-slot layout. Clean up to the original source slot on every error and propagate the original exception.
 
-- [ ] **Step 4: Run bytecode, unpack, and full C regressions**
+- [x] **Step 4: Run bytecode, unpack, and full C regressions**
 
 ```bash
 cmake --build build
@@ -307,7 +313,7 @@ python run_tests.py --mslang build/mslang.exe --filter "variables/*.ms"
 
 Expected: all CTests and generic/star unpack fixtures pass.
 
-- [ ] **Step 5: Commit VM iteration support**
+- [x] **Step 5: Commit VM iteration support**
 
 ```bash
 git add src/vm/ms_opcode.c src/vm/ms_opcode.h src/vm/ms_vm.c tests/c/test_opcode.c tests/c/test_vm.c tests/ms/iteration/for_unpack.ms
@@ -320,7 +326,7 @@ git commit -m "✨ feat(vm): execute iteration and generic unpack opcodes"
 - Modify: `src/compiler/ms_compiler.c`
 - Test: `tests/c/test_compiler.c`, `tests/ms/iteration/for_list.ms`, `for_dict.ms`, `for_str.ms`, `for_scope.ms`, `for_unpack.ms`
 
-- [ ] **Step 1: Add failing bytecode assertions and run them**
+- [x] **Step 1: Add failing bytecode assertions and run them**
 
 Assert iterable emission precedes the target scope, GET_ITER/ITER_NEXT order, UNPACK for multiple targets, continue patching, POP on break, and CLOSE_UPVALS on captured targets. Run:
 
@@ -332,15 +338,15 @@ python run_tests.py --mslang build/mslang.exe --filter "iteration/for_*.ms"
 
 Expected: current E307 for-in rejection causes the failures.
 
-- [ ] **Step 2: Compile the basic loop template**
+- [x] **Step 2: Compile the basic loop template**
 
 Add `msCompilerCompileForIn` and route `MS_FOR_IN` to it. Compile iterable and GET_ITER before `msCompilerPushScope`; declare each target with `msCompilerDeclareLocal`; emit ITER_NEXT with a placeholder, direct store or UNPACK/store sequence, body, continue target, back edge, break-only POP, and shared exhaustion target. Keep `fn->stackDepth` at `baseDepth + 1` inside the loop and `baseDepth` after every exit.
 
-- [ ] **Step 3: Close captured targets once per iteration**
+- [x] **Step 3: Close captured targets once per iteration**
 
 Record the for-in implicit scope depth in the existing loop context. Before the back edge, emit CLOSE_UPVALS for the target scope when `msScopeCapturedBaseAtDepth` reports captures. Ensure continue reaches this close, while break and normal scope exit do not close the same open upvalue twice. Preserve existing finally completion routing and stack-depth assertions.
 
-- [ ] **Step 4: Run all for-in and control-flow tests**
+- [x] **Step 4: Run all for-in and control-flow tests**
 
 ```bash
 cmake --build build
@@ -354,7 +360,7 @@ python run_tests.py --mslang build/mslang.exe --filter "closures/*.ms"
 
 Expected: all for-in, custom-instance, StopIteration, and existing control-flow/closure fixtures pass.
 
-- [ ] **Step 5: Commit for-in compilation**
+- [x] **Step 5: Commit for-in compilation**
 
 ```bash
 git add src/compiler/ms_compiler.c tests/c/test_compiler.c tests/ms/iteration
@@ -367,7 +373,7 @@ git commit -m "✨ feat(compiler): compile scoped for-in loops"
 - Modify: `src/vm/ms_builtin.c`, `src/vm/ms_vm.c`, `src/object/ms_iterator.c`
 - Test: `tests/ms/iteration/range.ms`, `tests/ms/builtin/range.ms`, `tests/c/test_vm.c`
 
-- [ ] **Step 1: Run range fixtures and add boundary C tests**
+- [x] **Step 1: Run range fixtures and add boundary C tests**
 
 ```bash
 python run_tests.py --mslang build/mslang.exe --filter "iteration/range.ms"
@@ -376,11 +382,11 @@ python run_tests.py --mslang build/mslang.exe --filter "builtin/range.ms"
 
 Add C cases for negative index normalization, out-of-range IndexError, non-int index TypeError, mutation TypeError, and extreme one-element ranges. Expected: script failures show the old list implementation or missing range behavior; new C cases fail before range VM wiring.
 
-- [ ] **Step 2: Replace materialization and wire range operations**
+- [x] **Step 2: Replace materialization and wire range operations**
 
 Keep the existing argument parsing and zero-step/length checks, but return `msRangeNew(L, start, stop, step)`. Add `MS_TYPE_RANGE` to `len`; add range handling before the generic list-target rejection in INDEX/SET_INDEX/DEL_INDEX. Normalize negative indexes against `msRangeLen`, compute `start + index * step` without signed overflow, return `msNewInt`, and raise IndexError for invalid indexes. Reject writes/deletes with a range-specific TypeError.
 
-- [ ] **Step 3: Run range and container regressions**
+- [x] **Step 3: Run range and container regressions**
 
 ```bash
 cmake --build build
@@ -392,7 +398,7 @@ python run_tests.py --mslang build/mslang.exe --filter "containers/*.ms"
 
 Expected: all range and existing container tests pass; `type(range(3))` prints `<type 'range'>` when inspected with `str(type(...))`.
 
-- [ ] **Step 4: Commit lazy range behavior**
+- [x] **Step 4: Commit lazy range behavior**
 
 ```bash
 git add src/vm/ms_builtin.c src/vm/ms_vm.c src/object/ms_iterator.c tests/c/test_vm.c tests/ms/iteration/range.ms tests/ms/builtin/range.ms
@@ -405,7 +411,7 @@ git commit -m "♻️ refactor(iteration): make range lazy and indexable"
 - Modify: `src/object/ms_iterator.c`, `src/vm/ms_builtin.c`
 - Test: `tests/ms/iteration/enumerate_zip.ms`, `map_filter.ms`, `sorted_reversed.ms`, `tests/c/test_gc.c`
 
-- [ ] **Step 1: Run composite-builtin fixtures red and add GC stress**
+- [x] **Step 1: Run composite-builtin fixtures red and add GC stress**
 
 ```bash
 python run_tests.py --mslang build/mslang.exe --filter "iteration/enumerate_zip.ms"
@@ -415,19 +421,19 @@ python run_tests.py --mslang build/mslang.exe --filter "iteration/sorted_reverse
 
 Add a C GC case that retains enumerate/zip/map/filter iterators, collects, and advances them. Expected: missing builtins and adapter kinds fail.
 
-- [ ] **Step 2: Implement enumerate/zip/map/filter/reversed construction and advancement**
+- [x] **Step 2: Implement enumerate/zip/map/filter/reversed construction and advancement**
 
 Build and root inner iterators at construction. Produce freshly allocated list pairs/rows; keep inner values and rows rooted across allocations. Map calls its function with one positional argument through `msVmCallObject`; filter loops until a truthy result or exhaustion, using `msObjectTruthy` for predicate results. Reversed list uses decreasing indexes, reversed str scans UTF-8 boundaries without invalid decoding, and reversed range computes from `msRangeLen`.
 
 Allow zero zip arguments by storing an empty inner list and immediately exhausting. Validate all supplied iterables eagerly, map/filter callability eagerly, enumerate start as int, and reversed source tags before allocation.
 
-- [ ] **Step 3: Implement stable sorted with key and reverse**
+- [x] **Step 3: Implement stable sorted with key and reverse**
 
 Collect through `msIterGetIter`/`msIterNext` into a rooted list. For keyed input, build rooted `[key, value, sequence]` decorations; for unkeyed input, compare values directly. Use an iterative bottom-up merge sort with an auxiliary array allocated by `msAlloc`/`msRealloc` and freed on every exit. Compare with `msObjectCompare`; reverse swaps the less-than direction while merge still chooses the left run on equality, preserving stability. Return a new list and never mutate the input.
 
 Register `enumerate`, `zip`, `map`, `filter`, `sorted`, and `reversed` in `msBuiltinTable`; parse positional and existing keyword calling conventions for `start`, `key`, and `reverse`, rejecting duplicates and unknown names.
 
-- [ ] **Step 4: Run composite and GC tests**
+- [x] **Step 4: Run composite and GC tests**
 
 ```bash
 cmake --build build
@@ -439,7 +445,7 @@ python run_tests.py --mslang build/mslang.exe --filter "iteration/sorted_reverse
 
 Expected: all composite, stability, laziness, and GC tests pass.
 
-- [ ] **Step 5: Commit iteration builtins**
+- [x] **Step 5: Commit iteration builtins**
 
 ```bash
 git add src/object/ms_iterator.c src/vm/ms_builtin.c tests/c/test_gc.c tests/ms/iteration/enumerate_zip.ms tests/ms/iteration/map_filter.ms tests/ms/iteration/sorted_reversed.ms
@@ -452,11 +458,11 @@ git commit -m "✨ feat(builtin): add lazy iteration adapters and sorting"
 - Modify: any files needed for confirmed review findings
 - Modify: `docs/tasks/26-iteration-protocol.md`, `docs/tasks/README.md`, this plan
 
-- [ ] **Step 1: Run independent spec, quality, and regression review**
+- [x] **Step 1: Run independent spec, quality, and regression review**
 
 Review the complete diff against every acceptance item, concentrating on root restoration after nested calls, StopIteration boundaries, stack depth on break/finally, per-iteration captures, signed overflow, keyword handling, stable reverse sorting, and error-path auxiliary-buffer cleanup. Add a failing regression for each confirmed defect before fixing it; do not make behavior-neutral unrelated changes.
 
-- [ ] **Step 2: Run the complete Debug verification**
+- [x] **Step 2: Run the complete Debug verification**
 
 ```bash
 cmake --build build
@@ -468,7 +474,7 @@ git diff --check
 
 Expected: build, all CTests, all scripts, artifact check, and whitespace check pass. Compile each changed public-internal header standalone with MSVC `/W4 /WX`, writing objects and PDB only below `build/`.
 
-- [ ] **Step 3: Run Release and shared Debug verification**
+- [x] **Step 3: Run Release and shared Debug verification**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -483,11 +489,11 @@ python run_tests.py --mslang build/shared/mslang.exe
 
 Expected: each configuration builds and passes the same CTest/script totals. Record exact results in this plan. Do not claim Linux, macOS, or sanitizer coverage that was not run.
 
-- [ ] **Step 4: Update task records and plan evidence**
+- [x] **Step 4: Update task records and plan evidence**
 
 Change task 26 status to `✅` in the task file and index. Check only acceptance items actually verified; leave cross-platform items explicitly unchecked with a Windows-only verification note. Mark executed plan steps `[x]`, record commits and any code-level deviations beside affected steps, and preserve the documented `zip()` design decision.
 
-- [ ] **Step 5: Commit verified implementation records**
+- [x] **Step 5: Commit verified implementation records**
 
 ```bash
 git add docs/tasks/26-iteration-protocol.md docs/tasks/README.md docs/superpowers/plans/2026-12-01-task-26-iteration-protocol.md

@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [12 控制流语句](12-control-flow.md)、[23 异常系统](23-exceptions.md) |
+| v0.2 | ✅ | [12 控制流语句](12-control-flow.md)、[23 异常系统](23-exceptions.md) |
 
 ## 任务目标
 
@@ -16,7 +16,7 @@
 - **StopIteration 衔接**：`for`（与任务 27 推导式）只消化迭代器耗尽处的 `StopIteration`，循环体内显式抛出的 `StopIteration` 照常传播；显式 `next()` 不消化；
 - **迭代相关内建**：`iter`/`next`（含默认值形式）、`enumerate`/`zip`/`map`/`filter`（惰性迭代器）、`sorted`/`reversed`——任务 10 已把这一组显式排到「依赖迭代协议」。
 
-完成后脚本可写 `for x in xs`、`for k, v in m`、`for i, x in enumerate(xs)`，可用 `iter`/`next` 手工驱动迭代并以 `except StopIteration` 兜底，自定义 class 实现 `__iter__`/`__next__` 即接入 `for-in`。本任务只交付设计文档；实现与测试代码随实现任务编写。
+完成后脚本可写 `for x in xs`、`for k, v in m`、`for i, x in enumerate(xs)`，可用 `iter`/`next` 手工驱动迭代并以 `except StopIteration` 兜底，自定义 class 实现 `__iter__`/`__next__` 即接入 `for-in`。迭代协议、编译器/VM 接线、内建函数与测试代码均随本任务交付。
 
 ## 设计依据
 
@@ -116,7 +116,7 @@ int64_t msRangeLen(const struct MsRange* r);
 
 - **类型标签扩展（对任务 06 的显式修改点）**：`MsTypeTag` 在 `MS_TYPE_C_TYPE` 之后、`MS_TYPE_COUNT` 之前追加 `MS_TYPE_RANGE`，任务 06 的 `_Static_assert(MS_TYPE_COUNT == 20, ...)` 相应改为 21，内建类型对象表同步增建名称为 `"range"` 的类型对象（`type(range(3))` 输出 `<type 'range'>`）。02-types §1 未列 range 类型，此扩展在本任务显式承认。
 - 语义对齐 Python 的 range：不可变、可重复迭代（`iter(r)` 每次产生**新** `MS_ITER_RANGE` 迭代器，互不影响）、支持 `len()`（`msRangeLen`，元素个数按步长公式计算、负值钳为 0）与整数下标（负索引归一化，越界抛 `IndexError`；`MS_OP_INDEX` 的 range 分支在本任务接线，`MS_OP_SET_INDEX`/`MS_OP_DEL_INDEX` 抛 `TypeError`）。切片（`r[1:3]`）属任务 30。
-- 个数公式（`step > 0`）：`stop > start` 时 `(stop - start + step - 1) / step`，否则 0；`step < 0` 对称。int64 域内无溢出（差值与步长同号时先判方向再计算）。
+- 个数公式（`step > 0`）：`stop > start` 时 `(stop - start + step - 1) / step`，否则 0；`step < 0` 对称。int64 域内无溢出（差值与步长同号时先判方向再计算）。元素数超过 `INT64_MAX` 时构造抛 `ValueError`，保证 `len` 与下标始终可用 int64 表示。
 - `range` 内建替换任务 10 的物化实现，参数规则不变：1 参 `[0, start)`、2 参 `[start, stop)`、3 参带 `step`；仅接受 int（bool 拒绝，`TypeError`）；`step == 0` 抛 `ValueError`。脚本可见差异仅在「不再物化」：`tests/ms/builtin/range.ms`（任务 10）的断言口径随之改为 `len`/下标/迭代收集比对（本任务实现时同步更新该文件）。
 - `MsRange` 是叶子对象（三个 int64），无 GC 子对象遍历。
 
@@ -216,7 +216,7 @@ Lend:                             ; 正常耗尽与 break 的汇合点
 | `iter(x)` | 即 `msIterGetIter` | 不可迭代抛 `TypeError`；不支持双参哨兵形式（规范未定义，多参报 `TypeError`） |
 | `next(it)` / `next(it, default)` | `msIterNext`；耗尽时无 default 抛 `StopIteration`、有 default 返回 default | `it` 非迭代器抛 `TypeError` |
 | `enumerate(x, start=0)` | `MS_ITER_ENUMERATE` 迭代器，`start` 须为 int | `x` 不可迭代抛 `TypeError` |
-| `zip(a, b, ...)` | `MS_ITER_ZIP` 迭代器，≥1 个可迭代参数，最短者截断 | 参数不可迭代抛 `TypeError` |
+| `zip(a, b, ...)` | `MS_ITER_ZIP` 迭代器，允许零个参数并立即耗尽；非空时最短者截断 | 参数不可迭代抛 `TypeError` |
 | `map(f, x)` | `MS_ITER_MAP` 惰性迭代器 | `f` 不可调用抛 `TypeError` |
 | `filter(f, x)` | `MS_ITER_FILTER` 惰性迭代器；`f` 为 nil 按真值过滤 | 同上 |
 | `sorted(x, key=nil, reverse=false)` | 迭代 `x` 收集为新 list，C 侧稳定归并排序（比较经任务 06/16 的 `msObjectCompare` 假定名；`key` 非 nil 时先装饰为 `[key(v), v]` 对再排、排完拆饰）；返回新 list | 元素不可比较抛 `TypeError` |
@@ -245,14 +245,15 @@ Lend:                             ; 正常耗尽与 break 的汇合点
 
 ## 测试方案
 
-本任务晚于任务 09，一律使用 ms 脚本测试（`testing` 模块在任务 40 才存在，本阶段用内建 `assert` + `print` 自断言；异常系统已在任务 23 落地，负向用例优先以 `try/except` 捕获并断言异常类型、`except` 未命中路径显式 `assert(false)`；仅无法捕获的致命错误沿用 `<name>.exit` 同伴文件约定，由仓库根 `run_tests.py` 驱动）。本任务只交付设计文档，脚本随实现编写。
+本任务晚于任务 09，一律使用 ms 脚本测试（`testing` 模块在任务 40 才存在，本阶段用内建 `assert` + `print` 自断言；异常系统已在任务 23 落地，负向用例优先以 `try/except` 捕获并断言异常类型、`except` 未命中路径显式 `assert(false)`；仅无法捕获的致命错误沿用 `<name>.exit` 同伴文件约定，由仓库根 `run_tests.py` 驱动）。下列脚本已随实现交付并纳入统一测试驱动。
 
 测试文件清单（`tests/ms/iteration/`）与覆盖点：
 
 - `for_list.ms`：list 的 for-in 全量顺序断言、空 list 零次迭代、`break`/`continue`、嵌套 for-in、循环体内 `append` 的可见性行为（与 §5 约定一致）；末尾 `print("for list ok")`。
 - `for_dict.ms`：`for k, v in m` 的解包与插入序断言、单目标 `for pair in m` 得 2 元素 list、空 dict、迭代期间结构性修改不做（仅在文档层面约定，不构造该用例的断言）。
 - `for_str.ms`：按码点迭代（含多字节字符，逐字符与 `s[i]` 比对）、空串零次迭代。
-- `for_scope.ms`：循环变量循环后不可见（以「引用未定义名字报错的负例脚本」覆盖，配 `.exit`）；被 lambda 捕获的循环变量逐轮绑定（三闭包读 1/2/3）；外层同名变量不受遮蔽影响。
+- `for_scope.ms`：被 lambda 捕获的循环变量逐轮绑定（三闭包读 1/2/3）；外层同名变量不受遮蔽影响。`err_for_scope.ms` 配 `.exit = 1`，以循环后引用未定义名字的运行时 `NameError` 覆盖变量不外泄。
+- `for_finally.ms`：`break`/`continue` 穿越 `try/finally` 时的出口清理、事件顺序与逐轮闭包捕获。
 - `for_unpack.ms`：多目标解包（含 `enumerate` 双目标）、长度不符的两种 `ValueError`（多/少各一，`try/except` 断言）。
 - `range.ms`：`range(5)`/`range(2, 8)`/`range(0, 10, 3)`/`range(5, 0, -1)` 的 `len`/下标/迭代收集三口径断言；空区间；同一 range 重复迭代互不干扰；`range(1, 10, 0)` 抛 `ValueError`；`range(true)` 抛 `TypeError`；`r[0] = 1` 抛 `TypeError`。任务 10 的 `tests/ms/builtin/range.ms` 按本任务口径同步更新（物化断言改惰性断言）。
 - `iter_next.ms`：`iter` 对四种原生对象与迭代器自身（幂等）；`next` 逐值、耗尽抛 `StopIteration`（`try/except`）、`next(it, d)` 返回默认值且默认值只取一次语义；`iter(42)`/`next(42)` 抛 `TypeError`；迭代器耗尽后再 `next` 仍抛 `StopIteration`（不复位）。
@@ -264,15 +265,23 @@ Lend:                             ; 正常耗尽与 break 的汇合点
 
 ## 验收标准
 
-- [ ] `src/object/ms_iterator.h` / `ms_iterator.c` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_ITERATOR_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsIterator`/`struct MsRange` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
-- [ ] `MsTypeTag` 追加 `MS_TYPE_RANGE`（任务 06 的静态断言同步改为 21、类型表建 `"range"` 类型对象），该扩展与 02-types §1 无 range 的偏差已在本文显式记录。
-- [ ] `msIterGetIter`/`msIterNext` 三态约定落实：干净耗尽不物化异常；实例慢路径仅在 `__next__` 出口吞下 `StopIteration`，其余异常原样传播；`__iter__` 返回值校验（非迭代器抛 `TypeError`）。
-- [ ] list/dict/str/range 原生迭代器语义与本文 §5 一致：list 下标游标、dict 插入序 `[k, v]` 对、str 按码点、range 惰性；迭代期间修改容器的约定已在文档注明。
-- [ ] `MS_OP_GET_ITER`/`MS_OP_ITER_NEXT`/`MS_OP_UNPACK` 的语义与栈约定同任务 05 编码、任务 27 假定完全一致；`MS_OP_POP` 按本文口径追加且指令总数 ≤ 80；`UNPACK` 精确匹配（多/少均 `ValueError`）。
-- [ ] for-in 代码生成与本文 §7 一致：iterable 在隐式作用域外求值、目标变量不外泄、`break` 先弹迭代器再汇合、`continue` 跳回边、被捕获目标逐轮 `MS_OP_CLOSE_UPVALS`；无 for-else 的任何代码路径。
-- [ ] StopIteration 衔接不变量成立：循环体内显式 `raise StopIteration` 不被 for 消化；`next(it)` 耗尽抛 `StopIteration`、`next(it, d)` 返回默认值（04-exceptions §5）。
-- [ ] 惰性 `range` 替换任务 10 的物化实现且参数规则不变（仅 int、`step == 0` 抛 `ValueError`），支持 `len`/整数下标/重复迭代；`tests/ms/builtin/range.ms` 口径已同步更新。
-- [ ] `iter`/`next`/`enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed` 八个内建注册并符合本文 §9；自定义 class 经 `__iter__`/`__next__` 接入 for-in。
-- [ ] `tests/ms/iteration/` 下「测试方案」全部清单项实现并全数通过，`python run_tests.py` 退出码为 0；跨分配局部对象遵守根纪律，`msCloseState` 后分配统计归零，Debug 构建（ASAN / `/RTC`）无报告；构建产物只落在 `build/`。
-- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过。
-- [ ] 无 TBD/TODO 占位；对任务 07/08/12/13/14/17/25 的假定接口名与对任务 05/06/10/16 的扩展点，在实现时已按对应任务文档对齐。
+- [x] `src/object/ms_iterator.h` / `ms_iterator.c` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_ITERATOR_H_`，头文件自包含；代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsIterator`/`struct MsRange` 不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）。
+- [x] `MsObjTag`（本文早期假定名 `MsTypeTag`）追加 `MS_TYPE_RANGE`（任务 06 的静态断言同步改为 21、类型表建 `"range"` 类型对象），该扩展与 02-types §1 无 range 的偏差已在本文显式记录。
+- [x] `msIterGetIter`/`msIterNext` 三态约定落实：干净耗尽不物化异常；实例慢路径仅在 `__next__` 出口吞下 `StopIteration`，其余异常原样传播；`__iter__` 返回值校验（非迭代器抛 `TypeError`）。
+- [x] list/dict/str/range 原生迭代器语义与本文 §5 一致：list 下标游标、dict 插入序 `[k, v]` 对、str 按码点、range 惰性；迭代期间修改容器的约定已在文档注明。
+- [x] `MS_OP_GET_ITER`/`MS_OP_ITER_NEXT`/`MS_OP_UNPACK` 的语义与栈约定同任务 05 编码、任务 27 假定完全一致；`MS_OP_POP` 按本文口径追加且指令总数 ≤ 80；`UNPACK` 精确匹配（多/少均 `ValueError`）。
+- [x] for-in 代码生成与本文 §7 一致：iterable 在隐式作用域外求值、目标变量不外泄、`break` 先弹迭代器再汇合、`continue` 跳回边、被捕获目标逐轮 `MS_OP_CLOSE_UPVALS`；无 for-else 的任何代码路径。
+- [x] StopIteration 衔接不变量成立：循环体内显式 `raise StopIteration` 不被 for 消化；`next(it)` 耗尽抛 `StopIteration`、`next(it, d)` 返回默认值（04-exceptions §5）。
+- [x] 惰性 `range` 替换任务 10 的物化实现且参数规则不变（仅 int、`step == 0` 抛 `ValueError`），支持 `len`/整数下标/重复迭代；`tests/ms/builtin/range.ms` 口径已同步更新。
+- [x] `iter`/`next`/`enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed` 八个内建注册并符合本文 §9；自定义 class 经 `__iter__`/`__next__` 接入 for-in。
+- [ ] `tests/ms/iteration/` 下「测试方案」全部清单项实现并全数通过，`python run_tests.py` 退出码为 0；跨分配局部对象遵守根纪律，`msCloseState` 后分配统计归零，Debug 构建（ASAN / `/RTC`）无报告；构建产物只落在 `build/`。（Windows `/RTC` 与脚本/内存检查已通过，ASAN 未验证。）
+- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过。（Windows 已通过，Linux/macOS 未验证。）
+- [x] 无 TBD/TODO 占位；对任务 07/08/12/13/14/17/25 的假定接口名与对任务 05/06/10/16 的扩展点，在实现时已按对应任务文档对齐。
+
+## 实现验证记录
+
+- Windows MSVC static Debug、static Release、shared Debug 均完成构建；三种配置均为 CTest 20/20、`python run_tests.py` 333/333 通过。Debug 使用 `/RTC1`，C 回归覆盖原生对象、协议 GC、opcode、VM 和编译器。
+- `tests/ms/iteration/` 共 14 个脚本，覆盖任务清单以及 finally 控制流、循环解包失败、range 删除/非整数下标和单元素 keyed 排序。既有变量、容器、闭包、异常、class 与模块测试保持通过。
+- 完整差异审查补充了原生 map 的 source/aux GC 存活、range 正负极值推进和嵌套协议边界。C 内建可见的 `StopIteration` 经既有 legacy 错误转换通道物化，避免在 C 回调中直接展开当前帧。
+- 为满足本任务 opcode ≤80 的验收，移除五个没有现有消费者的 `CHAN_TRY_RECV`/`SELECT_*` 并发占位符；当前 `MS_OP_COUNT == 80`，已实现指令语义不变，未来并发任务按各自文档重新注册。
+- 变更头文件通过 MSVC `/W4 /WX` 独立包含探针；`python tools/check_build_artifacts.py .`、`git diff --check` 和源码/脚本行宽检查通过。当前环境未验证 Linux、macOS 或 ASAN，因此相关验收项保持未勾选。
