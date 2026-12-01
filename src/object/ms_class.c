@@ -8,6 +8,7 @@
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_string.h"
@@ -625,6 +626,9 @@ static struct MsObject* msClassContainerMethod(MsState* L, struct MsObject* obj,
   }
   if (msObjectTag(obj) == MS_TYPE_STRING) {
     return msStringMethod(L, name, create);
+  }
+  if (msObjectTag(obj) == MS_TYPE_ITERATOR) {
+    return msIterMethod(L, name, create);
   }
   return NULL;
 }

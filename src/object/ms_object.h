@@ -14,14 +14,14 @@ struct MsProto;
 struct MsString;
 
 // Type tags: order and names match 08-vm-internals section 3. MS_TYPE_COUNT
-// is a sentinel, not a tag (20 heap tags total).
+// is a sentinel, not a tag (21 heap tags total).
 typedef enum {
   MS_TYPE_NIL, MS_TYPE_BOOL, MS_TYPE_INT, MS_TYPE_FLOAT,
   MS_TYPE_STRING, MS_TYPE_BYTES, MS_TYPE_LIST, MS_TYPE_TUPLE,
   MS_TYPE_DICT, MS_TYPE_SET, MS_TYPE_FUNCTION, MS_TYPE_CLASS,
   MS_TYPE_INSTANCE, MS_TYPE_MODULE, MS_TYPE_CHANNEL, MS_TYPE_COROUTINE,
   MS_TYPE_ITERATOR, MS_TYPE_BOUND_METHOD, MS_TYPE_C_FUNCTION,
-  MS_TYPE_C_TYPE,
+  MS_TYPE_C_TYPE, MS_TYPE_RANGE,
   MS_TYPE_COUNT,
   MS_TYPE_PROTO
 } MsObjTag;
@@ -79,7 +79,7 @@ struct MsHeap {
   size_t internLen;                       // interned string count
 };
 
-_Static_assert(MS_TYPE_COUNT == 20, "MsObjTag must carry exactly 20 type tags");
+_Static_assert(MS_TYPE_COUNT == 21, "MsObjTag must carry exactly 21 type tags");
 #if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(struct MsObjectHeader) == 24,
                "the cached tag must not grow the 24-byte header on 64-bit");
