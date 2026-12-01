@@ -49,6 +49,8 @@ python run_tests.py --mslang build/mslang.exe
 
 Expected: the MSVC Debug build, 20/20 CTests, and 319/319 scripts pass. Record actual totals beside this step.
 
+Baseline result at `5f9ed04`: Windows MSVC Debug passed 20/20 CTests and 319/319 scripts.
+
 - [ ] **Step 2: Add the native protocol and for-in fixtures**
 
 Write self-checking scripts using existing `assert` and `print`; do not use comprehensions, f-strings, slices, tuples, or testing modules. Representative `for_list.ms` content:
