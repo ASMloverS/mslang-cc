@@ -45,7 +45,7 @@ python run_tests.py --mslang build/mslang.exe
 
 Baseline result at `d319101`: Windows MSVC Debug passed 20/20 CTests and 333/333 scripts.
 
-- [ ] **Step 2: Add list, cascading, unpacking, and negative fixtures**
+- [x] **Step 2: Add list, cascading, unpacking, and negative fixtures**
 
 Create `list_basic.ms`, `list_filter.ms`, `list_multi_for.ms`, and `unpack.ms` using self-checking assertions. Include these exact behaviors:
 
@@ -67,7 +67,7 @@ Add complex element calls, conditional expressions, indexing, string elements, o
 
 Create `comp_non_iterable.ms` with `values := [x for x in 42]`, `comp_unpack_arity.ms` with `values := [a + b for a, b in [[1, 2, 3]]]`, and a `.exit` containing `1` for each.
 
-- [ ] **Step 3: Add dict, nesting, scope, closure, and set fixtures**
+- [x] **Step 3: Add dict, nesting, scope, closure, and set fixtures**
 
 Create `dict_basic.ms`, `dict_filter.ms`, `nested.ms`, `scope.ms`, and `closure_capture.ms` with these assertions plus the contract's insertion-order and three-level nesting cases:
 
@@ -83,14 +83,14 @@ assert([x * 2 for x in [1, 2]] == [2, 4])
 assert(x == 100)
 assert([x for x in [1] for x in [2]] == [2])
 functions := [(lambda: x) for x in [1, 2, 3]]
-assert(functions[0]() == 1 && functions[1]() == 2 && functions[2]() == 3)
+assert(functions[0]() == 1 and functions[1]() == 2 and functions[2]() == 3)
 ```
 
 Use both accepted dict-comprehension bracket and brace forms. Verify duplicate keys replace values without changing first insertion order by comparing `keys()`. Add an outer `for` containing a comprehension followed by working `break` and `continue` statements.
 
 Create `dict_unhashable_key.ms` with `result := {[k]: 1 for k in [1]}`, `comp_var_leak.ms` reading `x` after `[x for x in [1]]`, and `set_comp_placeholder.ms` with `result := {x for x in [1, 2]}`. Give all three `.exit` files containing `1`; give the set fixture `.err` containing `set type not implemented (task 32)`.
 
-- [ ] **Step 4: Run new fixtures and verify red behavior**
+- [x] **Step 4: Run new fixtures and verify red behavior**
 
 ```bash
 python run_tests.py --mslang build/mslang.exe --filter "comprehensions/*.ms"
@@ -98,7 +98,7 @@ python run_tests.py --mslang build/mslang.exe --filter "comprehensions/*.ms"
 
 Expected: all 14 new fixtures fail because comprehension expression compilation is still rejected; do not skip or weaken them.
 
-- [ ] **Step 5: Commit the acceptance tests and plan**
+- [x] **Step 5: Commit the acceptance tests and plan**
 
 ```bash
 git add docs/superpowers/plans/2026-12-02-task-27-comprehensions.md docs/superpowers/specs/2026-12-02-task-27-comprehensions-design.md tests/ms/comprehensions

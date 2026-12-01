@@ -1,0 +1,6 @@
+assert([x + y for x in [1, 2] for y in [10, 20]] == [11, 21, 12, 22])
+assert([y for row in [[1, 2], [3]] for y in row] == [1, 2, 3])
+assert([x + y + z for x in [1] for y in [2] for z in [3]] == [6])
+assert([x for x in [0, 1, 2] if x > 0 for y in [1] if y > 0] == [1, 2])
+assert([x + y for x in [0, 1, 2] if x > 0 for y in [1, 2] if y == 2] == [3, 4])
+print("list multi for ok")
