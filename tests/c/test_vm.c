@@ -3127,6 +3127,119 @@ MS_TEST(vm, appendRejectsInvalidDepth) {
   }
 }
 
+MS_TEST(vm, dictAddUsesDepthAndReplacesInOrder) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* dict = msNewDict(fixture.L);
+  struct MsObject* sentinel = msVmFixtureTestInt(&fixture, 99);
+  struct MsObject* firstKey = (struct MsObject*)msStringFromCStr(&fixture.L->heap, "first");
+  struct MsObject* secondKey = (struct MsObject*)msStringFromCStr(&fixture.L->heap, "second");
+  struct MsObject* values[] = {
+    msVmFixtureTestInt(&fixture, 1), msVmFixtureTestInt(&fixture, 2), msVmFixtureTestInt(&fixture, 3)
+  };
+  struct MsObject* constants[] = {dict, sentinel, firstKey, secondKey, values[0], values[1], values[2]};
+  for (int i = 0; i < (int)MS_ARRAY_LEN(constants); ++i) {
+    MS_ASSERT_EQ(i, msProtoAddConst(&fixture.builder, constants[i]));
+  }
+  int pc = 0;
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 4));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_DICT_ADD, 2, 0));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 3));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 5));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_DICT_ADD, 2, 0));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 6));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_DICT_ADD, 2, 0));
+  MS_ASSERT_EQ(pc++, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == sentinel);
+  MS_ASSERT_EQ(2, msDictLen((struct MsDict*)dict));
+  MS_ASSERT_TRUE(msDictGetValue(fixture.L, (struct MsDict*)dict, firstKey) == values[2]);
+  MS_ASSERT_TRUE(msDictGetValue(fixture.L, (struct MsDict*)dict, secondKey) == values[1]);
+  int64_t cursor = 0;
+  struct MsObject* key = NULL;
+  struct MsObject* value = NULL;
+  MS_ASSERT_TRUE(msDictNext((struct MsDict*)dict, &cursor, &key, &value));
+  MS_ASSERT_TRUE(key == firstKey && value == values[2]);
+  MS_ASSERT_TRUE(msDictNext((struct MsDict*)dict, &cursor, &key, &value));
+  MS_ASSERT_TRUE(key == secondKey && value == values[1]);
+  MS_ASSERT_TRUE(!msDictNext((struct MsDict*)dict, &cursor, &key, &value));
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, dictAddRejectsInvalidDepthAndTarget) {
+  for (int depth = 0; depth <= 2; depth += 2) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewDict(fixture.L)));
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 1)));
+    MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 2)));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_DICT_ADD, (uint8_t)depth, 0));
+    MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "invalid dict add depth") != NULL);
+    msVmFixtureDestroy(&fixture);
+  }
+
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 0)));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 1)));
+  MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 2)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_DICT_ADD, 1, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "dict add requires a dict target") != NULL);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, dictAddPropagatesUnhashableKey) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msNewDict(fixture.L)));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msNewList(fixture.L, 0)));
+  MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 2)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_DICT_ADD, 1, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "unhashable") != NULL);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, setOpcodesReportTask32Placeholder) {
+  const MsOpCode ops[] = {MS_OP_BUILD_SET, MS_OP_SET_ADD};
+  for (size_t i = 0; i < MS_ARRAY_LEN(ops); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, ops[i], 1, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+        "set type not implemented (task 32)") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
 MS_TEST(vm, tailCallReusesCurrentFrame) {
   struct MsVmFixture fixture;
   msVmFixtureInit(&fixture);
@@ -3966,6 +4079,10 @@ static const MsTestCase msTestCases[] = {
   {"Vm.AppendExtendsList", testvmappendExtendsList},
   {"Vm.AppendUsesDepthTwoTarget", testvmappendUsesDepthTwoTarget},
   {"Vm.AppendRejectsInvalidDepth", testvmappendRejectsInvalidDepth},
+  {"Vm.DictAddUsesDepthAndReplacesInOrder", testvmdictAddUsesDepthAndReplacesInOrder},
+  {"Vm.DictAddRejectsInvalidDepthAndTarget", testvmdictAddRejectsInvalidDepthAndTarget},
+  {"Vm.DictAddPropagatesUnhashableKey", testvmdictAddPropagatesUnhashableKey},
+  {"Vm.SetOpcodesReportTask32Placeholder", testvmsetOpcodesReportTask32Placeholder},
   {"Vm.TailCallReusesCurrentFrame", testvmtailCallReusesCurrentFrame},
   {"Vm.TailCallBindsDefaultsVarArgsAndKwArgs", testvmtailCallBindsDefaultsVarArgsAndKwArgs},
   {"Vm.TailCallAllocationFailuresRestore", testvmtailCallAllocationFailuresRestore},

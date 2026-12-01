@@ -41,11 +41,10 @@ typedef enum {
   MS_OP_GET_ITER, MS_OP_ITER_NEXT, MS_OP_UNPACK, MS_OP_POP,
   // Exceptions (v0.2)
   MS_OP_SETUP_TRY, MS_OP_POP_TRY, MS_OP_RAISE, MS_OP_RERAISE, MS_OP_EXCEPTION_MATCH,
-  // Concurrency (v0.3)
-  MS_OP_SPAWN, MS_OP_AWAIT,
-  MS_OP_CHAN_NEW, MS_OP_CHAN_SEND, MS_OP_CHAN_RECV,
   // Miscellaneous (v0.1)
   MS_OP_PRINT_EXPR, MS_OP_NOP,
+  // Comprehensions (v0.2; concurrency opcodes arrive with their v0.3 implementations)
+  MS_OP_DICT_ADD, MS_OP_SET_ADD,
   MS_OP_COUNT
 } MsOpCode;
 

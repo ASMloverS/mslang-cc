@@ -47,19 +47,17 @@ MS_TEST(opcode, bitLayout) {
 }
 
 MS_TEST(opcode, subsetCounts) {
-  // Opcodes NOT part of the v0.1 subset: v0.2 imports/containers/exceptions
-  // and the five reserved v0.3 concurrency ops. Everything else is v0.1.
+  // Opcodes NOT part of the v0.1 subset: v0.2 imports, containers,
+  // iteration, comprehensions, and exceptions. Everything else is v0.1.
   static const MsOpCode excluded[] = {
     MS_OP_IMPORT, MS_OP_IMPORT_FROM, MS_OP_LOAD_SUPER,
     MS_OP_BUILD_TUPLE, MS_OP_BUILD_SET, MS_OP_SLICE,
-    MS_OP_POP,
-    MS_OP_SETUP_TRY, MS_OP_POP_TRY, MS_OP_RAISE, MS_OP_RERAISE, MS_OP_EXCEPTION_MATCH,
-    MS_OP_SPAWN, MS_OP_AWAIT,
-    MS_OP_CHAN_NEW, MS_OP_CHAN_SEND, MS_OP_CHAN_RECV
+    MS_OP_DICT_ADD, MS_OP_SET_ADD, MS_OP_POP,
+    MS_OP_SETUP_TRY, MS_OP_POP_TRY, MS_OP_RAISE, MS_OP_RERAISE, MS_OP_EXCEPTION_MATCH
   };
-  MS_ASSERT_EQ(80, MS_OP_COUNT);
-  MS_ASSERT_TRUE(MS_OP_COUNT <= 256);
-  MS_ASSERT_EQ(17, (long long)MS_ARRAY_LEN(excluded));
+  MS_ASSERT_EQ(77, MS_OP_COUNT);
+  MS_ASSERT_TRUE(MS_OP_COUNT <= 80);
+  MS_ASSERT_EQ(14, (long long)MS_ARRAY_LEN(excluded));
   MS_ASSERT_EQ(63, MS_OP_COUNT - (long long)MS_ARRAY_LEN(excluded));
 }
 
@@ -80,7 +78,10 @@ MS_TEST(opcode, nameTableCompleteAndDistinct) {
   MS_ASSERT_EQ(MS_OPFMT_ABC, msOpFormatOf(MS_OP_POP));
   MS_ASSERT_EQ(0, strcmp(msOpName(MS_OP_EXCEPTION_MATCH), "MS_OP_EXCEPTION_MATCH"));
   MS_ASSERT_EQ(MS_OPFMT_ABC, msOpFormatOf(MS_OP_EXCEPTION_MATCH));
-  MS_ASSERT_EQ(0, strcmp(msOpName(MS_OP_CHAN_NEW), "MS_OP_CHAN_NEW"));
+  MS_ASSERT_EQ(0, strcmp(msOpName(MS_OP_DICT_ADD), "MS_OP_DICT_ADD"));
+  MS_ASSERT_EQ(MS_OPFMT_ABC, msOpFormatOf(MS_OP_DICT_ADD));
+  MS_ASSERT_EQ(0, strcmp(msOpName(MS_OP_SET_ADD), "MS_OP_SET_ADD"));
+  MS_ASSERT_EQ(MS_OPFMT_ABC, msOpFormatOf(MS_OP_SET_ADD));
   MS_ASSERT_EQ(0, strcmp(msOpName(MS_OP_NOP), "MS_OP_NOP"));
 }
 
