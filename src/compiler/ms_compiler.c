@@ -1669,6 +1669,135 @@ static void msCompilerCompileIncDec(struct MsCompiler* c, const struct MsAst* no
   msCompilerEmitStoreName(c, name);
 }
 
+static void msCompilerCompileComprehensionLevel(struct MsCompiler* c, const struct MsAst* node,
+    size_t clauseIndex, int levelCount) {
+  const struct MsAstList* clauses = &node->as.comprehension.clauses;
+  const struct MsAst* forNode = clauses->items[clauseIndex];
+  const struct MsAstList* targets = &forNode->as.forStmt.targets;
+  int baseDepth = c->fn->stackDepth - 1;
+  int targetBase = c->fn->scope.localCount;
+  if (targets->count == 0 || targets->count > 255) {
+    msCompilerReport(c, forNode, 306, "invalid comprehension target count");
+    return;
+  }
+  for (size_t i = 0; i < targets->count; ++i) {
+    const struct MsAst* target = msCompilerTargetIdent(targets->items[i]);
+    if (target == NULL) {
+      msCompilerReport(c, targets->items[i], 301, "comprehension target must be an identifier");
+      return;
+    }
+    struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start, target->as.literal.length);
+    if (name == NULL || msCompilerDeclareLocal(c, name) < 0) {
+      return;
+    }
+  }
+
+  int loopDepth = baseDepth + 1;
+  int loopHead = msCompilerCurrentPc(c);
+  msProtoSetLine(&c->fn->builder, forNode->line);
+  int exhaustedJump = msCompilerEmitJumpPlaceholder(c, MS_OP_ITER_NEXT);
+  int starIndex = msCompilerStarTarget(targets);
+  if (targets->count == 1 && starIndex < 0) {
+    const struct MsAst* target = msCompilerTargetIdent(targets->items[0]);
+    struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start, target->as.literal.length);
+    if (name != NULL) {
+      msCompilerEmitStoreName(c, name);
+    }
+  } else {
+    msCompilerEmitABC(c, MS_OP_UNPACK, (uint8_t)targets->count,
+        starIndex < 0 ? MS_UNPACK_NO_STAR : (uint16_t)starIndex, (int)targets->count - 1);
+    for (size_t i = targets->count; i > 0; --i) {
+      const struct MsAst* target = msCompilerTargetIdent(targets->items[i - 1]);
+      struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start,
+          target->as.literal.length);
+      if (name != NULL) {
+        msCompilerEmitStoreName(c, name);
+      }
+    }
+  }
+
+  struct MsJumpPatchList filters = {0};
+  size_t nextIndex = clauseIndex + 1;
+  while (nextIndex < clauses->count && clauses->items[nextIndex]->kind == MS_AST_IF) {
+    const struct MsAst* filter = clauses->items[nextIndex++];
+    msCompilerCompileExpr(c, filter->as.ifStmt.cond);
+    msProtoSetLine(&c->fn->builder, filter->line);
+    int skip = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP_IF_FALSE);
+    (void)msCompilerPatchListAppend(c, &filters, skip);
+  }
+
+  if (nextIndex < clauses->count) {
+    const struct MsAst* nextFor = clauses->items[nextIndex];
+    if (nextFor->kind != MS_AST_FOR) {
+      msCompilerReport(c, nextFor, 307, "invalid comprehension clause");
+    } else {
+      msCompilerCompileExpr(c, nextFor->as.forStmt.iterable);
+      msCompilerEmitABC(c, MS_OP_GET_ITER, 0, 0, 0);
+      msCompilerCompileComprehensionLevel(c, node, nextIndex, levelCount + 1);
+    }
+  } else if (node->kind == MS_AST_DICT_COMP) {
+    msCompilerCompileExpr(c, node->as.comprehension.key);
+    msCompilerCompileExpr(c, node->as.comprehension.elem);
+    msCompilerEmitABC(c, MS_OP_DICT_ADD, (uint8_t)(levelCount + 1), 0, -2);
+  } else {
+    msCompilerCompileExpr(c, node->as.comprehension.elem);
+    MsOpCode addOp = node->kind == MS_AST_LIST_COMP ? MS_OP_APPEND : MS_OP_SET_ADD;
+    msCompilerEmitABC(c, addOp, (uint8_t)(levelCount + 1), 0, -1);
+  }
+
+  for (int i = 0; i < filters.count; ++i) {
+    msCompilerPatchToCurrent(c, filters.pcs[i], loopDepth);
+  }
+  int capturedBase = msScopeCapturedBaseFrom(&c->fn->scope, targetBase);
+  if (capturedBase >= 0) {
+    msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
+  }
+  msProtoSetLine(&c->fn->builder, forNode->line);
+  msCompilerEmitBackEdge(c, loopHead);
+  c->fn->stackDepth = baseDepth;
+  msCompilerPatchToCurrent(c, exhaustedJump, baseDepth);
+  msCompilerPatchListDestroy(&filters);
+}
+
+static void msCompilerCompileComprehension(struct MsCompiler* c, const struct MsAst* node) {
+  const struct MsAstList* clauses = &node->as.comprehension.clauses;
+  if (clauses->count == 0 || clauses->items[0]->kind != MS_AST_FOR) {
+    msCompilerReport(c, node, 307, "comprehension requires a for clause");
+    msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+    return;
+  }
+  const struct MsAst* firstFor = clauses->items[0];
+  int baseDepth = c->fn->stackDepth;
+  int savedLocals = c->fn->scope.localCount;
+  msCompilerCompileExpr(c, firstFor->as.forStmt.iterable);
+  msCompilerEmitABC(c, MS_OP_GET_ITER, 0, 0, 0);
+  int iteratorSlot = msCompilerAllocHiddenLocal(c);
+  if (iteratorSlot < 0 || c->sticky != MS_OK) {
+    c->fn->scope.localCount = savedLocals;
+    c->fn->stackDepth = baseDepth;
+    return;
+  }
+  msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)iteratorSlot, 0, -1);
+  msCompilerPushScope(c);
+  if (c->sticky != MS_OK) {
+    c->fn->scope.localCount = savedLocals;
+    c->fn->stackDepth = baseDepth;
+    return;
+  }
+  MsOpCode buildOp = node->kind == MS_AST_LIST_COMP ? MS_OP_BUILD_LIST
+      : node->kind == MS_AST_DICT_COMP ? MS_OP_BUILD_DICT : MS_OP_BUILD_SET;
+  msCompilerEmitABC(c, buildOp, 0, 0, 1);
+  msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)iteratorSlot, 0, 1);
+  msCompilerCompileComprehensionLevel(c, node, 0, 1);
+  if (c->sticky == MS_OK) {
+    MS_ASSERT(c->fn->stackDepth == baseDepth + 1);
+  } else {
+    c->fn->stackDepth = baseDepth;
+  }
+  msCompilerPopScope(c);
+  c->fn->scope.localCount = savedLocals;
+}
+
 static void msCompilerCompileContainer(struct MsCompiler* c, const struct MsAst* node) {
   bool isDict = node->kind == MS_AST_DICT_LIT;
   size_t count = node->as.block.count;
@@ -1709,6 +1838,11 @@ static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node
     case MS_AST_LIST_LIT:
     case MS_AST_DICT_LIT:
       msCompilerCompileContainer(c, node);
+      break;
+    case MS_AST_LIST_COMP:
+    case MS_AST_DICT_COMP:
+    case MS_AST_SET_COMP:
+      msCompilerCompileComprehension(c, node);
       break;
     case MS_AST_IDENT: {
       if (msCompilerIsSuper(node)) {

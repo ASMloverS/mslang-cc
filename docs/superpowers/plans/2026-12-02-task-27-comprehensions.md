@@ -176,18 +176,18 @@ git commit -m "✨ feat(vm): add comprehension container opcodes"
 - Modify: `src/compiler/ms_compiler.c`, `src/compiler/ms_scope.c`, `src/compiler/ms_scope.h`
 - Test: `tests/c/test_compiler.c`, `tests/ms/comprehensions/list_basic.ms`, `list_filter.ms`
 
-- [ ] **Step 1: Add failing bytecode assertions**
+- [x] **Step 1: Add failing bytecode assertions**
 
 Compile `values := [x * x for x in xs]` and `values := [x for x in xs if x > 0]`; assert successful compilation and subsequences containing:
 
 ```c
-MS_OP_GET_ITER, MS_OP_BUILD_LIST, MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL,
-MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_MUL, MS_OP_APPEND
+MS_OP_GET_ITER, MS_OP_STORE_LOCAL, MS_OP_BUILD_LIST, MS_OP_LOAD_LOCAL,
+MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_LOAD_LOCAL, MS_OP_MUL, MS_OP_APPEND
 ```
 
-For the filtered form, locate `JUMP_IF_FALSE` and verify its target is the back-edge region. Assert `APPEND A == 1`, `stackSize` covers iterator/result/value peaks, and the loop variable is not visible to a following expression. Run `ctest --test-dir build -R test_compiler --output-on-failure` and confirm the existing E307 rejection causes the failure.
+For the filtered form, locate `JUMP_IF_FALSE` and verify its target is the back-edge region. Assert `APPEND A == 2`, `stackSize` covers result/iterator/value peaks, and the loop variable is not visible to a following expression. Run `ctest --test-dir build -R test_compiler --output-on-failure` and confirm the existing E307 rejection causes the failure.
 
-- [ ] **Step 2: Implement scope capture lookup and the basic compiler template**
+- [x] **Step 2: Implement scope capture lookup and the basic compiler template**
 
 Add this internal scope query and its implementation, returning `-1` when no captured local exists at or after `base`:
 
@@ -201,18 +201,18 @@ Implement a recursive level helper that assumes the current iterator is already 
 
 ```c
 msCompilerCompileExpr(c, node->as.comprehension.elem);
-msCompilerEmitABC(c, MS_OP_APPEND, (uint8_t)levelCount, 0, -1);
+msCompilerEmitABC(c, MS_OP_APPEND, (uint8_t)(levelCount + 1), 0, -1);
 ```
 
-`levelCount` is one at the outermost level and increases after each nested `FOR`.
+`levelCount` is one at the outermost level and increases after each nested `FOR`. The result stays below every iterator, so the add depth is `levelCount + 1`; a hidden local is used only to place the outer iterator above the newly built result.
 
-- [ ] **Step 3: Patch filter, loop-exit, and scope stack depths**
+- [x] **Step 3: Patch filter, loop-exit, and scope stack depths**
 
 Patch every filter jump to the current level's back-edge region with the iterator/result depth restored. Before patching `ITER_NEXT`'s exhaustion target, subtract the compile-time success value and restore the depth from before that iterator; no runtime `POP` is needed because exhaustion already removes it. After the outermost exhaustion, call `msCompilerPopScope`, leaving exactly the result container.
 
 Initially close upvalues from the current level's target base before each back edge; Task 4 adds the capture-specific regression coverage. Do not call `msCompilerLoopEnter`: expression clauses cannot contain loop statements.
 
-- [ ] **Step 4: Run basic scripts and compiler regressions**
+- [x] **Step 4: Run basic scripts and compiler regressions**
 
 ```bash
 cmake --build build
@@ -223,7 +223,7 @@ python run_tests.py --mslang build/mslang.exe --filter "comprehensions/list_filt
 
 Expected: both scripts and all compiler C tests pass.
 
-- [ ] **Step 5: Commit basic compilation**
+- [x] **Step 5: Commit basic compilation**
 
 ```bash
 git add src/compiler/ms_compiler.c src/compiler/ms_scope.c src/compiler/ms_scope.h tests/c/test_compiler.c
@@ -238,7 +238,7 @@ git commit -m "✨ feat(compiler): compile filtered list comprehensions"
 
 - [ ] **Step 1: Add failing nested bytecode and closure regressions**
 
-Compile `[x + y for x in xs for y in ys]` and assert two `GET_ITER`/`ITER_NEXT` pairs and `APPEND A == 2`. Compile a dict/list source with multiple targets and assert `UNPACK` plus reverse stores. Compile `[(lambda: x) for x in xs]` and a two-level capture where only the outer `x` is captured; assert inner back edges do not close the outer slot and outer back edges close from their own target base. Assert three-level `stackSize` and that outer `break`/`continue` bytecode still targets the statement loop.
+Compile `[x + y for x in xs for y in ys]` and assert two `GET_ITER`/`ITER_NEXT` pairs and `APPEND A == 3`. Compile a dict/list source with multiple targets and assert `UNPACK` plus reverse stores. Compile `[(lambda: x) for x in xs]` and a two-level capture where only the outer `x` is captured; assert inner back edges do not close the outer slot and outer back edges close from their own target base. Assert three-level `stackSize` and that outer `break`/`continue` bytecode still targets the statement loop.
 
 Run the focused C test and new scripts; expected failures are missing recursive clause support or incorrect capture-slot behavior.
 
@@ -278,7 +278,7 @@ git commit -m "✨ feat(compiler): support nested comprehension bindings"
 
 - [ ] **Step 1: Add and run failing dict/set bytecode assertions**
 
-Compile `{k: v for k, v in source}` and `{x for x in xs}`. Assert `BUILD_DICT 0`, key-before-value evaluation, `DICT_ADD A == levelCount`, `BUILD_SET 0`, and `SET_ADD A == levelCount`. Run `ctest --test-dir build -R test_compiler --output-on-failure`; fix only missing or incorrect emission revealed by these assertions.
+Compile `{k: v for k, v in source}` and `{x for x in xs}`. Assert `BUILD_DICT 0`, key-before-value evaluation, `DICT_ADD A == levelCount + 1`, `BUILD_SET 0`, and `SET_ADD A == levelCount + 1`. Run `ctest --test-dir build -R test_compiler --output-on-failure`; fix only missing or incorrect emission revealed by these assertions.
 
 - [ ] **Step 2: Run all dict/set behavior and negative cases**
 

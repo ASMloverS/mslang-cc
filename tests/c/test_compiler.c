@@ -126,6 +126,57 @@ static uint32_t msTestCodeAt(const struct MsProto* proto, int index) {
   return proto->code[index];
 }
 
+static int msTestFindOp(const struct MsProto* proto, MsOpCode op, int start) {
+  MS_ASSERT_TRUE(proto != NULL);
+  if (proto == NULL) {
+    return -1;
+  }
+  for (int pc = start; pc < proto->codeLen; ++pc) {
+    if (msOpDecodeOp(msTestCodeAt(proto, pc)) == op) {
+      return pc;
+    }
+  }
+  return -1;
+}
+
+MS_TEST(compiler, listComprehensionBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := [x * x for x in xs]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_GET_ITER, MS_OP_STORE_LOCAL, MS_OP_BUILD_LIST,
+    MS_OP_LOAD_LOCAL, MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL,
+    MS_OP_LOAD_LOCAL, MS_OP_MUL, MS_OP_APPEND, MS_OP_JUMP,
+    MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, expected, MS_ARRAY_LEN(expected));
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, 10)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, listComprehensionFilterBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := [x for x in xs if x > 0]\n", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_GET_ITER, MS_OP_STORE_LOCAL, MS_OP_BUILD_LIST,
+    MS_OP_LOAD_LOCAL, MS_OP_ITER_NEXT, MS_OP_STORE_LOCAL, MS_OP_LOAD_LOCAL,
+    MS_OP_LOAD_CONST, MS_OP_GT, MS_OP_JUMP_IF_FALSE, MS_OP_LOAD_LOCAL,
+    MS_OP_APPEND, MS_OP_JUMP, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, expected, MS_ARRAY_LEN(expected));
+  uint32_t filter = msTestCodeAt(fix.proto, 10);
+  MS_ASSERT_EQ(13, 10 + 1 + msOpDecodeSAx(filter));
+  MS_ASSERT_EQ(2, msOpDecodeA(msTestCodeAt(fix.proto, 12)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, emptyModule) {
   MsTestFixture fix;
   msTestCompile(&fix, "", MS_COMPILE_DEFAULT);
@@ -1587,6 +1638,8 @@ MS_TEST(compiler, importFormsAndBindings) {
 }
 
 static const MsTestCase msTestCases[] = {
+  {"Compiler.ListComprehensionBytecode", testcompilerlistComprehensionBytecode},
+  {"Compiler.ListComprehensionFilterBytecode", testcompilerlistComprehensionFilterBytecode},
   {"Compiler.EmptyModule", testcompileremptyModule},
   {"Compiler.ImportFormsAndBindings", testcompilerimportFormsAndBindings},
   {"Compiler.EmptyClassShape", testcompileremptyClassShape},
