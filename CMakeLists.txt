@@ -53,6 +53,7 @@ set(MSLANG_SOURCES
     src/object/ms_dict.c
     src/object/ms_exception.c
     src/object/ms_format.c
+    src/object/ms_iterator.c
     src/object/ms_list.c
     src/object/ms_module.c
     src/object/ms_object.c

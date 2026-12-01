@@ -33,6 +33,7 @@ struct MsState {
   struct MsObject* listMethods[4];
   struct MsObject* dictMethods[6];
   struct MsObject* stringMethods[11];
+  struct MsObject* iteratorMethods[1];
   struct MsClass* exceptionTypes[MS_EXC_COUNT];
   MsResult errorResult;
   int64_t cKeywordCount;

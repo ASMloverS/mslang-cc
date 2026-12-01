@@ -13,6 +13,7 @@
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_operator.h"
@@ -507,6 +508,9 @@ static struct MsObject* msBuiltinLen(MsState* L, int64_t argc, struct MsObject**
     case MS_TYPE_DICT:
       length = msDictLen((const struct MsDict*)argv[0]);
       break;
+    case MS_TYPE_RANGE:
+      length = msRangeLen((const struct MsRange*)argv[0]);
+      break;
     default: {
       const struct MsString* name = msHeapType(&L->heap, msObjectTag(argv[0]))->name;
       msRaiseTypeError(L, "object of type '%s' has no len()", msStringData(name));
@@ -540,43 +544,45 @@ static struct MsObject* msBuiltinRange(MsState* L, int64_t argc, struct MsObject
     msRaiseValueError(L, "range() step must not be zero");
     return NULL;
   }
-  uint64_t count = 0;
-  if (step > 0 && start < stop) {
-    uint64_t delta = (uint64_t)stop - (uint64_t)start;
-    count = 1 + (delta - 1) / (uint64_t)step;
-  } else if (step < 0 && start > stop) {
-    uint64_t delta = (uint64_t)start - (uint64_t)stop;
-    uint64_t distance = (uint64_t)(-(step + 1)) + 1;
-    count = 1 + (delta - 1) / distance;
-  }
-  if (count > (uint64_t)INT64_MAX) {
-    msRaiseValueError(L, "range() result has too many items");
+  return msRangeNew(L, start, stop, step);
+}
+
+static struct MsObject* msBuiltinIter(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "iter", argc, 1, 1)) {
     return NULL;
   }
-  struct MsObject* list = msNewList(L, (int64_t)count);
-  if (list == NULL) {
+  struct MsObject* iterator = NULL;
+  return msIterGetIter(L, argv[0], &iterator) == MS_OK ? iterator : NULL;
+}
+
+static struct MsObject* msBuiltinNext(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (!msBuiltinCheckArgc(L, "next", argc, 1, 2)) {
     return NULL;
   }
-  if (msVmRootPush(L, list) != MS_OK) {
+  size_t rootDepth = L->gc.rootCount;
+  MsResult result = msVmRootPush(L, argv[0]);
+  struct MsObject* value = NULL;
+  bool hasValue = false;
+  if (result == MS_OK) {
+    result = msIterNext(L, argv[0], &value, &hasValue);
+  }
+  if (result == MS_OK) {
+    result = msVmRootPush(L, value);
+  }
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
+  if (result != MS_OK) {
     return NULL;
   }
-  int64_t value = start;
-  for (uint64_t i = 0; i < count; ++i) {
-    struct MsObject* item = msNewInt(L, value);
-    if (item == NULL) {
-      msVmRootPop(L);
-      return NULL;
-    }
-    if (msListAppendValue(L, (struct MsList*)list, item) != MS_OK) {
-      msVmRootPop(L);
-      return NULL;
-    }
-    if (i + 1 < count) {
-      value += step;
-    }
+  if (hasValue) {
+    return value;
   }
-  msVmRootPop(L);
-  return list;
+  if (argc == 2) {
+    return argv[1];
+  }
+  msRaiseRuntimeError(L, "StopIteration: iterator exhausted");
+  return NULL;
 }
 
 static struct MsObject* msBuiltinType(MsState* L, int64_t argc, struct MsObject** argv) {
@@ -943,6 +949,367 @@ static struct MsObject* msBuiltinMax(MsState* L, int64_t argc, struct MsObject**
   return msBuiltinMinMax(L, argc, argv, "max", true);
 }
 
+static int64_t msBuiltinPositionalCount(MsState* L, const char* name, int64_t argc) {
+  int64_t keywordCount = L->cKeywordCount;
+  if (argc < 0 || keywordCount < 0 || keywordCount > argc / 2) {
+    msRaiseRuntimeError(L, "%s() invalid C keyword argument count", name);
+    return -1;
+  }
+  return argc - 2 * keywordCount;
+}
+
+static bool msBuiltinRejectKeywords(MsState* L, const char* name) {
+  if (L->cKeywordCount == 0) {
+    return true;
+  }
+  msRaiseTypeError(L, "%s() accepts positional arguments only", name);
+  return false;
+}
+
+static bool msBuiltinCallableValue(MsState* L, struct MsObject* value) {
+  MsObjTag tag = msObjectTag(value);
+  return msFunctionIsCallable(value) || tag == MS_TYPE_BOUND_METHOD
+      || msCTypeFromObject(L, value) != NULL || msClassIsUserDefined(L, value)
+      || (tag == MS_TYPE_INSTANCE && msMagicFind(L, value, MS_MAGIC_CALL) != NULL);
+}
+
+static MsResult msBuiltinCallUnary(MsState* L, struct MsObject* callable, struct MsObject* value,
+    struct MsObject** out) {
+  struct MsObject* positional[1] = {value};
+  struct MsCallArgs args = {.pos = positional, .posLen = 1};
+  return msVmCallObject(L, &L->main, callable, &args, out);
+}
+
+static void msBuiltinRestoreRoots(MsState* L, size_t rootDepth) {
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
+}
+
+static struct MsObject* msBuiltinEnumerate(MsState* L, int64_t argc, struct MsObject** argv) {
+  int64_t positional = msBuiltinPositionalCount(L, "enumerate", argc);
+  if (positional < 0 || !msBuiltinCheckArgc(L, "enumerate", positional, 1, 2)) {
+    return NULL;
+  }
+  struct MsObject* startObject = positional == 2 ? argv[1] : NULL;
+  for (int64_t i = positional; i < argc; i += 2) {
+    struct MsObject* nameObject = argv[i];
+    if (msObjectTag(nameObject) != MS_TYPE_STRING
+        || !msBuiltinStringIs((const struct MsString*)nameObject, "start")) {
+      msRaiseTypeError(L, "enumerate() got an unexpected keyword argument");
+      return NULL;
+    }
+    if (startObject != NULL) {
+      msRaiseTypeError(L, "enumerate() got multiple values for argument 'start'");
+      return NULL;
+    }
+    startObject = argv[i + 1];
+  }
+  int64_t start = 0;
+  if (startObject != NULL) {
+    if (msObjectTag(startObject) != MS_TYPE_INT) {
+      msRaiseTypeError(L, "enumerate() start must be int");
+      return NULL;
+    }
+    start = msIntWordValue(startObject);
+  }
+  struct MsObject* inner = NULL;
+  if (msIterGetIter(L, argv[0], &inner) != MS_OK) {
+    return NULL;
+  }
+  struct MsObject* iterator = msIterNew(L, MS_ITER_ENUMERATE, inner);
+  if (iterator != NULL) {
+    ((struct MsIterator*)iterator)->cursor = start;
+  }
+  return iterator;
+}
+
+static struct MsObject* msBuiltinZip(MsState* L, int64_t argc, struct MsObject** argv) {
+  int64_t positional = msBuiltinPositionalCount(L, "zip", argc);
+  if (positional < 0 || !msBuiltinRejectKeywords(L, "zip")) {
+    return NULL;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* iterators = msNewList(L, positional);
+  MsResult result = iterators == NULL ? MS_ERROR_OOM : msVmRootPush(L, iterators);
+  for (int64_t i = 0; result == MS_OK && i < positional; ++i) {
+    struct MsObject* inner = NULL;
+    result = msIterGetIter(L, argv[i], &inner);
+    if (result == MS_OK) {
+      result = msVmRootPush(L, inner);
+    }
+    if (result == MS_OK) {
+      result = msListAppendValue(L, (struct MsList*)iterators, inner);
+      msVmRootPop(L);
+    }
+  }
+  struct MsObject* iterator = result == MS_OK ? msIterNew(L, MS_ITER_ZIP, iterators) : NULL;
+  msBuiltinRestoreRoots(L, rootDepth);
+  return iterator;
+}
+
+static struct MsObject* msBuiltinMapFilter(MsState* L, int64_t argc, struct MsObject** argv,
+    bool isFilter) {
+  const char* name = isFilter ? "filter" : "map";
+  int64_t positional = msBuiltinPositionalCount(L, name, argc);
+  if (positional < 0 || !msBuiltinRejectKeywords(L, name)
+      || !msBuiltinCheckArgc(L, name, positional, 2, 2)) {
+    return NULL;
+  }
+  if (isFilter && msObjectTag(argv[0]) == MS_TYPE_NIL) {
+    // A nil predicate selects the native truthiness path.
+  } else if (!msBuiltinCallableValue(L, argv[0])) {
+    msRaiseTypeError(L, "%s() first argument must be callable", name);
+    return NULL;
+  }
+  struct MsObject* inner = NULL;
+  if (msIterGetIter(L, argv[1], &inner) != MS_OK) {
+    return NULL;
+  }
+  struct MsObject* iterator = msIterNew(L, isFilter ? MS_ITER_FILTER : MS_ITER_MAP, inner);
+  if (iterator != NULL) {
+    ((struct MsIterator*)iterator)->aux = argv[0];
+  }
+  return iterator;
+}
+
+static struct MsObject* msBuiltinMap(MsState* L, int64_t argc, struct MsObject** argv) {
+  return msBuiltinMapFilter(L, argc, argv, false);
+}
+
+static struct MsObject* msBuiltinFilter(MsState* L, int64_t argc, struct MsObject** argv) {
+  return msBuiltinMapFilter(L, argc, argv, true);
+}
+
+static struct MsObject* msBuiltinReversed(MsState* L, int64_t argc, struct MsObject** argv) {
+  int64_t positional = msBuiltinPositionalCount(L, "reversed", argc);
+  if (positional < 0 || !msBuiltinRejectKeywords(L, "reversed")
+      || !msBuiltinCheckArgc(L, "reversed", positional, 1, 1)) {
+    return NULL;
+  }
+  MsObjTag tag = msObjectTag(argv[0]);
+  if (tag != MS_TYPE_LIST && tag != MS_TYPE_STRING && tag != MS_TYPE_RANGE) {
+    msRaiseTypeError(L, "reversed() requires a list, str, or range");
+    return NULL;
+  }
+  struct MsObject* iterator = msIterNew(L, MS_ITER_REVERSED, argv[0]);
+  if (iterator == NULL) {
+    return NULL;
+  }
+  struct MsIterator* reversed = (struct MsIterator*)iterator;
+  if (tag == MS_TYPE_LIST) {
+    reversed->cursor = msListLen((struct MsList*)argv[0]) - 1;
+  } else if (tag == MS_TYPE_STRING) {
+    reversed->cursor = (int64_t)msStringByteLen((struct MsString*)argv[0]);
+  } else {
+    reversed->cursor = msRangeLen((struct MsRange*)argv[0]) - 1;
+  }
+  return iterator;
+}
+
+static struct MsObject* msBuiltinPair(MsState* L, struct MsObject* first, struct MsObject* second) {
+  size_t rootDepth = L->gc.rootCount;
+  MsResult result = msVmRootPush(L, first);
+  if (result == MS_OK) {
+    result = msVmRootPush(L, second);
+  }
+  struct MsObject* pair = result == MS_OK ? msNewList(L, 2) : NULL;
+  if (result == MS_OK && pair == NULL) {
+    result = MS_ERROR_OOM;
+  }
+  if (result == MS_OK) {
+    result = msVmRootPush(L, pair);
+  }
+  if (result == MS_OK) {
+    result = msListAppendValue(L, (struct MsList*)pair, first);
+  }
+  if (result == MS_OK) {
+    result = msListAppendValue(L, (struct MsList*)pair, second);
+  }
+  msBuiltinRestoreRoots(L, rootDepth);
+  return result == MS_OK ? pair : NULL;
+}
+
+static struct MsObject* msBuiltinCollect(MsState* L, struct MsObject* iterable) {
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* items = msNewList(L, 0);
+  MsResult result = items == NULL ? MS_ERROR_OOM : msVmRootPush(L, items);
+  struct MsObject* iterator = NULL;
+  if (result == MS_OK) {
+    result = msIterGetIter(L, iterable, &iterator);
+  }
+  if (result == MS_OK) {
+    result = msVmRootPush(L, iterator);
+  }
+  while (result == MS_OK) {
+    struct MsObject* value = NULL;
+    bool hasValue = false;
+    result = msIterNext(L, iterator, &value, &hasValue);
+    if (result != MS_OK || !hasValue) {
+      break;
+    }
+    result = msVmRootPush(L, value);
+    if (result == MS_OK) {
+      result = msListAppendValue(L, (struct MsList*)items, value);
+      msVmRootPop(L);
+    }
+  }
+  msBuiltinRestoreRoots(L, rootDepth);
+  return result == MS_OK ? items : NULL;
+}
+
+static struct MsObject* msBuiltinSortKey(struct MsObject* item, bool keyed) {
+  return keyed ? ((struct MsList*)item)->items[0] : item;
+}
+
+static bool msBuiltinMergeSort(MsState* L, struct MsObject** array, struct MsObject** work,
+    size_t count, bool keyed, bool reverse) {
+  for (size_t width = 1; width < count;) {
+    for (size_t left = 0; left < count;) {
+      size_t middle = left + width < count ? left + width : count;
+      size_t right = middle + width < count ? middle + width : count;
+      size_t first = left;
+      size_t second = middle;
+      size_t output = left;
+      while (first < middle && second < right) {
+        int order = 0;
+        if (!msObjectCompare(msBuiltinSortKey(array[first], keyed),
+            msBuiltinSortKey(array[second], keyed), &order)) {
+          msRaiseTypeError(L, "sorted() cannot compare values");
+          return false;
+        }
+        bool takeRight = reverse ? order < 0 : order > 0;
+        work[output++] = takeRight ? array[second++] : array[first++];
+      }
+      while (first < middle) {
+        work[output++] = array[first++];
+      }
+      while (second < right) {
+        work[output++] = array[second++];
+      }
+      left = right;
+    }
+    memcpy(array, work, count * sizeof(*array));
+    if (width > count / 2) {
+      break;
+    }
+    width *= 2;
+  }
+  return true;
+}
+
+static struct MsObject* msBuiltinSorted(MsState* L, int64_t argc, struct MsObject** argv) {
+  int64_t positional = msBuiltinPositionalCount(L, "sorted", argc);
+  if (positional < 0 || !msBuiltinCheckArgc(L, "sorted", positional, 1, 3)) {
+    return NULL;
+  }
+  struct MsObject* key = positional >= 2 ? argv[1] : msNewNil(L);
+  bool keyProvided = positional >= 2;
+  struct MsObject* reverseObject = positional >= 3 ? argv[2] : NULL;
+  for (int64_t i = positional; i < argc; i += 2) {
+    struct MsObject* nameObject = argv[i];
+    if (msObjectTag(nameObject) != MS_TYPE_STRING) {
+      msRaiseTypeError(L, "sorted() keyword name must be str");
+      return NULL;
+    }
+    const struct MsString* name = (const struct MsString*)nameObject;
+    if (msBuiltinStringIs(name, "key")) {
+      if (keyProvided) {
+        msRaiseTypeError(L, "sorted() got multiple values for argument 'key'");
+        return NULL;
+      }
+      keyProvided = true;
+      key = argv[i + 1];
+    } else if (msBuiltinStringIs(name, "reverse")) {
+      if (reverseObject != NULL) {
+        msRaiseTypeError(L, "sorted() got multiple values for argument 'reverse'");
+        return NULL;
+      }
+      reverseObject = argv[i + 1];
+    } else {
+      msRaiseTypeError(L, "sorted() got an unexpected keyword argument '%s'", msStringData(name));
+      return NULL;
+    }
+  }
+  bool reverse = false;
+  if (reverseObject != NULL && msObjectTruthy(L, reverseObject, &reverse) != MS_OK) {
+    return NULL;
+  }
+  bool keyed = msObjectTag(key) != MS_TYPE_NIL;
+  if (keyed && !msBuiltinCallableValue(L, key)) {
+    msRaiseTypeError(L, "sorted() key must be callable or nil");
+    return NULL;
+  }
+  size_t rootDepth = L->gc.rootCount;
+  struct MsObject* sourceItems = msBuiltinCollect(L, argv[0]);
+  MsResult result = sourceItems == NULL ? msStateErrorResult(L) : msVmRootPush(L, sourceItems);
+  struct MsObject* items = sourceItems;
+  if (result == MS_OK && keyed) {
+    int64_t sourceLen = msListLen((struct MsList*)sourceItems);
+    struct MsObject* decorated = msNewList(L, sourceLen);
+    result = decorated == NULL ? MS_ERROR_OOM : msVmRootPush(L, decorated);
+    for (int64_t i = 0; result == MS_OK && i < sourceLen; ++i) {
+      size_t itemRootDepth = L->gc.rootCount;
+      struct MsObject* value = ((struct MsList*)sourceItems)->items[i];
+      struct MsObject* keyValue = NULL;
+      result = msBuiltinCallUnary(L, key, value, &keyValue);
+      if (result == MS_OK) {
+        result = msVmRootPush(L, keyValue);
+      }
+      struct MsObject* pair = result == MS_OK ? msBuiltinPair(L, keyValue, value) : NULL;
+      if (result == MS_OK && pair == NULL) {
+        result = msStateErrorResult(L);
+      }
+      if (result == MS_OK) {
+        result = msVmRootPush(L, pair);
+      }
+      if (result == MS_OK) {
+        result = msListAppendValue(L, (struct MsList*)decorated, pair);
+      }
+      msBuiltinRestoreRoots(L, itemRootDepth);
+    }
+    items = decorated;
+  }
+  size_t count = result == MS_OK ? (size_t)msListLen((struct MsList*)items) : 0;
+  struct MsObject** array = NULL;
+  struct MsObject** work = NULL;
+  if (result == MS_OK && count > 1) {
+    if (count > SIZE_MAX / sizeof(*array)) {
+      msStateSetOom(L);
+      result = MS_ERROR_OOM;
+    } else {
+      array = msAlloc(count * sizeof(*array));
+      work = msAlloc(count * sizeof(*work));
+      if (array == NULL || work == NULL) {
+        msStateSetOom(L);
+        result = MS_ERROR_OOM;
+      }
+    }
+  }
+  if (result == MS_OK && count > 1) {
+    for (size_t i = 0; i < count; ++i) {
+      array[i] = ((struct MsList*)items)->items[i];
+    }
+    if (!msBuiltinMergeSort(L, array, work, count, keyed, reverse)) {
+      result = msStateErrorResult(L);
+    }
+  }
+  if (result == MS_OK) {
+    struct MsObject* sorted = msNewList(L, (int64_t)count);
+    result = sorted == NULL ? MS_ERROR_OOM : msVmRootPush(L, sorted);
+    for (size_t i = 0; result == MS_OK && i < count; ++i) {
+      struct MsObject* item = count > 1 ? array[i] : ((struct MsList*)items)->items[i];
+      struct MsObject* value = keyed ? ((struct MsList*)item)->items[1] : item;
+      result = msListAppendValue(L, (struct MsList*)sorted, value);
+    }
+    items = sorted;
+  }
+  msFree(array);
+  msFree(work);
+  msBuiltinRestoreRoots(L, rootDepth);
+  return result == MS_OK ? items : NULL;
+}
+
 static struct MsObject* msBuiltinDir(MsState* L, int64_t argc, struct MsObject** argv) {
   if (!msBuiltinCheckArgc(L, "dir", argc, 1, 1)) {
     return NULL;
@@ -1003,6 +1370,14 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"callable", msBuiltinCallable},
   {"pow", msBuiltinPow},
   {"range", msBuiltinRange},
+  {"iter", msBuiltinIter},
+  {"next", msBuiltinNext},
+  {"enumerate", msBuiltinEnumerate},
+  {"zip", msBuiltinZip},
+  {"map", msBuiltinMap},
+  {"filter", msBuiltinFilter},
+  {"sorted", msBuiltinSorted},
+  {"reversed", msBuiltinReversed},
   {"abs", msBuiltinAbs},
   {"min", msBuiltinMin},
   {"max", msBuiltinMax},

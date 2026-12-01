@@ -160,7 +160,7 @@ static int msCompilerEmitJumpPlaceholder(struct MsCompiler* c, MsOpCode op) {
     msCompilerSyncBuilder(c);
     return -1;
   }
-  c->fn->stackDepth += op == MS_OP_JUMP ? 0 : -1;
+  c->fn->stackDepth += op == MS_OP_ITER_NEXT ? 1 : op == MS_OP_JUMP ? 0 : -1;
   MS_ASSERT(c->fn->stackDepth >= 0);
   return pc;
 }
@@ -1820,13 +1820,90 @@ static void msCompilerCompileBareFor(struct MsCompiler* c, const struct MsAst* n
   msCompilerLoopLeave(c, -1, baseDepth);
 }
 
+static void msCompilerCompileForIn(struct MsCompiler* c, const struct MsAst* node) {
+  int baseDepth = c->fn->stackDepth;
+  const struct MsAstList* targets = &node->as.forStmt.targets;
+  if (targets->count == 0 || targets->count > 255) {
+    msCompilerReport(c, node, 306, "invalid for-in target count");
+    return;
+  }
+  msCompilerCompileExpr(c, node->as.forStmt.iterable);
+  msCompilerEmitABC(c, MS_OP_GET_ITER, 0, 0, 0);
+  msCompilerPushScope(c);
+  if (c->sticky != MS_OK) {
+    return;
+  }
+  int targetScopeDepth = c->fn->scope.scopeDepth;
+  for (size_t i = 0; i < targets->count; ++i) {
+    const struct MsAst* target = msCompilerTargetIdent(targets->items[i]);
+    if (target == NULL) {
+      msCompilerReport(c, targets->items[i], 301, "for-in target must be an identifier");
+      return;
+    }
+    struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start, target->as.literal.length);
+    if (name == NULL || msCompilerDeclareLocal(c, name) < 0) {
+      return;
+    }
+  }
+  int loopHead = msCompilerCurrentPc(c);
+  if (!msCompilerLoopEnter(c, loopHead, false, targetScopeDepth - 1)) {
+    msCompilerPopScope(c);
+    return;
+  }
+  msProtoSetLine(&c->fn->builder, node->line);
+  int exhaustedJump = msCompilerEmitJumpPlaceholder(c, MS_OP_ITER_NEXT);
+  int starIndex = msCompilerStarTarget(targets);
+  if (targets->count == 1 && starIndex < 0) {
+    const struct MsAst* target = msCompilerTargetIdent(targets->items[0]);
+    struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start, target->as.literal.length);
+    if (name != NULL) {
+      msCompilerEmitStoreName(c, name);
+    }
+  } else {
+    msCompilerEmitABC(c, MS_OP_UNPACK, (uint8_t)targets->count,
+        starIndex < 0 ? MS_UNPACK_NO_STAR : (uint16_t)starIndex, (int)targets->count - 1);
+    for (size_t i = targets->count; i > 0; --i) {
+      const struct MsAst* target = msCompilerTargetIdent(targets->items[i - 1]);
+      struct MsString* name = msCompilerNameFromSlice(c, target->as.literal.start,
+          target->as.literal.length);
+      if (name != NULL) {
+        msCompilerEmitStoreName(c, name);
+      }
+    }
+  }
+  msCompilerCompileStmt(c, node->as.forStmt.body);
+  msCompilerResolveContinues(c, baseDepth + 1);
+  int capturedBase = msScopeCapturedBaseAtDepth(&c->fn->scope, targetScopeDepth);
+  if (capturedBase >= 0) {
+    msCompilerEmitABC(c, MS_OP_CLOSE_UPVALS, (uint8_t)capturedBase, 0, 0);
+  }
+  msProtoSetLine(&c->fn->builder, node->line);
+  msCompilerEmitBackEdge(c, loopHead);
+
+  struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
+  for (int i = 0; i < loop->breaks.count; ++i) {
+    msCompilerPatchToCurrent(c, loop->breaks.pcs[i], baseDepth + 1);
+  }
+  msCompilerPatchListDestroy(&loop->breaks);
+  MS_ASSERT(loop->continues.count == 0);
+  msCompilerEmitABC(c, MS_OP_POP, 1, 0, -1);
+  msCompilerPatchToCurrent(c, exhaustedJump, baseDepth);
+  msCompilerPopScope(c);
+  msCompilerPatchListDestroy(&loop->continues);
+  --c->fn->loopDepth;
+}
+
 static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node) {
   if (node->as.forStmt.forKind == MS_FOR_BARE) {
     msCompilerCompileBareFor(c, node);
     return;
   }
+  if (node->as.forStmt.forKind == MS_FOR_IN) {
+    msCompilerCompileForIn(c, node);
+    return;
+  }
   if (node->as.forStmt.forKind != MS_FOR_CLAUSE) {
-    msCompilerReport(c, node, 307, "for-in iteration belongs to task 26");
+    msCompilerReport(c, node, 307, "unsupported for statement");
     return;
   }
   int baseDepth = c->fn->stackDepth;

@@ -11,6 +11,7 @@
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
@@ -20,8 +21,8 @@
 static MsObject* (*const msTestNewList)(MsState*, int64_t) = msNewList;
 static MsObject* (*const msTestNewDict)(MsState*) = msNewDict;
 
-MS_TEST(object, typeTagCountIs20) {
-  MS_ASSERT_EQ(20, MS_TYPE_COUNT);
+MS_TEST(object, typeTagCountIs21) {
+  MS_ASSERT_EQ(21, MS_TYPE_COUNT);
 }
 
 MS_TEST(object, typeTagNamesCompleteDistinctOrdered) {
@@ -31,7 +32,7 @@ MS_TEST(object, typeTagNamesCompleteDistinctOrdered) {
     "MS_TYPE_DICT", "MS_TYPE_SET", "MS_TYPE_FUNCTION", "MS_TYPE_CLASS",
     "MS_TYPE_INSTANCE", "MS_TYPE_MODULE", "MS_TYPE_CHANNEL", "MS_TYPE_COROUTINE",
     "MS_TYPE_ITERATOR", "MS_TYPE_BOUND_METHOD", "MS_TYPE_C_FUNCTION",
-    "MS_TYPE_C_TYPE"
+    "MS_TYPE_C_TYPE", "MS_TYPE_RANGE"
   };
   for (int i = 0; i < (int)MS_TYPE_COUNT; ++i) {
     const char* name = msTypeTagName((MsObjTag)i);
@@ -47,7 +48,7 @@ MS_TEST(object, typeTagNamesCompleteDistinctOrdered) {
 }
 
 MS_TEST(object, internalProtoTagIsOutsideHeapTypes) {
-  MS_ASSERT_EQ(20, MS_TYPE_COUNT);
+  MS_ASSERT_EQ(21, MS_TYPE_COUNT);
   MS_ASSERT_TRUE(MS_TYPE_PROTO > MS_TYPE_COUNT);
   MS_ASSERT_TRUE(strcmp(msTypeTagName(MS_TYPE_PROTO), "MS_TYPE_PROTO") == 0);
   MS_ASSERT_TRUE(strcmp(msTypeTagName(MS_TYPE_COUNT), "MS_TYPE_INVALID") == 0);
@@ -299,6 +300,7 @@ MS_TEST(object, typeObjectsCompleteAndSelfReferential) {
   MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_BOUND_METHOD].name), "bound method") == 0);
   MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_C_FUNCTION].name), "cfunction") == 0);
   MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_C_TYPE].name), "ctype") == 0);
+  MS_ASSERT_TRUE(strcmp(msStringData(heap->types[MS_TYPE_RANGE].name), "range") == 0);
   msHeapDestroy(heap);
   msGcDestroy(&L->gc);
   struct MsMemStats stats;
@@ -313,9 +315,9 @@ MS_TEST(object, permanentObjectsNotLinked) {
   struct MsHeap* heap = &L->heap;
   msGcInit(&L->gc);
   MS_ASSERT_EQ(MS_OK, msHeapInit(L, heap));
-  // Exactly the 20 interned type names are linked heap objects after init.
-  MS_ASSERT_EQ(20, (long long)L->gc.objectCount);
-  MS_ASSERT_EQ(20, (long long)heap->internLen);
+  // Exactly the 21 interned type names are linked heap objects after init.
+  MS_ASSERT_EQ(21, (long long)L->gc.objectCount);
+  MS_ASSERT_EQ(21, (long long)heap->internLen);
   // Singletons and cache entries: black, unlinked, do not change objectCount.
   MS_ASSERT_EQ(MS_GC_BLACK, heap->nilObject.header.markColor);
   MS_ASSERT_TRUE(heap->nilObject.header.gcNext == NULL);
@@ -332,7 +334,7 @@ MS_TEST(object, permanentObjectsNotLinked) {
   MS_ASSERT_EQ(4095, (long long)heap->intCache[MS_INT_CACHE_SIZE - 1].value);
   MS_ASSERT_TRUE(heap->intCache[0].header.gcNext == NULL);
   MS_ASSERT_TRUE(heap->intCache[0].header.type == &heap->types[MS_TYPE_INT]);
-  MS_ASSERT_EQ(20, (long long)L->gc.objectCount);
+  MS_ASSERT_EQ(21, (long long)L->gc.objectCount);
   msHeapDestroy(heap);
   msGcDestroy(&L->gc);
   struct MsMemStats stats;
@@ -1595,8 +1597,62 @@ MS_TEST(object, exceptionHierarchyAndExtendedLayout) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, rangeArithmeticAndNativeListIteration) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* rangeObject = msRangeNew(L, 0, 10, 3);
+  MS_ASSERT_TRUE(rangeObject != NULL);
+  MS_ASSERT_EQ(MS_TYPE_RANGE, msObjectTag(rangeObject));
+  MS_ASSERT_EQ(4, msRangeLen((const struct MsRange*)rangeObject));
+  struct MsObject* negative = msRangeNew(L, 5, 0, -2);
+  MS_ASSERT_EQ(3, msRangeLen((const struct MsRange*)negative));
+  struct MsObject* tooLarge = msRangeNew(L, INT64_MIN, INT64_MAX, 1);
+  MS_ASSERT_TRUE(tooLarge == NULL);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
+  msStateClearError(L);
+
+  struct MsObject* edge = msRangeNew(L, INT64_MAX - 1, INT64_MAX, 2);
+  struct MsObject* iterator = NULL;
+  MS_ASSERT_EQ(MS_OK, msIterGetIter(L, edge, &iterator));
+  MS_ASSERT_TRUE(iterator != NULL && iterator != edge);
+  struct MsObject* value = NULL;
+  bool hasValue = false;
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(hasValue && msIntWordValue(value) == INT64_MAX - 1);
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(!hasValue);
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+
+  struct MsObject* negativeEdge = msRangeNew(L, INT64_MIN + 1, INT64_MIN, -2);
+  MS_ASSERT_EQ(MS_OK, msIterGetIter(L, negativeEdge, &iterator));
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(hasValue && msIntWordValue(value) == INT64_MIN + 1);
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(!hasValue);
+
+  struct MsObject* list = msNewList(L, 0);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, msNewInt(L, 7)));
+  MS_ASSERT_EQ(MS_OK, msIterGetIter(L, list, &iterator));
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, iterator));
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, msNewInt(L, 8)));
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(hasValue && msIntWordValue(value) == 7);
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(hasValue && msIntWordValue(value) == 8);
+  msGcRootPop(L);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 static const MsTestCase msTestCases[] = {
-  {"object.typeTagCountIs20", testobjecttypeTagCountIs20},
+  {"object.typeTagCountIs21", testobjecttypeTagCountIs21},
   {"object.typeTagNamesCompleteDistinctOrdered", testobjecttypeTagNamesCompleteDistinctOrdered},
   {"object.internalProtoTagIsOutsideHeapTypes", testobjectinternalProtoTagIsOutsideHeapTypes},
   {"object.allocLinksIntoAllObjectsList", testobjectallocLinksIntoAllObjectsList},
@@ -1639,6 +1695,7 @@ static const MsTestCase msTestCases[] = {
   {"object.classNameTableGrowthDeleteAndIdentityHash", testobjectclassNameTableGrowthDeleteAndIdentityHash},
   {"object.classMroVersionsAndHomeClass", testobjectclassMroVersionsAndHomeClass},
   {"object.exceptionHierarchyAndExtendedLayout", testobjectexceptionHierarchyAndExtendedLayout},
+  {"object.rangeArithmeticAndNativeListIteration", testobjectrangeArithmeticAndNativeListIteration},
 };
 
 MS_TEST_MAIN(msTestCases)

@@ -7,6 +7,7 @@
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_string.h"
@@ -19,14 +20,14 @@ static const char* const msTypeTagNames[MS_TYPE_COUNT] = {
   "MS_TYPE_DICT", "MS_TYPE_SET", "MS_TYPE_FUNCTION", "MS_TYPE_CLASS",
   "MS_TYPE_INSTANCE", "MS_TYPE_MODULE", "MS_TYPE_CHANNEL", "MS_TYPE_COROUTINE",
   "MS_TYPE_ITERATOR", "MS_TYPE_BOUND_METHOD", "MS_TYPE_C_FUNCTION",
-  "MS_TYPE_C_TYPE"
+  "MS_TYPE_C_TYPE", "MS_TYPE_RANGE"
 };
 
 // Script-visible names per 02-types section 1. Used by msHeapInit.
 static const char* const msTypeScriptNames[MS_TYPE_COUNT] = {
   "NilType", "bool", "int", "float", "str", "bytes", "list", "tuple",
   "dict", "set", "function", "type", "instance", "module", "chan",
-  "coroutine", "iterator", "bound method", "cfunction", "ctype"
+  "coroutine", "iterator", "bound method", "cfunction", "ctype", "range"
 };
 
 const char* msTypeTagName(MsObjTag tag) {
@@ -203,6 +204,14 @@ MsResult msObjTraverse(MsState* L, struct MsObject* obj) {
       }
       break;
     }
+    case MS_TYPE_ITERATOR: {
+      struct MsIterator* iterator = (struct MsIterator*)obj;
+      result = msGcMarkValue(gc, iterator->source);
+      if (result == MS_OK) {
+        result = msGcMarkValue(gc, iterator->aux);
+      }
+      break;
+    }
     case MS_TYPE_C_FUNCTION:
       result = msGcMarkObject(gc, (struct MsObject*)((struct MsCFunctionObject*)obj)->name);
       break;
@@ -254,6 +263,10 @@ size_t msObjSize(MsState* L, const struct MsObject* obj) {
         return sizeof(struct MsException);
       }
       return sizeof(struct MsInstance);
+    case MS_TYPE_ITERATOR:
+      return sizeof(struct MsIterator);
+    case MS_TYPE_RANGE:
+      return sizeof(struct MsRange);
     case MS_TYPE_BOUND_METHOD:
       return sizeof(struct MsBoundMethod);
     case MS_TYPE_C_FUNCTION:

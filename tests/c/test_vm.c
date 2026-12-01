@@ -10,6 +10,7 @@
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_operator.h"
@@ -3689,9 +3690,54 @@ MS_TEST(vm, instructionPointerOutsideCodeRestores) {
   }
 }
 
+MS_TEST(vm, iterationOpcodesPopAndRangeIndex) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* list = msNewList(fixture.L, 1);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, (struct MsList*)list, msVmFixtureTestInt(&fixture, 7)));
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, list));
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_GET_ITER, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitSAx(&fixture.builder, MS_OP_ITER_NEXT, 1));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(4, msProtoEmitSAx(&fixture.builder, MS_OP_ITER_NEXT, 1));
+  MS_ASSERT_EQ(5, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(6, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_LOCAL, 0, 0));
+  MS_ASSERT_EQ(7, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(7, msIntWordValue(fixture.result));
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 11)));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 22)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_POP, 1, 0));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(11, msIntWordValue(fixture.result));
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msRangeNew(fixture.L, 2, 5, 1)));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 1)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_INDEX, 0, 0));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(3, msIntWordValue(fixture.result));
+  msVmFixtureDestroy(&fixture);
+}
+
 #ifdef NDEBUG
 MS_TEST(vm, unsupportedOpcodeRestores) {
-  const MsOpCode ops[] = {MS_OP_GET_ITER};
+  const MsOpCode ops[] = {MS_OP_BUILD_TUPLE};
   for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
     struct MsVmFixture fixture;
     msVmFixtureInit(&fixture);
@@ -3935,6 +3981,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.DiagnosticUsesMatchingLineSegment", testvmdiagnosticUsesMatchingLineSegment},
   {"Vm.BooleanIdentityUsesSingletons", testvmbooleanIdentityUsesSingletons},
   {"Vm.InstructionPointerOutsideCodeRestores", testvminstructionPointerOutsideCodeRestores},
+  {"Vm.IterationOpcodesPopAndRangeIndex", testvmiterationOpcodesPopAndRangeIndex},
 #ifdef NDEBUG
   {"Vm.UnsupportedOpcodeRestores", testvmunsupportedOpcodeRestores},
 #endif

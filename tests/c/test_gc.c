@@ -10,6 +10,7 @@
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
@@ -885,6 +886,39 @@ MS_TEST(gc, errorGetFormattingRootsException) {
   msCloseState(L);
 }
 
+static struct MsObject* msTestGcDouble(MsState* L, int64_t argc, struct MsObject** argv) {
+  if (argc != 1 || msObjectTag(argv[0]) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "expected one int");
+    return NULL;
+  }
+  return msNewInt(L, msIntWordValue(argv[0]) * 2);
+}
+
+MS_TEST(gc, nativeIteratorGraphSurvivesCollection) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* list = msNewList(L, 1);
+  MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, msNewInt(L, 21)));
+  struct MsObject* inner = msIterNew(L, MS_ITER_LIST, list);
+  struct MsObject* iterator = msIterNew(L, MS_ITER_MAP, inner);
+  struct MsObject* callable = msNewCFunction(L, msStringFromCStr(&L->heap, "double"), msTestGcDouble);
+  ((struct MsIterator*)iterator)->aux = callable;
+  MS_ASSERT_EQ(MS_OK, msGcRootPush(L, iterator));
+  MS_ASSERT_EQ(MS_OK, msGcCollect(L));
+  MS_ASSERT_TRUE(((struct MsIterator*)iterator)->source == inner);
+  MS_ASSERT_TRUE(((struct MsIterator*)iterator)->aux == callable);
+  struct MsObject* value = NULL;
+  bool hasValue = false;
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(hasValue && msIntWordValue(value) == 42);
+  MS_ASSERT_EQ(1, L->gc.rootCount);
+  msGcRootPop(L);
+  msCloseState(L);
+}
+
 static const MsTestCase msTestCases[] = {
   {"gc.initAndRegisterObjects", testgcinitAndRegisterObjects},
   {"gc.stateConfigurationThresholds", testgcstateConfigurationThresholds},
@@ -912,6 +946,7 @@ static const MsTestCase msTestCases[] = {
   {"gc.compilationProtectsConstantsUnderPressure", testgccompilationProtectsConstantsUnderPressure},
   {"gc.exceptionCyclesAndTracebackAreTraversed", testgcexceptionCyclesAndTracebackAreTraversed},
   {"gc.errorGetFormattingRootsException", testgcerrorGetFormattingRootsException},
+  {"gc.nativeIteratorGraphSurvivesCollection", testgcnativeIteratorGraphSurvivesCollection},
 };
 
 MS_TEST_MAIN(msTestCases)

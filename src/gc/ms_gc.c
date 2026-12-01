@@ -195,6 +195,9 @@ MsResult msGcMarkRoots(MsState* L) {
   for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->stringMethods); ++i) {
     result = msGcMarkValue(&L->gc, L->stringMethods[i]);
   }
+  for (size_t i = 0; result == MS_OK && i < MS_ARRAY_LEN(L->iteratorMethods); ++i) {
+    result = msGcMarkValue(&L->gc, L->iteratorMethods[i]);
+  }
   for (size_t i = 0; result == MS_OK && i < L->heap.internCap; ++i) {
     result = msGcMarkObject(&L->gc, (struct MsObject*)L->heap.internSlots[i]);
   }
