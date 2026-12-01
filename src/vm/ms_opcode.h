@@ -37,8 +37,8 @@ typedef enum {
   MS_OP_MAKE_FUNCTION, MS_OP_MAKE_CLASS, MS_OP_MAKE_LAMBDA,
   // Attributes (v0.1)
   MS_OP_GET_ATTR, MS_OP_SET_ATTR, MS_OP_DEL_ATTR,
-  // Iteration (v0.1)
-  MS_OP_GET_ITER, MS_OP_ITER_NEXT, MS_OP_UNPACK,
+  // Iteration (encoding: v0.1; POP: v0.2)
+  MS_OP_GET_ITER, MS_OP_ITER_NEXT, MS_OP_UNPACK, MS_OP_POP,
   // Exceptions (v0.2)
   MS_OP_SETUP_TRY, MS_OP_POP_TRY, MS_OP_RAISE, MS_OP_RERAISE, MS_OP_EXCEPTION_MATCH,
   // Concurrency (v0.3)

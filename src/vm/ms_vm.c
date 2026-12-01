@@ -12,9 +12,11 @@
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
+#include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_operator.h"
+#include "object/ms_str_op.h"
 #include "object/ms_string.h"
 #include "module/ms_module.h"
 #include "platform/ms_path.h"
@@ -1331,6 +1333,167 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
   return result;
 }
 
+static struct MsObject* msVmStringGet(MsState* L, struct MsString* string, int64_t index) {
+  int64_t length = (int64_t)msUtf8RuneCount(msStringData(string), msStringByteLen(string));
+  int64_t normalized = 0;
+  if (!msListNormalizeIndex(length, index, &normalized)) {
+    msRaiseRuntimeError(L, "IndexError: string index out of range");
+    return NULL;
+  }
+  size_t offset = 0;
+  for (int64_t i = 0; i < normalized; ++i) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(msStringData(string) + offset, msStringByteLen(string) - offset, &rune);
+    if (consumed <= 0) {
+      msRaiseRuntimeError(L, "invalid UTF-8 in string index");
+      return NULL;
+    }
+    offset += (size_t)consumed;
+  }
+  uint32_t rune = 0;
+  int consumed = msUtf8DecodeRune(msStringData(string) + offset, msStringByteLen(string) - offset, &rune);
+  if (consumed <= 0) {
+    msRaiseRuntimeError(L, "invalid UTF-8 in string index");
+    return NULL;
+  }
+  struct MsString* character = msStringNew(&L->heap, msStringData(string) + offset, (size_t)consumed);
+  if (character == NULL) {
+    msStateSetOom(L);
+    return NULL;
+  }
+  return (struct MsObject*)character;
+}
+
+static MsResult msVmUnpack(MsState* L, struct MsCoroutine* co, struct MsCallFrame* frame,
+    int count, int star, int windowEnd) {
+  if (count < 1 || (star != MS_UNPACK_NO_STAR && (star < 0 || star >= count))
+      || !msVmCanPop(co, frame)) {
+    return msVmErrorAt(L, frame, "invalid unpack instruction");
+  }
+  int sourceIndex = co->stackTop - 1;
+  if (sourceIndex + count >= windowEnd) {
+    return msVmErrorAt(L, frame, "invalid unpack instruction");
+  }
+  struct MsObject* source = co->stack[sourceIndex];
+  MsObjTag sourceTag = msObjectTag(source);
+  int64_t sourceLength = sourceTag == MS_TYPE_LIST ? msListLen((struct MsList*)source)
+      : sourceTag == MS_TYPE_RANGE ? msRangeLen((struct MsRange*)source) : -1;
+  if (sourceTag != MS_TYPE_LIST && sourceTag != MS_TYPE_DICT && sourceTag != MS_TYPE_STRING
+      && sourceTag != MS_TYPE_RANGE && sourceTag != MS_TYPE_ITERATOR && sourceTag != MS_TYPE_INSTANCE) {
+    const struct MsString* typeName = msHeapType(&L->heap, sourceTag)->name;
+    msRaiseTypeError(L, "cannot unpack non-list '%s'", msStringData(typeName));
+    return msVmPropagatedErrorAt(L, frame);
+  }
+  struct MsObject* iterator = NULL;
+  MsResult result = msIterGetIter(L, source, &iterator);
+  frame = &co->frames[co->frameCount - 1];
+  if (result != MS_OK) {
+    return msVmPropagatedErrorAt(L, frame);
+  }
+  co->stack[sourceIndex] = iterator;
+  co->stackTop = sourceIndex + 1;
+  size_t rootDepth = L->gc.rootCount;
+
+  if (star == MS_UNPACK_NO_STAR) {
+    for (int i = 0; i < count; ++i) {
+      struct MsObject* value = NULL;
+      bool hasValue = false;
+      result = msIterNext(L, co->stack[sourceIndex], &value, &hasValue);
+      if (result == MS_OK && !hasValue) {
+        if (sourceLength >= 0) {
+          msRaiseValueError(L, "expected %d values to unpack, got %lld", count,
+              (long long)sourceLength);
+        } else {
+          msRaiseValueError(L, "not enough values to unpack");
+        }
+        result = msStateErrorResult(L);
+      }
+      if (result != MS_OK) {
+        break;
+      }
+      co->stack[sourceIndex + i + 1] = value;
+      co->stackTop = sourceIndex + i + 2;
+    }
+    if (result == MS_OK) {
+      struct MsObject* extra = NULL;
+      bool hasExtra = false;
+      result = msIterNext(L, co->stack[sourceIndex], &extra, &hasExtra);
+      if (result == MS_OK && hasExtra) {
+        if (sourceLength >= 0) {
+          msRaiseValueError(L, "expected %d values to unpack, got %lld", count,
+              (long long)sourceLength);
+        } else {
+          msRaiseValueError(L, "too many values to unpack");
+        }
+        result = msStateErrorResult(L);
+      }
+    }
+  } else {
+    struct MsObject* collected = msNewList(L, 0);
+    if (collected == NULL) {
+      result = MS_ERROR_OOM;
+    } else {
+      result = msVmRootPush(L, collected);
+    }
+    while (result == MS_OK) {
+      struct MsObject* value = NULL;
+      bool hasValue = false;
+      result = msIterNext(L, co->stack[sourceIndex], &value, &hasValue);
+      if (result != MS_OK || !hasValue) {
+        break;
+      }
+      result = msVmRootPush(L, value);
+      if (result == MS_OK) {
+        result = msListAppendValue(L, (struct MsList*)collected, value);
+        msVmRootPop(L);
+      }
+    }
+    if (result == MS_OK) {
+      int64_t length = msListLen((struct MsList*)collected);
+      if (length < count - 1) {
+        msRaiseValueError(L, "expected at least %d values to unpack, got %lld", count - 1,
+            (long long)length);
+        result = msStateErrorResult(L);
+      } else {
+        co->stack[sourceIndex] = collected;
+        co->stackTop = sourceIndex + 1;
+        int64_t middleLen = length - (count - 1);
+        for (int i = 0; i < count && result == MS_OK; ++i) {
+          if (i == star) {
+            struct MsObject* middle = msNewList(L, middleLen);
+            if (middle == NULL) {
+              result = MS_ERROR_OOM;
+              break;
+            }
+            co->stack[sourceIndex + i + 1] = middle;
+            co->stackTop = sourceIndex + i + 2;
+            for (int64_t j = 0; j < middleLen && result == MS_OK; ++j) {
+              result = msListAppendValue(L, (struct MsList*)middle,
+                  ((struct MsList*)collected)->items[star + j]);
+            }
+          } else {
+            int64_t index = i > star ? length - (count - i) : i;
+            co->stack[sourceIndex + i + 1] = ((struct MsList*)collected)->items[index];
+            co->stackTop = sourceIndex + i + 2;
+          }
+        }
+      }
+    }
+  }
+
+  msVmRestoreRoots(L, rootDepth);
+  if (result != MS_OK) {
+    co->stackTop = sourceIndex;
+    return msVmPropagatedErrorAt(L, &co->frames[co->frameCount - 1]);
+  }
+  co->stack[sourceIndex] = co->stack[sourceIndex + 1];
+  for (int i = 1; i < count; ++i) {
+    co->stack[sourceIndex + i] = co->stack[sourceIndex + i + 1];
+  }
+  co->stackTop = sourceIndex + count;
+  return MS_OK;
+}
+
 static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, int frameIndex) {
   const struct MsCallFrame* frame = &co->frames[frameIndex];
   if (!msVmCanPop(co, frame)) {
@@ -1887,6 +2050,43 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           }
           break;
         }
+        if (msObjectTag(target) == MS_TYPE_RANGE) {
+          if (op != MS_OP_INDEX) {
+            msRaiseTypeError(L, "range object does not support item assignment or deletion");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsObject* indexObject = co->stack[co->stackTop - 1];
+          if (msObjectTag(indexObject) != MS_TYPE_INT) {
+            msRaiseTypeError(L, "range indices must be int");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsObject* value = msRangeGet(L, (const struct MsRange*)target, msIntWordValue(indexObject));
+          if (value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stack[co->stackTop - 2] = value;
+          --co->stackTop;
+          break;
+        }
+        if (op == MS_OP_INDEX && msObjectTag(target) == MS_TYPE_STRING) {
+          struct MsObject* indexObject = co->stack[co->stackTop - 1];
+          if (msObjectTag(indexObject) != MS_TYPE_INT) {
+            msRaiseTypeError(L, "string indices must be int");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsObject* value = msVmStringGet(L, (struct MsString*)target, msIntWordValue(indexObject));
+          if (value == NULL) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stack[co->stackTop - 2] = value;
+          --co->stackTop;
+          break;
+        }
         if (msObjectTag(target) != MS_TYPE_LIST) {
           msRaiseTypeError(L, "list operation requires a list target");
           result = msVmPropagatedErrorAt(L, frame);
@@ -1935,77 +2135,60 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         break;
       }
-      case MS_OP_UNPACK: {
-        int count = msOpDecodeA(instr);
-        int star = msOpDecodeBx(instr);
+      case MS_OP_GET_ITER: {
         if (!msVmCanPop(co, frame)) {
           result = msVmErrorAt(L, frame, "evaluation stack underflow");
           break;
         }
-        struct MsObject* source = co->stack[co->stackTop - 1];
-        if (msObjectTag(source) != MS_TYPE_LIST) {
-          const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(source))->name;
-          msRaiseTypeError(L, "cannot unpack non-list '%s'", msStringData(typeName));
-          result = msVmPropagatedErrorAt(L, frame);
-          break;
-        }
-        struct MsList* list = (struct MsList*)source;
-        int64_t length = msListLen(list);
-        bool valid = star == MS_UNPACK_NO_STAR ? length == count : length >= count - 1;
-        if (!valid) {
-          if (star == MS_UNPACK_NO_STAR) {
-            msRaiseValueError(L, "expected %d values to unpack, got %lld", count, (long long)length);
-          } else {
-            msRaiseValueError(L, "expected at least %d values to unpack, got %lld",
-                count - 1, (long long)length);
-          }
-          result = msVmPropagatedErrorAt(L, frame);
-          break;
-        }
-        if (count < 1 || (star != MS_UNPACK_NO_STAR && (star < 0 || star >= count))
-            || co->stackTop - 1 + count >= windowEnd) {
-          result = msVmErrorAt(L, frame, "invalid unpack instruction");
-          break;
-        }
         int sourceIndex = co->stackTop - 1;
-        int64_t middleLen = star == MS_UNPACK_NO_STAR ? 0 : length - (count - 1);
-        for (int i = 0; i < count; ++i) {
-          struct MsObject* value = NULL;
-          if (i == star) {
-            value = msNewList(L, middleLen);
-            if (value == NULL) {
-              result = msVmPropagatedErrorAt(L, frame);
-              break;
-            }
-            co->stack[sourceIndex + 1 + i] = value;
-            co->stackTop = sourceIndex + i + 2;
-            for (int64_t j = 0; j < middleLen; ++j) {
-              result = msListAppendValue(L, (struct MsList*)value, list->items[star + j]);
-              if (result != MS_OK) {
-                result = msVmPropagatedErrorAt(L, frame);
-                break;
-              }
-            }
-          } else {
-            int64_t index = star != MS_UNPACK_NO_STAR && i > star
-                ? length - (count - i)
-                : i;
-            value = list->items[index];
-            co->stack[sourceIndex + 1 + i] = value;
-            co->stackTop = sourceIndex + i + 2;
-          }
-          if (result != MS_OK) {
+        struct MsObject* iterator = NULL;
+        result = msIterGetIter(L, co->stack[sourceIndex], &iterator);
+        frame = &co->frames[co->frameCount - 1];
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stack[sourceIndex] = iterator;
+        break;
+      }
+      case MS_OP_ITER_NEXT: {
+        if (!msVmCanPop(co, frame)) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
+          break;
+        }
+        struct MsObject* value = NULL;
+        bool hasValue = false;
+        result = msIterNext(L, co->stack[co->stackTop - 1], &value, &hasValue);
+        frame = &co->frames[co->frameCount - 1];
+        if (result != MS_OK) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        if (hasValue) {
+          if (!msVmCanPush(co, frame, windowEnd)) {
+            result = msVmErrorAt(L, frame, "evaluation stack overflow");
             break;
           }
+          co->stack[co->stackTop++] = value;
+        } else {
+          --co->stackTop;
+          msVmJumpBy(frame, msOpDecodeSAx(instr));
         }
-        if (result != MS_OK) {
+        break;
+      }
+      case MS_OP_POP: {
+        int count = msOpDecodeA(instr);
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        if (co->stackTop - evaluationBase < count) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
           break;
         }
-        co->stack[sourceIndex] = co->stack[sourceIndex + 1];
-        for (int i = 1; i < count; ++i) {
-          co->stack[sourceIndex + i] = co->stack[sourceIndex + i + 1];
-        }
-        co->stackTop = sourceIndex + count;
+        co->stackTop -= count;
+        break;
+      }
+      case MS_OP_UNPACK: {
+        result = msVmUnpack(L, co, frame, msOpDecodeA(instr), msOpDecodeBx(instr), windowEnd);
+        frame = &co->frames[co->frameCount - 1];
         break;
       }
       case MS_OP_LOAD_METHOD: {

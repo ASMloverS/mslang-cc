@@ -75,6 +75,7 @@ static const struct MsOpInfo opInfoTable[MS_OP_COUNT] = {
   [MS_OP_GET_ITER] = { "MS_OP_GET_ITER", MS_OPFMT_ABC },
   [MS_OP_ITER_NEXT] = { "MS_OP_ITER_NEXT", MS_OPFMT_SAX },
   [MS_OP_UNPACK] = { "MS_OP_UNPACK", MS_OPFMT_ABC },
+  [MS_OP_POP] = { "MS_OP_POP", MS_OPFMT_ABC },
   [MS_OP_SETUP_TRY] = { "MS_OP_SETUP_TRY", MS_OPFMT_ABC },
   [MS_OP_POP_TRY] = { "MS_OP_POP_TRY", MS_OPFMT_ABC },
   [MS_OP_RAISE] = { "MS_OP_RAISE", MS_OPFMT_ABC },
