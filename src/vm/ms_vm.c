@@ -1925,6 +1925,35 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         break;
       }
+      case MS_OP_BUILD_SET:
+      case MS_OP_SET_ADD:
+        msRaiseRuntimeError(L, "set type not implemented (task 32)");
+        result = msVmPropagatedErrorAt(L, frame);
+        break;
+      case MS_OP_DICT_ADD: {
+        int depth = msOpDecodeA(instr);
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        if (depth < 1 || co->stackTop - evaluationBase < depth + 2) {
+          result = msVmErrorAt(L, frame, "invalid dict add depth");
+          break;
+        }
+        struct MsObject* target = co->stack[co->stackTop - depth - 2];
+        if (msObjectTag(target) != MS_TYPE_DICT) {
+          msRaiseTypeError(L, "dict add requires a dict target");
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        struct MsObject* key = co->stack[co->stackTop - 2];
+        struct MsObject* value = co->stack[co->stackTop - 1];
+        result = msDictSetValue(L, (struct MsDict*)target, key, value);
+        frame = &co->frames[co->frameCount - 1];
+        if (result == MS_OK) {
+          co->stackTop -= 2;
+        } else {
+          result = msVmPropagatedErrorAt(L, frame);
+        }
+        break;
+      }
       case MS_OP_BUILD_LIST:
       case MS_OP_BUILD_DICT: {
         bool isDict = msOpDecodeOp(instr) == MS_OP_BUILD_DICT;

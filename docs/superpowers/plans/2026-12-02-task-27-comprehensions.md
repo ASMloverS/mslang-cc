@@ -111,7 +111,7 @@ git commit -m "✅ test(comprehension): add task 27 acceptance fixtures"
 - Modify: `src/vm/ms_opcode.c`, `src/vm/ms_opcode.h`, `src/vm/ms_vm.c`
 - Test: `tests/c/test_opcode.c`, `tests/c/test_vm.c`
 
-- [ ] **Step 1: Write failing metadata and execution tests**
+- [x] **Step 1: Write failing metadata and execution tests**
 
 In `test_opcode.c`, require `MS_OP_COUNT == 77`, exclude the two new v0.2 opcodes from the v0.1 subset, remove the five retired concurrency placeholders from the exclusion list, and assert:
 
@@ -124,7 +124,7 @@ MS_ASSERT_EQ(MS_OPFMT_ABC, msOpFormatOf(MS_OP_SET_ADD));
 
 In `test_vm.c`, follow the existing append fixture pattern: emit `BUILD_DICT 0`, key/value constants, `DICT_ADD 1`, and `RETURN`; assert the resulting dict contents. Add a nested-depth case with an unrelated stack value between dict and key, duplicate-key replacement/order, an unhashable key, invalid depths, and wrong target types. Emit `BUILD_SET 0` and separately `SET_ADD 1`; assert `MS_ERROR_RUNTIME` and the exact task-32 message.
 
-- [ ] **Step 2: Build and run the new tests red**
+- [x] **Step 2: Build and run the new tests red**
 
 ```bash
 cmake --build build
@@ -133,7 +133,7 @@ ctest --test-dir build -R "test_(opcode|vm)" --output-on-failure
 
 Expected: compilation fails because `MS_OP_DICT_ADD` and `MS_OP_SET_ADD` are not defined.
 
-- [ ] **Step 3: Add opcodes within the 80-opcode budget**
+- [x] **Step 3: Add opcodes within the 80-opcode budget**
 
 Remove `MS_OP_SPAWN`, `MS_OP_AWAIT`, `MS_OP_CHAN_NEW`, `MS_OP_CHAN_SEND`, and `MS_OP_CHAN_RECV`, which have no VM implementation. Append `MS_OP_DICT_ADD` and `MS_OP_SET_ADD` after `MS_OP_NOP`, preserving every implemented opcode's numeric value. Add their `opInfoTable` entries and remove the retired entries:
 
@@ -142,7 +142,7 @@ Remove `MS_OP_SPAWN`, `MS_OP_AWAIT`, `MS_OP_CHAN_NEW`, `MS_OP_CHAN_SEND`, and `M
 [MS_OP_SET_ADD] = { "MS_OP_SET_ADD", MS_OPFMT_ABC },
 ```
 
-- [ ] **Step 4: Implement dict addition and set placeholders**
+- [x] **Step 4: Implement dict addition and set placeholders**
 
 Use `A` as the target depth after operands are popped. For `DICT_ADD`, require `A >= 1` and `A + 2` available evaluation slots, locate the dict at `stackTop - (A + 2)`, call `msDictSetValue` with the top two values, refresh `frame` after the call, and pop key/value only on success. All objects remain rooted by the evaluation stack.
 
@@ -153,7 +153,7 @@ msRaiseRuntimeError(L, "set type not implemented (task 32)");
 result = msVmPropagatedErrorAt(L, frame);
 ```
 
-- [ ] **Step 5: Run focused and regression tests**
+- [x] **Step 5: Run focused and regression tests**
 
 ```bash
 cmake --build build
@@ -163,7 +163,7 @@ python run_tests.py --mslang build/mslang.exe --filter "containers/*.ms"
 
 Expected: focused C tests and all existing container scripts pass; comprehension scripts remain red until compiler dispatch is added.
 
-- [ ] **Step 6: Commit VM support**
+- [x] **Step 6: Commit VM support**
 
 ```bash
 git add src/vm/ms_opcode.c src/vm/ms_opcode.h src/vm/ms_vm.c tests/c/test_opcode.c tests/c/test_vm.c
