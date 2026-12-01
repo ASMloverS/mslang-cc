@@ -3,7 +3,10 @@ ordered := sorted(source)
 assert(ordered == [1, 2, 3])
 assert(source == [3, 1, 2])
 assert(sorted(source, reverse = true) == [3, 2, 1])
+assert(sorted(source, nil, true) == [3, 2, 1])
 func keyOf(pair) { return pair[0] }
+single := sorted([[5, "only"]], key = keyOf)
+assert(single == [[5, "only"]])
 pairs := [[1, "a"], [0, "z"], [1, "b"], [1, "c"]]
 stable := sorted(pairs, key = keyOf)
 assert(stable == [[0, "z"], [1, "a"], [1, "b"], [1, "c"]])

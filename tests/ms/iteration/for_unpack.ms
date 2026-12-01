@@ -16,4 +16,13 @@ try {
     tooMany = true
 }
 assert(tooMany)
+loopMismatch := false
+try {
+    for left, right in [[1]] {
+        assert(false)
+    }
+} except ValueError {
+    loopMismatch = true
+}
+assert(loopMismatch)
 print("for unpack ok")

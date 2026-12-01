@@ -1627,6 +1627,13 @@ MS_TEST(object, rangeArithmeticAndNativeListIteration) {
   MS_ASSERT_TRUE(!hasValue);
   MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
 
+  struct MsObject* negativeEdge = msRangeNew(L, INT64_MIN + 1, INT64_MIN, -2);
+  MS_ASSERT_EQ(MS_OK, msIterGetIter(L, negativeEdge, &iterator));
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(hasValue && msIntWordValue(value) == INT64_MIN + 1);
+  MS_ASSERT_EQ(MS_OK, msIterNext(L, iterator, &value, &hasValue));
+  MS_ASSERT_TRUE(!hasValue);
+
   struct MsObject* list = msNewList(L, 0);
   MS_ASSERT_EQ(MS_OK, msListAppendValue(L, (struct MsList*)list, msNewInt(L, 7)));
   MS_ASSERT_EQ(MS_OK, msIterGetIter(L, list, &iterator));

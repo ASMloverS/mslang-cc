@@ -48,4 +48,18 @@ try {
     immutable = true
 }
 assert(immutable)
+deleteRejected := false
+try {
+    del r[0]
+} except TypeError {
+    deleteRejected = true
+}
+assert(deleteRejected)
+indexType := false
+try {
+    r["0"]
+} except TypeError {
+    indexType = true
+}
+assert(indexType)
 print("range ok")
