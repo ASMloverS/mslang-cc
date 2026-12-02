@@ -22,7 +22,7 @@ parser 与 AST 已实现 `MS_AST_WITH`，实际字段为 `withStmt.context`、`n
 
 with 体对应一个只有 `handlerPc` 和 `excSlot` 的 `MsTryBlock` 保护项。正常路径调用 `__exit__(nil, nil, nil)` 并无条件丢弃结果。异常路径由新增 `MS_OP_EXC_INFO` 从 `excSlot` 压入异常类对象、异常实例和 traceback，再以三个位置参数调用绑定 `__exit__`；既有 `JUMP_IF_TRUE` 负责真值判断，真值汇合到 after，假值执行 `RERAISE` 并保持原 traceback。
 
-handler 覆盖区登记无 handler/finally 入口、仅携带 `excSlot` 的守卫项，使 `__exit__` 内抛出的新异常经任务 23 的隐式 `__context__` 机制关联原异常并向外传播。正常收尾与控制流副本中的 `__exit__` 异常同样直接覆盖原控制流。嵌套 with 由保护项和清理上下文自然形成外到内进入、内到外退出；内层吞异常后，外层走正常路径。
+handler 覆盖区登记无 handler/finally 入口、仅携带 `excSlot` 的守卫项，使 `__exit__` 内抛出的新异常经任务 23 的隐式 `__context__` 机制关联原异常并向外传播。实现时把 active-exception 查找从仅当前帧扩展为按调用帧由内向外查找，使 `__exit__` 方法帧中的 raise 能看到调用方守卫项。正常收尾与控制流副本中的 `__exit__` 异常同样直接覆盖原控制流。嵌套 with 由保护项和清理上下文自然形成外到内进入、内到外退出；内层吞异常后，外层走正常路径。
 
 ## VM 指令与内存
 

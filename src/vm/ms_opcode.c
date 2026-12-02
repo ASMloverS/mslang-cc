@@ -86,7 +86,8 @@ static const struct MsOpInfo opInfoTable[MS_OP_COUNT] = {
   [MS_OP_DICT_ADD] = { "MS_OP_DICT_ADD", MS_OPFMT_ABC },
   [MS_OP_SET_ADD] = { "MS_OP_SET_ADD", MS_OPFMT_ABC },
   [MS_OP_FORMAT_VALUE] = { "MS_OP_FORMAT_VALUE", MS_OPFMT_ABC },
-  [MS_OP_BUILD_STRING] = { "MS_OP_BUILD_STRING", MS_OPFMT_ABC }
+  [MS_OP_BUILD_STRING] = { "MS_OP_BUILD_STRING", MS_OPFMT_ABC },
+  [MS_OP_EXC_INFO] = { "MS_OP_EXC_INFO", MS_OPFMT_ABC }
 };
 
 MsOpFormat msOpFormatOf(MsOpCode op) {

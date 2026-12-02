@@ -918,6 +918,58 @@ MS_TEST(compiler, functionProtoMetadata) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, withBasicBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func run(manager) { with manager as value { pass } }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(child != NULL);
+  if (child != NULL) {
+    static const MsOpCode expected[] = {
+      MS_OP_LOAD_LOCAL, MS_OP_STORE_LOCAL,
+      MS_OP_LOAD_LOCAL, MS_OP_GET_ATTR, MS_OP_STORE_LOCAL,
+      MS_OP_LOAD_LOCAL, MS_OP_LOAD_METHOD, MS_OP_CALL_METHOD, MS_OP_STORE_LOCAL,
+      MS_OP_LOAD_LOCAL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL,
+      MS_OP_CALL, MS_OP_POP, MS_OP_JUMP,
+      MS_OP_LOAD_LOCAL, MS_OP_EXC_INFO, MS_OP_CALL, MS_OP_JUMP_IF_TRUE, MS_OP_RERAISE,
+      MS_OP_LOAD_NIL, MS_OP_RETURN
+    };
+    msTestAssertOps(child, expected, sizeof(expected) / sizeof(expected[0]));
+    MS_ASSERT_EQ(6, child->localCount);
+    MS_ASSERT_EQ(4, child->stackSize);
+    MS_ASSERT_EQ(2, child->tryBlocksLen);
+    if (child->tryBlocksLen == 2) {
+      const struct MsTryBlock* guard = &child->tryBlocks[0];
+      const struct MsTryBlock* body = &child->tryBlocks[1];
+      MS_ASSERT_EQ(16, (long long)guard->pcStart);
+      MS_ASSERT_EQ(21, (long long)guard->pcEnd);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)guard->handlerPc);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)guard->finallyPc);
+      MS_ASSERT_EQ(3, guard->excSlot);
+      MS_ASSERT_EQ(9, (long long)body->pcStart);
+      MS_ASSERT_EQ(9, (long long)body->pcEnd);
+      MS_ASSERT_EQ(16, (long long)body->handlerPc);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)body->finallyPc);
+      MS_ASSERT_EQ(3, body->excSlot);
+    }
+  }
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "with manager { pass }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  MS_ASSERT_TRUE(msTestFindOp(fix.proto, MS_OP_POP, 0) >= 0);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "func bad(manager) { value := nil; with manager as value { pass } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "value := nil; with manager as value { pass }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, lambdaAndImplicitReturn) {
   MsTestFixture fix;
   msTestCompile(&fix, "lambda x: x; func f() { pass }", MS_COMPILE_DEFAULT);
@@ -945,6 +997,33 @@ MS_TEST(compiler, lambdaAndImplicitReturn) {
     MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(function, 0)));
     MS_ASSERT_EQ(MS_OP_RETURN, msOpDecodeOp(msTestCodeAt(function, 1)));
     MS_ASSERT_EQ(1, function->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, withReturnUsesCleanupCall) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func run(manager) { with manager { return manager() } }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(child != NULL);
+  if (child != NULL) {
+    MS_ASSERT_TRUE(msTestFindOp(child, MS_OP_CALL, 0) >= 0);
+    MS_ASSERT_TRUE(msTestFindOp(child, MS_OP_TAIL_CALL, 0) < 0);
+    int returnPc = msTestFindOp(child, MS_OP_RETURN, 0);
+    int exitCall = -1;
+    for (int pc = 0; pc < returnPc; ++pc) {
+      if (msOpDecodeOp(msTestCodeAt(child, pc)) == MS_OP_CALL
+          && msOpDecodeA(msTestCodeAt(child, pc)) == 3) {
+        exitCall = pc;
+      }
+    }
+    MS_ASSERT_TRUE(exitCall >= 0);
+    if (exitCall >= 0) {
+      MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(child, exitCall - 1)));
+      MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(child, exitCall - 2)));
+      MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(child, exitCall - 3)));
+    }
   }
   msTestFixtureDestroy(&fix);
 }
@@ -1919,6 +1998,8 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.ComparisonExpansion", testcompilercomparisonExpansion},
   {"Compiler.PositionalCallShape", testcompilerpositionalCallShape},
   {"Compiler.FunctionProtoMetadata", testcompilerfunctionProtoMetadata},
+  {"Compiler.WithBasicBytecode", testcompilerwithBasicBytecode},
+  {"Compiler.WithReturnUsesCleanupCall", testcompilerwithReturnUsesCleanupCall},
   {"Compiler.LambdaAndImplicitReturn", testcompilerlambdaAndImplicitReturn},
   {"Compiler.ReturnForms", testcompilerreturnForms},
   {"Compiler.TailCallShapes", testcompilertailCallShapes},

@@ -174,30 +174,33 @@ static const struct MsTryBlock* msVmFindTryBlock(const struct MsProto* proto, in
 }
 
 static struct MsObject* msVmActiveException(MsState* L, struct MsCoroutine* co) {
-  if (co->frameCount == 0) {
-    return NULL;
-  }
-  struct MsCallFrame* frame = &co->frames[co->frameCount - 1];
-  const struct MsTryBlock* best = NULL;
-  uint32_t bestWidth = UINT32_MAX;
-  int pc = frame->pc - 1;
-  for (int i = 0; i < frame->proto->tryBlocksLen; ++i) {
-    const struct MsTryBlock* entry = &frame->proto->tryBlocks[i];
-    if (entry->handlerPc != MS_PROTO_PC_NONE || entry->excSlot == MS_NO_SLOT
-        || pc < 0 || (uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd) {
+  for (int frameIndex = co->frameCount - 1; frameIndex >= 0; --frameIndex) {
+    struct MsCallFrame* frame = &co->frames[frameIndex];
+    const struct MsTryBlock* best = NULL;
+    uint32_t bestWidth = UINT32_MAX;
+    int pc = frame->pc - 1;
+    for (int i = 0; i < frame->proto->tryBlocksLen; ++i) {
+      const struct MsTryBlock* entry = &frame->proto->tryBlocks[i];
+      if (entry->handlerPc != MS_PROTO_PC_NONE || entry->excSlot == MS_NO_SLOT
+          || pc < 0 || (uint32_t)pc < entry->pcStart || (uint32_t)pc >= entry->pcEnd) {
+        continue;
+      }
+      uint32_t width = entry->pcEnd - entry->pcStart;
+      if (best == NULL || width < bestWidth) {
+        best = entry;
+        bestWidth = width;
+      }
+    }
+    if (best == NULL) {
       continue;
     }
-    uint32_t width = entry->pcEnd - entry->pcStart;
-    if (best == NULL || width < bestWidth) {
-      best = entry;
-      bestWidth = width;
+    if (best->excSlot >= frame->proto->localCount) {
+      return NULL;
     }
+    struct MsObject* active = co->stack[frame->baseIndex + best->excSlot];
+    return msExceptionFromObject(L, active) == NULL ? NULL : active;
   }
-  if (best == NULL || best->excSlot >= frame->proto->localCount) {
-    return NULL;
-  }
-  struct MsObject* active = co->stack[frame->baseIndex + best->excSlot];
-  return msExceptionFromObject(L, active) == NULL ? NULL : active;
+  return NULL;
 }
 
 static void msVmRestoreRoots(MsState* L, size_t rootDepth) {
@@ -2711,6 +2714,35 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         const struct MsString* typeName = msHeapType(&L->heap, msObjectTag(callable))->name;
         msRaiseTypeError(L, "'%s' object is not callable", msStringData(typeName));
         result = msVmPropagatedErrorAt(L, frame);
+        break;
+      }
+      case MS_OP_EXC_INFO: {
+        int excSlot = msOpDecodeA(instr);
+        if (excSlot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "exception info local index out of bounds");
+          break;
+        }
+        if (co->stackTop < frame->baseIndex + frame->proto->localCount
+            || (int64_t)co->stackTop + 3 > windowEnd) {
+          result = msVmErrorAt(L, frame, "evaluation stack overflow");
+          break;
+        }
+        struct MsObject* value = co->stack[frame->baseIndex + excSlot];
+        struct MsException* exception = msExceptionFromObject(L, value);
+        MS_ASSERT(exception != NULL);
+        if (exception == NULL) {
+          result = msVmErrorAt(L, frame, "exception info requires an exception");
+          break;
+        }
+        result = msExceptionCaptureTraceback(L, co, exception);
+        if (result != MS_OK) {
+          msStateSetOom(L);
+          break;
+        }
+        frame = &co->frames[co->frameCount - 1];
+        co->stack[co->stackTop++] = (struct MsObject*)exception->instance.klass;
+        co->stack[co->stackTop++] = value;
+        co->stack[co->stackTop++] = exception->traceback;
         break;
       }
       case MS_OP_EXCEPTION_MATCH: {
