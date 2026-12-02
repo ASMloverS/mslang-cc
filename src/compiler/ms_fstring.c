@@ -94,10 +94,28 @@ static void msFstringEmitFieldExpr(struct MsCompiler* c, const struct MsAst* nod
   msCompilerSetSourceNode(c, node);
 }
 
+static size_t msFstringSkipQuoted(const char* text, size_t textLen, size_t offset) {
+  char quote = text[offset];
+  size_t cursor = offset + 1;
+  while (cursor < textLen) {
+    if (text[cursor] == quote) {
+      return cursor + 1;
+    }
+    if (quote == '"' && text[cursor] == '\\' && cursor + 1 < textLen) {
+      cursor += 2;
+    } else {
+      ++cursor;
+    }
+  }
+  return textLen;
+}
+
 static size_t msFstringFieldColon(const char* field, size_t fieldLen) {
   int depth = 0;
   for (size_t i = 0; i < fieldLen; ++i) {
-    if (field[i] == '{' || field[i] == '[' || field[i] == '(') {
+    if (field[i] == '"' || field[i] == '`') {
+      i = msFstringSkipQuoted(field, fieldLen, i) - 1;
+    } else if (field[i] == '{' || field[i] == '[' || field[i] == '(') {
       ++depth;
     } else if (field[i] == '}' || field[i] == ']' || field[i] == ')') {
       --depth;
@@ -165,6 +183,10 @@ static void msFstringEmitDynamicSpec(struct MsCompiler* c, const struct MsAst* n
     size_t cursor = fieldStart;
     int depth = 1;
     while (cursor < specLen && depth > 0) {
+      if (spec[cursor] == '"' || spec[cursor] == '`') {
+        cursor = msFstringSkipQuoted(spec, specLen, cursor);
+        continue;
+      }
       if (spec[cursor] == '{') {
         ++depth;
       } else if (spec[cursor] == '}') {
@@ -198,7 +220,8 @@ static void msFstringEmitSpec(struct MsCompiler* c, const struct MsAst* node, co
       char message[MS_DIAG_MESSAGE_LEN];
       int shownLen = specLen > 80 ? 80 : (int)specLen;
       snprintf(message, sizeof(message), "invalid format specification '%.*s' at byte %zu", shownLen, spec, errAt);
-      msCompilerFail(c, node, MS_ERROR_SYNTAX, 320, message);
+      struct MsAst location = msFstringLocation(part, spec + errAt);
+      msCompilerFail(c, &location, MS_ERROR_SYNTAX, 320, message);
       return;
     }
     msFstringEmitString(c, node, spec, specLen, false);

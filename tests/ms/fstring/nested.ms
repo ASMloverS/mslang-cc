@@ -3,6 +3,9 @@ width := 8
 precision := 2
 assert(f"{value:{width}d}" == "       7")
 assert(f"{value:{(lambda: 8)()}d}" == "       7")
+assert(f"{value:{"8:d":.1s}}" == "7       ")
+assert(f"{value:{"{"}>5}" == "{{{{7")
+assert(f"{value:{"}"}>5}" == "}}}}7")
 assert(f"{3.14159:.{precision}f}" == "3.14")
 assert(f"{value:{width:>{1}}}" == "7       ")
 assert(f"{value:{{>5}" == "{{{{7")

@@ -900,6 +900,7 @@ static MsResult msLexerScanFstringFormat(struct MsLexer* lexer, struct MsToken* 
   uint32_t line = lexer->line;
   uint32_t column = lexer->column;
   int localDepth = 0;
+  char quote = 0;
   for (;;) {
     char c = msLexerCurrent(lexer);
     if (msLexerIsAtEnd(lexer) || c == '\r' || c == '\n') {
@@ -911,6 +912,25 @@ static MsResult msLexerScanFstringFormat(struct MsLexer* lexer, struct MsToken* 
       }
       msLexerCommitToken(lexer, out);
       return MS_OK;
+    }
+    if (quote != 0) {
+      if (c == quote) {
+        quote = 0;
+      } else if (quote == '"' && c == '\\') {
+        char next = msLexerLookahead(lexer);
+        if (next != '\0' && next != '\r' && next != '\n') {
+          msLexerAdvanceChar(lexer);
+          msLexerAdvanceChar(lexer);
+          continue;
+        }
+      }
+      msLexerAdvanceChar(lexer);
+      continue;
+    }
+    if (c == '"' || c == '`') {
+      quote = c;
+      msLexerAdvanceChar(lexer);
+      continue;
     }
     if (c == '{' && msLexerLookahead(lexer) == '{') {
       msLexerAdvanceChar(lexer);

@@ -189,7 +189,17 @@ MS_TEST(compiler, fstringRejectsInvalidStaticSpec) {
     const struct MsDiag* diag = msDiagListAt(&fix.diags, 0);
     MS_ASSERT_EQ(320, (long long)diag->code);
     MS_ASSERT_EQ(1, (long long)diag->line);
-    MS_ASSERT_EQ(11, (long long)diag->column);
+    MS_ASSERT_EQ(16, (long long)diag->column);
+  }
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "values := f\"{x:\xe4\xb8\xad>3zz}\";", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
+  if (msDiagListCount(&fix.diags) > 0) {
+    const struct MsDiag* diag = msDiagListAt(&fix.diags, 0);
+    MS_ASSERT_EQ(320, (long long)diag->code);
+    MS_ASSERT_EQ(21, (long long)diag->column);
   }
   msTestFixtureDestroy(&fix);
 }

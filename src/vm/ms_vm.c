@@ -1568,6 +1568,12 @@ static MsResult msVmFormatValue(MsState* L, struct MsCoroutine* co, int frameInd
       return msVmPropagatedErrorAt(L, frame);
     }
   }
+  MsObjTag valueTag = msObjectTag(value);
+  bool numeric = valueTag == MS_TYPE_INT || valueTag == MS_TYPE_BOOL || valueTag == MS_TYPE_FLOAT;
+  if (spec.zeroPad && !numeric) {
+    msRaiseValueError(L, "zero padding is invalid for non-numeric formatting");
+    return msVmPropagatedErrorAt(L, frame);
+  }
   struct MsStrBuf out;
   msStrBufInit(&out);
   MsResult result = msFormatValue(L, value, &spec, &out);
@@ -1595,6 +1601,10 @@ static MsResult msVmBuildString(MsState* L, struct MsCoroutine* co, int frameInd
   if (co->stackTop - evaluationBase < (int)count) {
     return msVmErrorAt(L, frame, "evaluation stack underflow");
   }
+  int windowEnd = evaluationBase + frame->proto->stackSize;
+  if (count == 0 && !msVmCanPush(co, frame, windowEnd)) {
+    return msVmErrorAt(L, frame, "evaluation stack overflow");
+  }
   int base = co->stackTop - (int)count;
   size_t total = 0;
   for (uint16_t i = 0; i < count; ++i) {
@@ -1618,6 +1628,9 @@ static MsResult msVmBuildString(MsState* L, struct MsCoroutine* co, int frameInd
   for (uint16_t i = 0; i < count; ++i) {
     struct MsString* part = (struct MsString*)co->stack[base + i];
     size_t len = msStringByteLen(part);
+    if (len == 0) {
+      continue;
+    }
     memcpy(joined + offset, msStringData(part), len);
     offset += len;
   }

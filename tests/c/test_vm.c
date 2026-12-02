@@ -3097,6 +3097,33 @@ MS_TEST(vm, buildStringConcatenatesInOrderAndSupportsEmpty) {
   msVmFixtureRun(&fixture);
   msVmAssertStringResult(&fixture, "");
   msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  for (size_t i = 0; i < 2; ++i) {
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, "")));
+    MS_ASSERT_EQ((long long)i, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  }
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  msVmAssertStringResult(&fixture, "");
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, buildStringRejectsMissingResultSlot) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  fixture.builder.proto.stackSize = 0;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack overflow") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
 }
 
 MS_TEST(vm, formatAndBuildStringRecoverAfterUnderflow) {
@@ -4195,6 +4222,7 @@ static const MsTestCase msTestCases[] = {
   {"Vm.FormatValueDefaultsAndAppliesSpec", testvmformatValueDefaultsAndAppliesSpec},
   {"Vm.FormatValueRejectsInvalidSpecAndType", testvmformatValueRejectsInvalidSpecAndType},
   {"Vm.BuildStringConcatenatesInOrderAndSupportsEmpty", testvmbuildStringConcatenatesInOrderAndSupportsEmpty},
+  {"Vm.BuildStringRejectsMissingResultSlot", testvmbuildStringRejectsMissingResultSlot},
   {"Vm.FormatAndBuildStringRecoverAfterUnderflow", testvmformatAndBuildStringRecoverAfterUnderflow},
   {"Vm.BuildStringAllocationFailureRestores", testvmbuildStringAllocationFailureRestores},
   {"Vm.IndexOperationsRejectInvalidOperandsAndRestore", testvmindexOperationsRejectInvalidOperandsAndRestore},
