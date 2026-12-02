@@ -927,7 +927,7 @@ static MsResult msLexerScanFstringFormat(struct MsLexer* lexer, struct MsToken* 
       msLexerAdvanceChar(lexer);
       continue;
     }
-    if (c == '"' || c == '`') {
+    if (localDepth > 0 && (c == '"' || c == '`')) {
       quote = c;
       msLexerAdvanceChar(lexer);
       continue;
