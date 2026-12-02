@@ -97,9 +97,9 @@ static void msFstringEmitFieldExpr(struct MsCompiler* c, const struct MsAst* nod
 static size_t msFstringFieldColon(const char* field, size_t fieldLen) {
   int depth = 0;
   for (size_t i = 0; i < fieldLen; ++i) {
-    if (field[i] == '{') {
+    if (field[i] == '{' || field[i] == '[' || field[i] == '(') {
       ++depth;
-    } else if (field[i] == '}') {
+    } else if (field[i] == '}' || field[i] == ']' || field[i] == ')') {
       --depth;
     } else if (field[i] == ':' && depth == 0) {
       return i;
