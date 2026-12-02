@@ -918,6 +918,44 @@ MS_TEST(compiler, functionProtoMetadata) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, withBasicBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func run(manager) { with manager as value { pass } }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(child != NULL);
+  if (child != NULL) {
+    static const MsOpCode expected[] = {
+      MS_OP_LOAD_LOCAL, MS_OP_STORE_LOCAL,
+      MS_OP_LOAD_LOCAL, MS_OP_GET_ATTR, MS_OP_STORE_LOCAL,
+      MS_OP_LOAD_LOCAL, MS_OP_LOAD_METHOD, MS_OP_CALL_METHOD, MS_OP_STORE_LOCAL,
+      MS_OP_LOAD_LOCAL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL,
+      MS_OP_CALL, MS_OP_POP, MS_OP_LOAD_NIL, MS_OP_RETURN
+    };
+    msTestAssertOps(child, expected, sizeof(expected) / sizeof(expected[0]));
+    MS_ASSERT_EQ(6, child->localCount);
+    MS_ASSERT_EQ(4, child->stackSize);
+    MS_ASSERT_EQ(1, child->tryBlocksLen);
+    if (child->tryBlocksLen == 1) {
+      MS_ASSERT_EQ(9, (long long)child->tryBlocks[0].pcStart);
+      MS_ASSERT_EQ(9, (long long)child->tryBlocks[0].pcEnd);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)child->tryBlocks[0].handlerPc);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)child->tryBlocks[0].finallyPc);
+    }
+  }
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "with manager { pass }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  MS_ASSERT_TRUE(msTestFindOp(fix.proto, MS_OP_POP, 0) >= 0);
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "func bad(manager) { value := nil; with manager as value { pass } }",
+      MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, lambdaAndImplicitReturn) {
   MsTestFixture fix;
   msTestCompile(&fix, "lambda x: x; func f() { pass }", MS_COMPILE_DEFAULT);
@@ -1919,6 +1957,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.ComparisonExpansion", testcompilercomparisonExpansion},
   {"Compiler.PositionalCallShape", testcompilerpositionalCallShape},
   {"Compiler.FunctionProtoMetadata", testcompilerfunctionProtoMetadata},
+  {"Compiler.WithBasicBytecode", testcompilerwithBasicBytecode},
   {"Compiler.LambdaAndImplicitReturn", testcompilerlambdaAndImplicitReturn},
   {"Compiler.ReturnForms", testcompilerreturnForms},
   {"Compiler.TailCallShapes", testcompilertailCallShapes},

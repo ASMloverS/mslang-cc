@@ -543,6 +543,8 @@ static void msCompilerCompileIf(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* node);
+static void msCompilerBindName(struct MsCompiler* c, const char* start, size_t length,
+    const struct MsAst* node);
 static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileClass(struct MsCompiler* c, const struct MsAst* node);
 static int msCompilerAttrNameIndex(struct MsCompiler* c, const struct MsAst* node);
@@ -2210,6 +2212,83 @@ static void msCompilerCompileExceptBody(struct MsCompiler* c, const struct MsAst
   msCompilerPopScope(c);
 }
 
+static void msCompilerCompileWithExit(struct MsCompiler* c, int exitSlot) {
+  msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)exitSlot, 0, 1);
+  msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+  msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+  msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+  msCompilerEmitABC(c, MS_OP_CALL, 3, 0, -3);
+  msCompilerEmitABC(c, MS_OP_POP, 1, 0, -1);
+}
+
+static void msCompilerCompileWith(struct MsCompiler* c, const struct MsAst* node) {
+  int baseDepth = c->fn->stackDepth;
+  int managerSlot = msCompilerAllocHiddenLocal(c);
+  int exitSlot = msCompilerAllocHiddenLocal(c);
+  int excSlot = msCompilerAllocHiddenLocal(c);
+  int returnSlot = msCompilerAllocHiddenLocal(c);
+  if (managerSlot < 0 || exitSlot < 0 || excSlot < 0 || returnSlot < 0) {
+    return;
+  }
+  msCompilerCompileExpr(c, node->as.withStmt.context);
+  msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)managerSlot, 0, -1);
+
+  struct MsString* exitName = msCompilerNameFromSlice(c, "__exit__", 8);
+  int exitIndex = exitName != NULL
+      ? msProtoAddConst(&c->fn->builder, (struct MsObject*)exitName)
+      : -1;
+  if (exitIndex < 0) {
+    msCompilerSyncBuilder(c);
+    return;
+  }
+  msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)managerSlot, 0, 1);
+  msCompilerEmitABC(c, MS_OP_GET_ATTR, 0, (uint16_t)exitIndex, 0);
+  msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)exitSlot, 0, -1);
+
+  struct MsString* enterName = msCompilerNameFromSlice(c, "__enter__", 9);
+  int enterIndex = enterName != NULL
+      ? msProtoAddConst(&c->fn->builder, (struct MsObject*)enterName)
+      : -1;
+  if (enterIndex < 0) {
+    msCompilerSyncBuilder(c);
+    return;
+  }
+  msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)managerSlot, 0, 1);
+  msCompilerEmitABC(c, MS_OP_LOAD_METHOD, 0, (uint16_t)enterIndex, 1);
+  msCompilerEmitABC(c, MS_OP_CALL_METHOD, 0, 0, -1);
+  if (node->as.withStmt.name != NULL) {
+    struct MsString* name = msCompilerNameFromSlice(c,
+        node->as.withStmt.name, node->as.withStmt.nameLen);
+    if (name == NULL) {
+      return;
+    }
+    if (msScopeHasLocalAtDepth(&c->fn->scope, name)) {
+      msCompilerFailName(c, node, MS_ERROR_SYNTAX, 307, "name '%s' is already declared", name);
+      return;
+    }
+    msCompilerBindName(c, node->as.withStmt.name, node->as.withStmt.nameLen, node);
+  } else {
+    msCompilerEmitABC(c, MS_OP_POP, 1, 0, -1);
+  }
+
+  int tryStart = msCompilerCurrentPc(c);
+  msCompilerCompileStmt(c, node->as.withStmt.body);
+  int tryEnd = msCompilerCurrentPc(c);
+  msCompilerCompileWithExit(c, exitSlot);
+  struct MsTryBlock entry = {
+    .pcStart = (uint32_t)tryStart,
+    .pcEnd = (uint32_t)tryEnd,
+    .handlerPc = MS_PROTO_PC_NONE,
+    .finallyPc = MS_PROTO_PC_NONE,
+    .excSlot = (uint16_t)excSlot,
+    .pendingSlot = MS_NO_SLOT,
+  };
+  if (msProtoAddTryBlockEntry(&c->fn->builder, &entry) != MS_OK) {
+    msCompilerSyncBuilder(c);
+  }
+  c->fn->stackDepth = baseDepth;
+}
+
 static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node) {
   int baseDepth = c->fn->stackDepth;
   bool hasExcepts = node->as.tryStmt.excepts.count > 0;
@@ -2579,6 +2658,9 @@ static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_TRY:
       msCompilerCompileTry(c, node);
+      break;
+    case MS_AST_WITH:
+      msCompilerCompileWith(c, node);
       break;
     case MS_AST_GLOBAL:
       msCompilerCompileGlobal(c, node);
