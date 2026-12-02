@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [23 异常系统](23-exceptions.md)、[25 class 继承与魔术方法](25-class-inheritance.md) |
+| v0.2 | ✅ | [23 异常系统](23-exceptions.md)、[25 class 继承与魔术方法](25-class-inheritance.md) |
 
 ## 任务目标
 
@@ -13,7 +13,7 @@
 - **多上下文管理器**：03-syntax 的 EBNF 只定义单管理器形式（无 Python 式逗号并列），多管理器经嵌套 `with` 表达，本任务保证嵌套语义正确——退出按 LIFO 次序、异常逐层经各层 `__exit__` 处理。
 - **协议校验**：对象缺 `__enter__` 或 `__exit__` 抛 `AttributeError`；`__exit__` 的绑定先于 `__enter__` 的调用（缺 `__exit__` 时 `__enter__` 不会被调用，与 Python 一致）。
 
-语法与 AST 节点（`MS_AST_WITH`，`as` 绑定可空）已由任务 04 落地；本任务只扩展编译器（`src/compiler/`）与 VM（`src/vm/`）：新增一条指令 `MS_OP_EXC_INFO`、实现 `with` 的代码生成模板、接通控制流出口的退出副本。完成后通过 `tests/ms/with/` 的 ms 脚本验证。本任务只交付设计文档；实现与测试代码随实现任务编写。
+语法与 AST 节点（`MS_AST_WITH`，`as` 绑定可空）已由任务 04 落地；本任务只扩展编译器（`src/compiler/`）与 VM（`src/vm/`）：新增一条指令 `MS_OP_EXC_INFO`、实现 `with` 的代码生成模板、接通控制流出口的退出副本。完成后通过 `tests/ms/with/` 的 ms 脚本验证。实现与测试代码已随本任务交付。
 
 ## 设计依据
 
@@ -190,7 +190,7 @@ with open("a.txt") as f {
 
 ## 测试方案
 
-本任务晚于任务 09，一律使用 ms 脚本测试（`testing` 模块在任务 40 才存在，本阶段用内建 `assert` + `print` 自断言；负向用例以 `<name>.exit` 同伴文件声明预期退出码 1，由仓库根 `run_tests.py` 驱动，设施约定见任务 09）。本任务只交付设计文档，脚本随实现编写。
+本任务晚于任务 09，一律使用 ms 脚本测试（`testing` 模块在任务 40 才存在，本阶段用内建 `assert` + `print` 自断言；负向用例以 `<name>.exit` 同伴文件声明预期退出码 1，由仓库根 `run_tests.py` 驱动，设施约定见任务 09）。脚本已随本任务实现。
 
 测试文件清单（`tests/ms/with/`）与覆盖点；各文件自建记录型管理器 class（`__enter__`/`__exit__` 向共享 list 追加事件），末尾 `print("ok: <用例名>")`：
 
@@ -200,17 +200,18 @@ with open("a.txt") as f {
 - `nested.ms`：双层与三层嵌套的进入次序（外→内）与退出次序（内→外，LIFO）；内层表达式引用外层 `as` 绑定；内层吞异常后外层收到 nil 三参；内层不吞时外层 `__exit__` 收到原异常且可独立吞/抛；外层吞、内层抛的组合。
 - `control_flow.ms`：函数内 `with` 体中 `return`（断言 `__exit__` 在调用者恢复前已执行、返回值为 return 表达式原值）；循环内 `break`/`continue` 穿越 `with`（每轮迭代均配对进入/退出，轨迹断言）；`try { with ... { return } } finally` 的 `__exit__` 先于 finally 执行；`__exit__` 在 `return` 穿越路径上收到 nil 三参。
 - `exit_raises.ms`：`__exit__` 内 raise 新异常，外层捕获到新异常且其 `__context__` 为块内原异常；正常路径收尾的 `__exit__` raise 同样传播；`__exit__` 参数个数不符（定义为 0/2 参）抛 `TypeError`。
-- 负例脚本（各配 `<name>.exit` 声明退出码 1）：`missing_enter.ms`（管理器只有 `__exit__` → `AttributeError`）、`missing_exit.ms`（只有 `__enter__` → `AttributeError`，且断言 `__enter__` 未被调用——经 stderr 输出或轨迹文件由驱动核对；若驱动不支持则改为正例脚本内 try 捕获断言）、`propagate_uncaught.ms`（`__exit__` 返回 false 且外层无 try，未捕获 `ValueError` 顶层退出）。
+- 负例脚本（各配 `<name>.exit` 声明退出码 1）：`missing_enter.ms`（管理器只有 `__exit__` → `AttributeError`）、`missing_exit.ms`（只有 `__enter__` → `AttributeError`）、`propagate_uncaught.ms`（`__exit__` 返回 false 且外层无 try，未捕获 `ValueError` 顶层退出）。另以正例 `protocol_order.ms` 在捕获 `AttributeError` 后断言缺 `__exit__` 时 `__enter__` 未被调用。
+- `gc_pressure.ms`：2000 次正常/异常混合退出，在分配与 GC 压力下验证隐藏槽中的管理器、异常及 traceback 均可达且配对退出。
 
 ## 验收标准
 
-- [ ] 编译器接通 `MS_AST_WITH`：管理器表达式只求值一次；`__exit__` 经 `GET_ATTR` 预绑定（缺失先于 `__enter__` 抛 `AttributeError`）；`__enter__` 经 `LOAD_METHOD`/`CALL_METHOD 0` 调用，结果绑定 `as` 目标（声明在 `with` 所在作用域、块后可见）或丢弃。
-- [ ] 异常路径经任务 23 的 `MsTryBlock` 异常表实现（`with` 进入/退出无运行时登记指令）；handler 以 `MS_OP_EXC_INFO` 取得 `(excType, excValue, traceback)` 三参调用 `__exit__`；返回真值吞异常、假值 `RERAISE` 原异常（traceback 不重置）。
-- [ ] 新增 `MS_OP_EXC_INFO` 指令（A 格式：读帧槽异常对象，压入类对象/实例/traceback），traceback 物化复用任务 23 约定（list of dict）；指令总数仍在 08-vm-internals §2.2 的 80 条预算内。
-- [ ] `__exit__` 自身抛异常时新异常取代原异常传播，且经 handler 覆盖区守卫条目自动挂隐式 `__context__`；正常/控制流路径 `__exit__` 的返回值丢弃、其异常照常传播。
-- [ ] `return`/`break`/`continue` 穿越 `with` 体时先以 `(nil, nil, nil)` 调用 `__exit__`（复用任务 23 的 epilogue 副本机制，与 finally 层混排序次正确）；`__exit__` 抛异常覆盖原控制流。
-- [ ] 嵌套 `with` 进入外→内、退出 LIFO；内层吞/不吞异常时外层语义正确；每层独立隐藏槽；`with` 展开段纳入 `MsProto.stackSize` 统计。
-- [ ] 缺协议方法抛 `AttributeError`、不可调用/参数不符抛 `TypeError`，均沿任务 15/13 的既有错误路径，`with` 不新增编译期错误码。
-- [ ] `tests/ms/with/` 下「测试方案」全部清单项实现并全数通过，`python run_tests.py` 退出码为 0；负例脚本以预期退出码 1 失败。
-- [ ] 代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）；`msCloseState` 后分配统计归零；Debug 构建（ASAN / `/RTC`）无报告；构建产物只落在 `build/`；Win/Linux/macOS 三平台 Debug/Release 构建通过。
-- [ ] 无 TBD/TODO 占位；对任务 07/13/15/25 的假定接口名（`msCompilerDeclareHiddenLocal`、epilogue 栈、`msExceptionMaterializeTraceback`、魔术方法查找约定等）在实现时已对齐对应任务文档的定名；本文「设计依据」记录的三处规范歧义处理（无逗号并列形式、`as` 作用域取外层、协议查找继承任务 25 口径）在实现中未被擅自改变。
+- [x] 编译器接通 `MS_AST_WITH`：管理器表达式只求值一次；`__exit__` 经 `GET_ATTR` 预绑定（缺失先于 `__enter__` 抛 `AttributeError`）；`__enter__` 经 `LOAD_METHOD`/`CALL_METHOD 0` 调用，结果绑定 `as` 目标（声明在 `with` 所在作用域、块后可见）或丢弃。
+- [x] 异常路径经任务 23 的 `MsTryBlock` 异常表实现（`with` 进入/退出无运行时登记指令）；handler 以 `MS_OP_EXC_INFO` 取得 `(excType, excValue, traceback)` 三参调用 `__exit__`；返回真值吞异常、假值 `RERAISE` 原异常（traceback 不重置）。
+- [x] 新增 `MS_OP_EXC_INFO` 指令（A 格式：读帧槽异常对象，压入类对象/实例/traceback），traceback 物化复用任务 23 约定（list of dict）；指令总数仍在 08-vm-internals §2.2 的 80 条预算内。
+- [x] `__exit__` 自身抛异常时新异常取代原异常传播，且经 handler 覆盖区守卫条目自动挂隐式 `__context__`；正常/控制流路径 `__exit__` 的返回值丢弃、其异常照常传播。
+- [x] `return`/`break`/`continue` 穿越 `with` 体时先以 `(nil, nil, nil)` 调用 `__exit__`（复用任务 23 的 epilogue 副本机制，与 finally 层混排序次正确）；`__exit__` 抛异常覆盖原控制流。
+- [x] 嵌套 `with` 进入外→内、退出 LIFO；内层吞/不吞异常时外层语义正确；每层独立隐藏槽；`with` 展开段纳入 `MsProto.stackSize` 统计。
+- [x] 缺协议方法抛 `AttributeError`、不可调用/参数不符抛 `TypeError`，均沿任务 15/13 的既有错误路径，`with` 不新增编译期错误码。
+- [x] `tests/ms/with/` 下「测试方案」全部清单项实现并全数通过，`python run_tests.py` 退出码为 0；负例脚本以预期退出码 1 失败。
+- [ ] 代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、内部结构体不 typedef、堆分配只经 `msAlloc`/`msRealloc`/`msFree`）；`msCloseState` 后分配统计归零；Debug 构建（ASAN / `/RTC`）无报告；构建产物只落在 `build/`；Win/Linux/macOS 三平台 Debug/Release 构建通过。已验证 Windows MSVC static Debug、static Release、shared Debug、`/RTC`、分配统计和构建产物约束；Linux、macOS 与 ASAN 未在本机验证。
+- [x] 无 TBD/TODO 占位；对任务 07/13/15/25 的假定接口名（`msCompilerDeclareHiddenLocal`、epilogue 栈、`msExceptionMaterializeTraceback`、魔术方法查找约定等）在实现时已对齐对应任务文档的定名；本文「设计依据」记录的三处规范歧义处理（无逗号并列形式、`as` 作用域取外层、协议查找继承任务 25 口径）在实现中未被擅自改变。
