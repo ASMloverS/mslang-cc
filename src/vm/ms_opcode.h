@@ -47,6 +47,8 @@ typedef enum {
   MS_OP_DICT_ADD, MS_OP_SET_ADD,
   // F-strings (v0.2)
   MS_OP_FORMAT_VALUE, MS_OP_BUILD_STRING,
+  // With statements (v0.2)
+  MS_OP_EXC_INFO,
   MS_OP_COUNT
 } MsOpCode;
 

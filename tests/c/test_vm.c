@@ -10,6 +10,7 @@
 #include "core/ms_memory.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
+#include "object/ms_exception.h"
 #include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
@@ -781,6 +782,66 @@ MS_TEST(vm, raiseStoresExceptionAndRestoresEntry) {
   MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
   MS_ASSERT_EQ(MS_TYPE_NIL, msObjectTag(((struct MsException*)fixture.L->error)->traceback));
   msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, excInfoPushesTypeValueAndTraceback) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  struct MsObject* exception = msExceptionNew(fixture.L,
+      msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR), msHeapNil(&fixture.L->heap));
+  MS_ASSERT_TRUE(exception != NULL);
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, exception));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_EXC_INFO, 0, 0));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_LIST, 3, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(fixture.result));
+  struct MsList* values = (struct MsList*)fixture.result;
+  MS_ASSERT_EQ(3, msListLen(values));
+  MS_ASSERT_TRUE(msListGetValue(fixture.L, values, 0)
+      == (struct MsObject*)msExceptionTypeOf(fixture.L, MS_EXC_VALUE_ERROR));
+  MS_ASSERT_TRUE(msListGetValue(fixture.L, values, 1) == exception);
+  struct MsObject* traceback = msListGetValue(fixture.L, values, 2);
+  MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(traceback));
+  MS_ASSERT_TRUE(msListLen((struct MsList*)traceback) > 0);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, excInfoRejectsInvalidSlots) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_EXC_INFO, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+      "exception info local index out of bounds") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+
+#ifdef NDEBUG
+  msVmFixtureInit(&fixture);
+  fixture.builder.proto.localCount = 1;
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 42)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_STORE_LOCAL, 0, 0));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_EXC_INFO, 0, 0));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L),
+      "exception info requires an exception") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+#endif
 }
 
 MS_TEST(vm, booleanConstantsLoad) {
@@ -4170,6 +4231,8 @@ static const MsTestCase msTestCases[] = {
   {"Vm.SlowOperatorSemantics", testvmslowOperatorSemantics},
   {"Vm.CoroutineLifecycleAndNilReturn", testvmcoroutineLifecycleAndNilReturn},
   {"Vm.RaiseStoresExceptionAndRestoresEntry", testvmraiseStoresExceptionAndRestoresEntry},
+  {"Vm.ExcInfoPushesTypeValueAndTraceback", testvmexcInfoPushesTypeValueAndTraceback},
+  {"Vm.ExcInfoRejectsInvalidSlots", testvmexcInfoRejectsInvalidSlots},
   {"Vm.BooleanConstantsLoad", testvmbooleanConstantsLoad},
   {"Vm.PushFrameBuildsWindowAndGrows", testvmpushFrameBuildsWindowAndGrows},
   {"Vm.PushFrameValidatesArgumentsAndLimits", testvmpushFrameValidatesArgumentsAndLimits},

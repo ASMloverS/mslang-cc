@@ -2713,6 +2713,35 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         result = msVmPropagatedErrorAt(L, frame);
         break;
       }
+      case MS_OP_EXC_INFO: {
+        int excSlot = msOpDecodeA(instr);
+        if (excSlot >= frame->proto->localCount) {
+          result = msVmErrorAt(L, frame, "exception info local index out of bounds");
+          break;
+        }
+        if (co->stackTop < frame->baseIndex + frame->proto->localCount
+            || (int64_t)co->stackTop + 3 > windowEnd) {
+          result = msVmErrorAt(L, frame, "evaluation stack overflow");
+          break;
+        }
+        struct MsObject* value = co->stack[frame->baseIndex + excSlot];
+        struct MsException* exception = msExceptionFromObject(L, value);
+        MS_ASSERT(exception != NULL);
+        if (exception == NULL) {
+          result = msVmErrorAt(L, frame, "exception info requires an exception");
+          break;
+        }
+        result = msExceptionCaptureTraceback(L, co, exception);
+        if (result != MS_OK) {
+          msStateSetOom(L);
+          break;
+        }
+        frame = &co->frames[co->frameCount - 1];
+        co->stack[co->stackTop++] = (struct MsObject*)exception->instance.klass;
+        co->stack[co->stackTop++] = value;
+        co->stack[co->stackTop++] = exception->traceback;
+        break;
+      }
       case MS_OP_EXCEPTION_MATCH: {
         int excSlot = msOpDecodeA(instr);
         int typeSlot = msOpDecodeBx(instr);
