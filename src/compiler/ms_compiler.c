@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "compiler/ms_fstring.h"
 #include "compiler/ms_scope.h"
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
@@ -100,7 +101,7 @@ static void msCompilerReport(struct MsCompiler* c, const struct MsAst* node,
   }
 }
 
-static void msCompilerFail(struct MsCompiler* c, const struct MsAst* node,
+void msCompilerFail(struct MsCompiler* c, const struct MsAst* node,
     MsResult result, uint32_t code, const char* message) {
   if (c->sticky != MS_OK) {
     return;
@@ -129,7 +130,7 @@ static void msCompilerSyncBuilder(struct MsCompiler* c) {
   }
 }
 
-static int msCompilerEmitABC(struct MsCompiler* c, MsOpCode op, uint8_t a,
+int msCompilerEmitABC(struct MsCompiler* c, MsOpCode op, uint8_t a,
     uint16_t bx, int stackDelta) {
   if (c->sticky != MS_OK) {
     return -1;
@@ -382,6 +383,14 @@ static bool msCompilerEnterNode(struct MsCompiler* c, const struct MsAst* node) 
   return true;
 }
 
+void msCompilerSetSourceNode(struct MsCompiler* c, const struct MsAst* node) {
+  if (c->fn == NULL || node == NULL) {
+    return;
+  }
+  c->fn->currentNode = node;
+  msProtoSetLine(&c->fn->builder, node->line);
+}
+
 static int msCompilerAllocHiddenLocal(struct MsCompiler* c) {
   struct MsFuncCtx* fn = c->fn;
   if (fn->scope.localCount >= MS_SCOPE_MAX_LOCALS) {
@@ -469,7 +478,7 @@ static bool msCompilerParseFloat(struct MsCompiler* c, const struct MsAst* node,
   return ok;
 }
 
-static void msCompilerEmitConstObject(struct MsCompiler* c, struct MsObject* value) {
+void msCompilerEmitConstObject(struct MsCompiler* c, struct MsObject* value) {
   if (c->sticky != MS_OK) {
     return;
   }
@@ -531,7 +540,6 @@ static void msCompilerEmitStringLiteral(struct MsCompiler* c, const struct MsAst
 }
 
 static void msCompilerCompileStmt(struct MsCompiler* c, const struct MsAst* node);
-static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileIf(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node);
@@ -1823,7 +1831,7 @@ static void msCompilerCompileContainer(struct MsCompiler* c, const struct MsAst*
   msCompilerEmitABC(c, isDict ? MS_OP_BUILD_DICT : MS_OP_BUILD_LIST, (uint8_t)items, 0, 1 - (int)count);
 }
 
-static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node) {
+void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
   }
@@ -1843,6 +1851,9 @@ static void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node
       break;
     case MS_AST_NIL:
       msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+      break;
+    case MS_AST_FSTRING:
+      msFstringCompile(c, node);
       break;
     case MS_AST_LIST_LIT:
     case MS_AST_DICT_LIT:

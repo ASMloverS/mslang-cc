@@ -139,6 +139,61 @@ static int msTestFindOp(const struct MsProto* proto, MsOpCode op, int start) {
   return -1;
 }
 
+MS_TEST(compiler, fstringStaticBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := f\"a{x:08d}b\";", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_CONST, MS_OP_LOAD_GLOBAL, MS_OP_LOAD_CONST, MS_OP_FORMAT_VALUE,
+    MS_OP_LOAD_CONST, MS_OP_BUILD_STRING, MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, expected, MS_ARRAY_LEN(expected));
+  MS_ASSERT_EQ(3, msOpDecodeBx(msTestCodeAt(fix.proto, 5)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(3, fix.proto->stackSize);
+  }
+  const struct MsString* prefix = (const struct MsString*)msTestConstAt(fix.proto, 0, MS_TYPE_STRING);
+  const struct MsString* spec = (const struct MsString*)msTestConstAt(fix.proto, 2, MS_TYPE_STRING);
+  const struct MsString* suffix = (const struct MsString*)msTestConstAt(fix.proto, 3, MS_TYPE_STRING);
+  if (prefix != NULL && spec != NULL && suffix != NULL) {
+    MS_ASSERT_TRUE(strcmp(msStringData(prefix), "a") == 0);
+    MS_ASSERT_TRUE(strcmp(msStringData(spec), "08d") == 0);
+    MS_ASSERT_TRUE(strcmp(msStringData(suffix), "b") == 0);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, fstringSingleTextSkipsJoin) {
+  static const char* sources[] = {"values := f\"\";", "values := f\"text\";"};
+  for (size_t i = 0; i < MS_ARRAY_LEN(sources); ++i) {
+    MsTestFixture fix;
+    msTestCompile(&fix, sources[i], MS_COMPILE_DEFAULT);
+    MS_ASSERT_EQ(MS_OK, fix.result);
+    MS_ASSERT_EQ(-1, msTestFindOp(fix.proto, MS_OP_FORMAT_VALUE, 0));
+    MS_ASSERT_EQ(-1, msTestFindOp(fix.proto, MS_OP_BUILD_STRING, 0));
+    const struct MsString* text = (const struct MsString*)msTestConstAt(fix.proto, 0, MS_TYPE_STRING);
+    if (text != NULL) {
+      MS_ASSERT_TRUE(strcmp(msStringData(text), i == 0 ? "" : "text") == 0);
+    }
+    msTestFixtureDestroy(&fix);
+  }
+}
+
+MS_TEST(compiler, fstringRejectsInvalidStaticSpec) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := f\"{x:zz}\";", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
+  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
+  if (msDiagListCount(&fix.diags) > 0) {
+    const struct MsDiag* diag = msDiagListAt(&fix.diags, 0);
+    MS_ASSERT_EQ(320, (long long)diag->code);
+    MS_ASSERT_EQ(1, (long long)diag->line);
+    MS_ASSERT_EQ(11, (long long)diag->column);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, listComprehensionBytecode) {
   MsTestFixture fix;
   msTestCompile(&fix, "values := [x * x for x in xs]\n", MS_COMPILE_DEFAULT);
@@ -1757,6 +1812,9 @@ MS_TEST(compiler, importFormsAndBindings) {
 }
 
 static const MsTestCase msTestCases[] = {
+  {"Compiler.FstringStaticBytecode", testcompilerfstringStaticBytecode},
+  {"Compiler.FstringSingleTextSkipsJoin", testcompilerfstringSingleTextSkipsJoin},
+  {"Compiler.FstringRejectsInvalidStaticSpec", testcompilerfstringRejectsInvalidStaticSpec},
   {"Compiler.ListComprehensionBytecode", testcompilerlistComprehensionBytecode},
   {"Compiler.ListComprehensionFilterBytecode", testcompilerlistComprehensionFilterBytecode},
   {"Compiler.CascadingComprehensionBytecode", testcompilercascadingComprehensionBytecode},

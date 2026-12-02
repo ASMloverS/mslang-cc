@@ -47,6 +47,7 @@ set(MSLANG_SOURCES
     src/api/ms_module.c
     src/api/ms_state.c
     src/compiler/ms_compiler.c
+    src/compiler/ms_fstring.c
     src/compiler/ms_scope.c
     src/object/ms_class.c
     src/object/ms_ctype.c

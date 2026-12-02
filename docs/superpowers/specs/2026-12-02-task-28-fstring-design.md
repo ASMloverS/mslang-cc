@@ -2,7 +2,7 @@
 
 ## 背景与目标
 
-任务 28 以 `docs/tasks/28-fstring.md` 为已批准的需求基线，交付 f-string 的编译、格式化和运行时拼接。实现覆盖文本转义、任意插值表达式、Python 风格格式说明、动态嵌套替换字段、嵌套 f-string、编译期与运行期错误，以及和 `fmt` 共享渲染引擎的等价性。本任务不修改既有 lexer token 流或 AST 形状，不实现 `!r`/`!s`/`!a`、`__format__`、分组选项或任务范围外的语法。
+任务 28 以 `docs/tasks/28-fstring.md` 为已批准的需求基线，交付 f-string 的编译、格式化和运行时拼接。实现覆盖文本转义、任意插值表达式、Python 风格格式说明、动态嵌套替换字段、嵌套 f-string、编译期与运行期错误，以及和 `fmt` 共享渲染引擎的等价性。本任务不修改既有 lexer token 流或 AST 形状，不实现 `!r`/`!s`/`!a`、`__format__`、分组选项或任务范围外的语法。当前编译器和 VM 均未实现切片表达式，因此任意表达式验收使用既有调用、索引、条件与 lambda；本任务不顺带交付切片运行时。
 
 ## 方案选择
 
@@ -46,6 +46,6 @@ parser 只公开整源解析入口，因此嵌套字段表达式复用该入口�
 
 ## 测试与验收
 
-采用 TDD：先确认未修改基线，再添加会因缺少编译支持而失败的 `tests/ms/fstring/` 验收脚本；opcode、Python spec 解析、编译指令和 VM 栈行为补入既有 C 测试。脚本覆盖任务列出的 basic、escape、format、nested、parity、静态与动态负例、try/except 异常断言，并保持 fmt、strings 回归。
+采用 TDD：先确认未修改基线，再添加会因缺少编译支持而失败的 `tests/ms/fstring/` 验收脚本；opcode、Python spec 解析、编译指令和 VM 栈行为补入既有 C 测试。静态编译错误按 CLI 既有约定使用退出码 2，脚本运行时异常使用退出码 1。脚本覆盖任务列出的 basic、escape、format、nested、parity、静态与动态负例、try/except 异常断言，并保持 fmt、strings 回归。
 
 最终在 Worktree 内执行 Windows MSVC static Debug、static Release、shared Debug 的构建、CTest 和完整 `run_tests.py`，另做头文件自包含、格式、行宽、构建产物和 `git diff --check` 检查。只标记实际执行的验收项；Linux、macOS 和不可用的 sanitizer 明确记录为未验证。审查完整 diff 并修复范围内问题后合并 `main`，在 `main` 复测，再删除开发分支和 Worktree。

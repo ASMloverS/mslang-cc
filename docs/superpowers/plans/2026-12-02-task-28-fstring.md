@@ -213,7 +213,7 @@ git commit -m "✨ feat(vm): execute f-string format and join opcodes"
 - Modify: `src/compiler/ms_compiler.{c,h}`, `CMakeLists.txt`
 - Test: `tests/c/test_compiler.c`, `tests/ms/fstring/{basic,escape,format,parity}.ms`
 
-- [ ] **Step 1: Add failing compiler bytecode and diagnostic tests**
+- [x] **Step 1: Add failing compiler bytecode and diagnostic tests**
 
 Compile `values := f"a{x:08d}b"` and assert the ordered subsequence:
 
@@ -224,7 +224,7 @@ MS_OP_FORMAT_VALUE, MS_OP_LOAD_CONST, MS_OP_BUILD_STRING
 
 Check Bx 3 and stackSize. Compile empty and text-only f-strings and assert no `FORMAT_VALUE` or `BUILD_STRING`. Compile `f"{x:zz}"` and assert `MS_ERROR_SYNTAX`, E320, and the adjusted source column.
 
-- [ ] **Step 2: Run compiler tests red**
+- [x] **Step 2: Run compiler tests red**
 
 ```bash
 cmake --build build
@@ -233,7 +233,7 @@ ctest --test-dir build -R test_compiler --output-on-failure
 
 Expected: the current generic E307 path rejects all three positive compilations.
 
-- [ ] **Step 3: Add compiler integration and text/static-spec emission**
+- [x] **Step 3: Add compiler integration and text/static-spec emission**
 
 Declare the public internal entry with the required guard:
 
@@ -245,7 +245,7 @@ Expose only the existing expression compiler, ABC emitter, constant-object emitt
 
 For TEXT, call `msLexerUnescapeFstringText`, create `msStringNew`, free the decoded buffer, and emit the constant. For EXPR, compile the expression; emit nil or the validated static format string; emit `FORMAT_VALUE` with stack delta -1. Finish with `BUILD_STRING` and delta `1 - partCount`, or skip it for zero/one segment. Reject counts above `UINT16_MAX` before casting.
 
-- [ ] **Step 4: Run static f-string scripts and regressions**
+- [x] **Step 4: Run static f-string scripts and regressions**
 
 ```bash
 cmake --build build
@@ -258,7 +258,7 @@ python run_tests.py --mslang build/mslang.exe --filter "fstring/parity.ms"
 
 Expected: static positive and relevant error scripts pass; nested-only cases remain red.
 
-- [ ] **Step 5: Commit static compilation**
+- [x] **Step 5: Commit static compilation**
 
 ```bash
 git add CMakeLists.txt src/compiler/ms_compiler.c src/compiler/ms_compiler.h src/compiler/ms_fstring.c src/compiler/ms_fstring.h tests/c/test_compiler.c

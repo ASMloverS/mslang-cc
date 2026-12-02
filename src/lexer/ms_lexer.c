@@ -1122,10 +1122,6 @@ static MsResult msLexerScanOperator(struct MsLexer* lexer, struct MsToken* out) 
       type = MS_TOKEN_TILDE;
       break;
     case ':':
-      if (msLexerMatch(lexer, '=')) {
-        type = MS_TOKEN_COLON_EQUAL;
-        break;
-      }
       if (lexer->frameCount > 0 && lexer->frames[lexer->frameCount - 1].braceDepth == 1
           && lexer->frames[lexer->frameCount - 1].bracketDepth == 0) {
         // At the top level of an interpolation, ':' opens the format
@@ -1134,6 +1130,10 @@ static MsResult msLexerScanOperator(struct MsLexer* lexer, struct MsToken* out) 
         // brackets (a slice like a[1:2], a lambda body) is a plain COLON.
         lexer->mode = MS_LEXMODE_FSTRING_FORMAT;
         return msLexerScanFstringFormat(lexer, out);
+      }
+      if (msLexerMatch(lexer, '=')) {
+        type = MS_TOKEN_COLON_EQUAL;
+        break;
       }
       type = MS_TOKEN_COLON;
       break;
