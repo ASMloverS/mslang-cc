@@ -14,6 +14,10 @@
 
 **Starting point:** `231444c`; the untouched `e8412ad` baseline passed 20/20 CTests and 347/347 scripts.
 
+**Execution record:** Implemented through `7a90da4` (Python spec and opcodes), `b66ccac` (VM), `92a8c63` (static compilation), `d43a3f2` (nested fields), and `567a1b4` (bracket-aware nested expressions).
+
+**Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 21/21 CTests and 368/368 scripts. Five changed headers pass standalone `/W4 /WX` probes; artifact, whitespace, and line-width checks pass. Linux, macOS, and ASAN remain unverified.
+
 ---
 
 ## File map
@@ -320,7 +324,7 @@ git commit -m "✨ feat(compiler): compile nested f-string format fields"
 **Files:**
 - Modify: `docs/tasks/28-fstring.md`, `docs/tasks/README.md`, design, plan, and any code with review findings
 
-- [ ] **Step 1: Review the complete diff**
+- [x] **Step 1: Review the complete diff**
 
 ```bash
 git diff --check main...HEAD
@@ -330,7 +334,7 @@ git diff main...HEAD -- src tests CMakeLists.txt
 
 Check GC roots across allocations, stack deltas and underflow, integer overflow, diagnostic coordinates, every task test bullet, and unchanged fmt behavior. Add a failing regression for every confirmed defect before fixing it. Run the project formatting/line-length/artifact checks and standalone header probes for changed headers.
 
-- [ ] **Step 2: Verify static Release**
+- [x] **Step 2: Verify static Release**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -341,7 +345,7 @@ python run_tests.py --mslang build/release/mslang.exe
 
 Expected: all CTests and scripts pass.
 
-- [ ] **Step 3: Verify shared Debug**
+- [x] **Step 3: Verify shared Debug**
 
 ```bash
 cmake -S . -B build/shared -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMSLANG_BUILD_SHARED=ON
@@ -352,7 +356,7 @@ python run_tests.py --mslang build/shared/mslang.exe
 
 Expected: all CTests and scripts pass, including shared-library consumers.
 
-- [ ] **Step 4: Update verified acceptance records and commit**
+- [x] **Step 4: Update verified acceptance records and commit**
 
 Mark only locally verified task checkboxes. Record exact CTest/script totals and header/artifact checks in the plan. Explicitly leave Linux, macOS, and ASAN unverified when unavailable.
 
