@@ -997,6 +997,33 @@ MS_TEST(compiler, lambdaAndImplicitReturn) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, withReturnUsesCleanupCall) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "func run(manager) { with manager { return manager() } }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  const struct MsProto* child = fix.proto != NULL ? msProtoConstProto(fix.proto, 0) : NULL;
+  MS_ASSERT_TRUE(child != NULL);
+  if (child != NULL) {
+    MS_ASSERT_TRUE(msTestFindOp(child, MS_OP_CALL, 0) >= 0);
+    MS_ASSERT_TRUE(msTestFindOp(child, MS_OP_TAIL_CALL, 0) < 0);
+    int returnPc = msTestFindOp(child, MS_OP_RETURN, 0);
+    int exitCall = -1;
+    for (int pc = 0; pc < returnPc; ++pc) {
+      if (msOpDecodeOp(msTestCodeAt(child, pc)) == MS_OP_CALL
+          && msOpDecodeA(msTestCodeAt(child, pc)) == 3) {
+        exitCall = pc;
+      }
+    }
+    MS_ASSERT_TRUE(exitCall >= 0);
+    if (exitCall >= 0) {
+      MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(child, exitCall - 1)));
+      MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(child, exitCall - 2)));
+      MS_ASSERT_EQ(MS_OP_LOAD_NIL, msOpDecodeOp(msTestCodeAt(child, exitCall - 3)));
+    }
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, returnForms) {
   MsTestFixture fix;
   msTestCompile(&fix,
@@ -1968,6 +1995,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.PositionalCallShape", testcompilerpositionalCallShape},
   {"Compiler.FunctionProtoMetadata", testcompilerfunctionProtoMetadata},
   {"Compiler.WithBasicBytecode", testcompilerwithBasicBytecode},
+  {"Compiler.WithReturnUsesCleanupCall", testcompilerwithReturnUsesCleanupCall},
   {"Compiler.LambdaAndImplicitReturn", testcompilerlambdaAndImplicitReturn},
   {"Compiler.ReturnForms", testcompilerreturnForms},
   {"Compiler.TailCallShapes", testcompilertailCallShapes},

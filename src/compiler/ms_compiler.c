@@ -63,6 +63,7 @@ struct MsTryContext {
   const struct MsAst* finallyBlock;
   struct MsControlCompletion* completions;
   int returnSlot;
+  int exitSlot;
   bool disabled;
 };
 
@@ -290,9 +291,9 @@ static void msCompilerEmitCloseUpvalsToDepth(struct MsCompiler* c, int targetDep
   }
 }
 
-static struct MsTryContext* msCompilerFindFinallyFrom(struct MsTryContext* context) {
+static struct MsTryContext* msCompilerFindCleanupFrom(struct MsTryContext* context) {
   for (; context != NULL; context = context->parent) {
-    if (context->finallyBlock != NULL && !context->disabled) {
+    if ((context->finallyBlock != NULL || context->exitSlot >= 0) && !context->disabled) {
       return context;
     }
   }
@@ -330,7 +331,7 @@ static void msCompilerInitLoopCompletion(struct MsCompiler* c, struct MsControlC
 static void msCompilerCompileBreak(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
-  struct MsTryContext* finallyTarget = msCompilerFindFinallyFrom(c->fn->tryContext);
+  struct MsTryContext* finallyTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
   if (finallyTarget != NULL) {
     struct MsControlCompletion completion;
     msCompilerInitLoopCompletion(c, &completion, MS_CONTROL_BREAK, loop->breakScopeDepth);
@@ -346,7 +347,7 @@ static void msCompilerCompileBreak(struct MsCompiler* c) {
 static void msCompilerCompileContinue(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
-  struct MsTryContext* finallyTarget = msCompilerFindFinallyFrom(c->fn->tryContext);
+  struct MsTryContext* finallyTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
   if (finallyTarget != NULL) {
     struct MsControlCompletion completion;
     msCompilerInitLoopCompletion(c, &completion, MS_CONTROL_CONTINUE, loop->scopeDepth);
@@ -543,6 +544,7 @@ static void msCompilerCompileIf(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileFor(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileAugAssign(struct MsCompiler* c, const struct MsAst* node);
 static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* node);
+static void msCompilerCompileWithExit(struct MsCompiler* c, int exitSlot);
 static void msCompilerBindName(struct MsCompiler* c, const char* start, size_t length,
     const struct MsAst* node);
 static void msCompilerCompileFunction(struct MsCompiler* c, const struct MsAst* node);
@@ -2127,10 +2129,14 @@ static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node)
   }
 }
 
-static void msCompilerCompileFinallyCopy(struct MsCompiler* c, struct MsTryContext* context) {
+static void msCompilerCompileCleanupCopy(struct MsCompiler* c, struct MsTryContext* context) {
   bool disabled = context->disabled;
   context->disabled = true;
-  msCompilerCompileStmt(c, context->finallyBlock);
+  if (context->finallyBlock != NULL) {
+    msCompilerCompileStmt(c, context->finallyBlock);
+  } else {
+    msCompilerCompileWithExit(c, context->exitSlot);
+  }
   context->disabled = disabled;
 }
 
@@ -2142,7 +2148,7 @@ static void msCompilerEmitCloseSlots(struct MsCompiler* c, const struct MsContro
 
 static void msCompilerContinueCompletion(struct MsCompiler* c, struct MsTryContext* context,
     const struct MsControlCompletion* completion) {
-  struct MsTryContext* target = msCompilerFindFinallyFrom(context->parent);
+  struct MsTryContext* target = msCompilerFindCleanupFrom(context->parent);
   if (target != NULL) {
     struct MsControlCompletion next = *completion;
     next.next = NULL;
@@ -2181,7 +2187,7 @@ static void msCompilerCompileCompletions(struct MsCompiler* c, struct MsTryConte
   while (completion != NULL) {
     struct MsControlCompletion* next = completion->next;
     msCompilerPatchToCurrent(c, completion->jumpPc, baseDepth);
-    msCompilerCompileFinallyCopy(c, context);
+    msCompilerCompileCleanupCopy(c, context);
     msCompilerContinueCompletion(c, context, completion);
     msFree(completion);
     completion = next;
@@ -2271,6 +2277,12 @@ static void msCompilerCompileWith(struct MsCompiler* c, const struct MsAst* node
     msCompilerEmitABC(c, MS_OP_POP, 1, 0, -1);
   }
 
+  struct MsTryContext context = {
+    .parent = c->fn->tryContext,
+    .returnSlot = returnSlot,
+    .exitSlot = exitSlot,
+  };
+  c->fn->tryContext = &context;
   int tryStart = msCompilerCurrentPc(c);
   msCompilerCompileStmt(c, node->as.withStmt.body);
   int tryEnd = msCompilerCurrentPc(c);
@@ -2307,8 +2319,10 @@ static void msCompilerCompileWith(struct MsCompiler* c, const struct MsAst* node
   if (msProtoAddTryBlockEntry(&c->fn->builder, &entry) != MS_OK) {
     msCompilerSyncBuilder(c);
   }
+  msCompilerCompileCompletions(c, &context, baseDepth);
   msCompilerPatchToCurrent(c, normalExit, baseDepth);
   msCompilerPatchToCurrent(c, suppress, baseDepth);
+  c->fn->tryContext = context.parent;
   c->fn->stackDepth = baseDepth;
 }
 
@@ -2328,6 +2342,7 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
     .parent = c->fn->tryContext,
     .finallyBlock = node->as.tryStmt.finallyBlock,
     .returnSlot = returnSlot,
+    .exitSlot = -1,
   };
   c->fn->tryContext = &context;
   struct MsJumpPatchList exits = {0};
@@ -2335,14 +2350,14 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
   msCompilerCompileStmt(c, node->as.tryStmt.body);
   int tryEnd = msCompilerCurrentPc(c);
   if (context.finallyBlock != NULL) {
-    msCompilerCompileFinallyCopy(c, &context);
+    msCompilerCompileCleanupCopy(c, &context);
   }
   int normalExit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
   msCompilerPatchListAppend(c, &exits, normalExit);
 
   int finallyPc = context.finallyBlock != NULL ? msCompilerCurrentPc(c) : -1;
   if (context.finallyBlock != NULL) {
-    msCompilerCompileFinallyCopy(c, &context);
+    msCompilerCompileCleanupCopy(c, &context);
     msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)pendingSlot, 0, 0);
   }
 
@@ -2396,7 +2411,7 @@ static void msCompilerCompileTry(struct MsCompiler* c, const struct MsAst* node)
       msCompilerSyncBuilder(c);
     }
     if (context.finallyBlock != NULL) {
-      msCompilerCompileFinallyCopy(c, &context);
+      msCompilerCompileCleanupCopy(c, &context);
     }
     int exit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
     msCompilerPatchListAppend(c, &exits, exit);
@@ -2898,7 +2913,7 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
     msCompilerReport(c, node, 312, "more than 255 return values");
     return;
   }
-  struct MsTryContext* finallyTarget = msCompilerFindFinallyFrom(c->fn->tryContext);
+  struct MsTryContext* finallyTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
   int valueSlot = finallyTarget != NULL ? finallyTarget->returnSlot : -1;
   if (count == 0) {
     msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
