@@ -930,17 +930,27 @@ MS_TEST(compiler, withBasicBytecode) {
       MS_OP_LOAD_LOCAL, MS_OP_GET_ATTR, MS_OP_STORE_LOCAL,
       MS_OP_LOAD_LOCAL, MS_OP_LOAD_METHOD, MS_OP_CALL_METHOD, MS_OP_STORE_LOCAL,
       MS_OP_LOAD_LOCAL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL,
-      MS_OP_CALL, MS_OP_POP, MS_OP_LOAD_NIL, MS_OP_RETURN
+      MS_OP_CALL, MS_OP_POP, MS_OP_JUMP,
+      MS_OP_LOAD_LOCAL, MS_OP_EXC_INFO, MS_OP_CALL, MS_OP_JUMP_IF_TRUE, MS_OP_RERAISE,
+      MS_OP_LOAD_NIL, MS_OP_RETURN
     };
     msTestAssertOps(child, expected, sizeof(expected) / sizeof(expected[0]));
     MS_ASSERT_EQ(6, child->localCount);
     MS_ASSERT_EQ(4, child->stackSize);
-    MS_ASSERT_EQ(1, child->tryBlocksLen);
-    if (child->tryBlocksLen == 1) {
-      MS_ASSERT_EQ(9, (long long)child->tryBlocks[0].pcStart);
-      MS_ASSERT_EQ(9, (long long)child->tryBlocks[0].pcEnd);
-      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)child->tryBlocks[0].handlerPc);
-      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)child->tryBlocks[0].finallyPc);
+    MS_ASSERT_EQ(2, child->tryBlocksLen);
+    if (child->tryBlocksLen == 2) {
+      const struct MsTryBlock* guard = &child->tryBlocks[0];
+      const struct MsTryBlock* body = &child->tryBlocks[1];
+      MS_ASSERT_EQ(16, (long long)guard->pcStart);
+      MS_ASSERT_EQ(21, (long long)guard->pcEnd);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)guard->handlerPc);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)guard->finallyPc);
+      MS_ASSERT_EQ(3, guard->excSlot);
+      MS_ASSERT_EQ(9, (long long)body->pcStart);
+      MS_ASSERT_EQ(9, (long long)body->pcEnd);
+      MS_ASSERT_EQ(16, (long long)body->handlerPc);
+      MS_ASSERT_EQ(MS_PROTO_PC_NONE, (long long)body->finallyPc);
+      MS_ASSERT_EQ(3, body->excSlot);
     }
   }
   msTestFixtureDestroy(&fix);

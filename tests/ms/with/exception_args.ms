@@ -27,6 +27,6 @@ assert(seen[0][1].message == "boom")
 frames := seen[0][2]
 assert(len(frames) > 0)
 assert(frames[0]["file"] != "")
-assert(frames[0]["line"] == 16)
+assert(frames[0]["line"] == 19)
 assert(frames[0]["function"] == "<module>")
 print("ok: exception args")

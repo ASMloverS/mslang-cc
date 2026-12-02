@@ -2274,11 +2274,32 @@ static void msCompilerCompileWith(struct MsCompiler* c, const struct MsAst* node
   int tryStart = msCompilerCurrentPc(c);
   msCompilerCompileStmt(c, node->as.withStmt.body);
   int tryEnd = msCompilerCurrentPc(c);
+  msCompilerSetSourceNode(c, node);
   msCompilerCompileWithExit(c, exitSlot);
+  int normalExit = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
+
+  int handlerPc = msCompilerCurrentPc(c);
+  msCompilerEmitABC(c, MS_OP_LOAD_LOCAL, (uint8_t)exitSlot, 0, 1);
+  msCompilerEmitABC(c, MS_OP_EXC_INFO, (uint8_t)excSlot, 0, 3);
+  msCompilerEmitABC(c, MS_OP_CALL, 3, 0, -3);
+  int suppress = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP_IF_TRUE);
+  msCompilerEmitABC(c, MS_OP_RERAISE, (uint8_t)excSlot, 0, 0);
+  int handlerEndPc = msCompilerCurrentPc(c);
+  struct MsTryBlock handlerGuard = {
+    .pcStart = (uint32_t)handlerPc,
+    .pcEnd = (uint32_t)handlerEndPc,
+    .handlerPc = MS_PROTO_PC_NONE,
+    .finallyPc = MS_PROTO_PC_NONE,
+    .excSlot = (uint16_t)excSlot,
+    .pendingSlot = MS_NO_SLOT,
+  };
+  if (msProtoAddTryBlockEntry(&c->fn->builder, &handlerGuard) != MS_OK) {
+    msCompilerSyncBuilder(c);
+  }
   struct MsTryBlock entry = {
     .pcStart = (uint32_t)tryStart,
     .pcEnd = (uint32_t)tryEnd,
-    .handlerPc = MS_PROTO_PC_NONE,
+    .handlerPc = (uint32_t)handlerPc,
     .finallyPc = MS_PROTO_PC_NONE,
     .excSlot = (uint16_t)excSlot,
     .pendingSlot = MS_NO_SLOT,
@@ -2286,6 +2307,8 @@ static void msCompilerCompileWith(struct MsCompiler* c, const struct MsAst* node
   if (msProtoAddTryBlockEntry(&c->fn->builder, &entry) != MS_OK) {
     msCompilerSyncBuilder(c);
   }
+  msCompilerPatchToCurrent(c, normalExit, baseDepth);
+  msCompilerPatchToCurrent(c, suppress, baseDepth);
   c->fn->stackDepth = baseDepth;
 }
 
