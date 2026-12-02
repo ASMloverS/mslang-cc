@@ -161,11 +161,11 @@ git commit -m "✨ feat(format): parse Python format specifications"
 - Modify: `src/vm/ms_vm.c`
 - Test: `tests/c/test_vm.c`
 
-- [ ] **Step 1: Add failing hand-built-proto VM tests**
+- [x] **Step 1: Add failing hand-built-proto VM tests**
 
 Follow `buildListCreatesList` and `buildContainersRecoverAfterUnderflow`. Emit constants and `FORMAT_VALUE` for nil/default, static `"08d"`, invalid `"zz"`, and invalid type/verb combinations; assert returned string bytes or `MS_ERROR_RUNTIME` plus ValueError state. Emit three strings and `MS_OP_BUILD_STRING` with Bx 3, assert exact UTF-8 concatenation, then cover Bx 0, underflow, allocation failure, and GC pressure. Register every test in `msTestCases`.
 
-- [ ] **Step 2: Run VM tests red**
+- [x] **Step 2: Run VM tests red**
 
 ```bash
 cmake --build build
@@ -174,7 +174,7 @@ ctest --test-dir build -R test_vm --output-on-failure
 
 Expected: the new tests fail at the unimplemented opcode default branch.
 
-- [ ] **Step 3: Implement `FORMAT_VALUE`**
+- [x] **Step 3: Implement `FORMAT_VALUE`**
 
 In the dispatch loop, require two stack slots and nil/str spec. Initialize a default spec or parse the spec bytes; on parse failure call:
 
@@ -184,11 +184,11 @@ msRaiseValueError(L, "invalid format specification at byte %zu", errAt);
 
 Render through `msStrBuf` and `msFormatValue`, create the result with `msNewStringN`, and keep inputs on the evaluation stack until success. Refresh `frame` after any call that can allocate or execute `__str__`; restore root depth and free the buffer on every exit. On success replace the two inputs with one result.
 
-- [ ] **Step 4: Implement `BUILD_STRING`**
+- [x] **Step 4: Implement `BUILD_STRING`**
 
 Require Bx available strings; Bx 0 produces an empty string. Sum `msStringByteLen` with `SIZE_MAX` overflow checks, allocate once with `msNewStringN` semantics, copy segments in stack order, and only then reduce `stackTop` by Bx and push the result. Return the existing runtime-error path for malformed internal stacks and the OOM path for failed allocation.
 
-- [ ] **Step 5: Run focused and exception regressions**
+- [x] **Step 5: Run focused and exception regressions**
 
 ```bash
 cmake --build build
@@ -199,7 +199,7 @@ python run_tests.py --mslang build/mslang.exe --filter "stdlib/fmt/*.ms"
 
 Expected: all executed tests pass; f-string scripts remain red until compiler dispatch exists.
 
-- [ ] **Step 6: Commit VM support**
+- [x] **Step 6: Commit VM support**
 
 ```bash
 git add src/vm/ms_vm.c tests/c/test_vm.c
