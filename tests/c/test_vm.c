@@ -3015,6 +3015,151 @@ MS_TEST(vm, indexOperationsRejectInvalidOperandsAndRestore) {
   }
 }
 
+static void msVmAssertStringResult(struct MsVmFixture* fixture, const char* expected) {
+  MS_ASSERT_EQ(MS_OK, fixture->status);
+  MS_ASSERT_TRUE(fixture->result != NULL);
+  if (fixture->result == NULL) {
+    return;
+  }
+  MS_ASSERT_EQ(MS_TYPE_STRING, msObjectTag(fixture->result));
+  struct MsString* text = (struct MsString*)fixture->result;
+  MS_ASSERT_EQ((long long)strlen(expected), (long long)msStringByteLen(text));
+  MS_ASSERT_TRUE(strcmp(msStringData(text), expected) == 0);
+}
+
+MS_TEST(vm, formatValueDefaultsAndAppliesSpec) {
+  static const char* specs[] = {NULL, "08d", "\xe4\xb8\xad>3"};
+  static const char* expected[] = {"42", "00000042", "\xe4\xb8\xad" "42"};
+  for (size_t i = 0; i < MS_ARRAY_LEN(specs); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 42)));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    if (specs[i] == NULL) {
+      MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+    } else {
+      MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder,
+          (struct MsObject*)msStringFromCStr(&fixture.L->heap, specs[i])));
+      MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    }
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_FORMAT_VALUE, 0, 0));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    msVmAssertStringResult(&fixture, expected[i]);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, formatValueRejectsInvalidSpecAndType) {
+  static const char* expected[] = {"invalid format specification", "integer format requires an int or bool"};
+  for (size_t i = 0; i < MS_ARRAY_LEN(expected); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    struct MsObject* value = i == 0
+        ? msVmFixtureTestInt(&fixture, 42)
+        : (struct MsObject*)msStringFromCStr(&fixture.L->heap, "text");
+    const char* spec = i == 0 ? "zz" : "d";
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder, value));
+    MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, spec)));
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+    MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_FORMAT_VALUE, 0, 0));
+    MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), expected[i]) != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, buildStringConcatenatesInOrderAndSupportsEmpty) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  static const char* parts[] = {"a", "\xe4\xb8\xad", "c"};
+  for (size_t i = 0; i < MS_ARRAY_LEN(parts); ++i) {
+    MS_ASSERT_EQ((long long)i, msProtoAddConst(&fixture.builder,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, parts[i])));
+    MS_ASSERT_EQ((long long)i, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, (uint16_t)i));
+  }
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 3));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  msVmAssertStringResult(&fixture, "a\xe4\xb8\xad" "c");
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  msVmAssertStringResult(&fixture, "");
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  for (size_t i = 0; i < 2; ++i) {
+    MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+        (struct MsObject*)msStringFromCStr(&fixture.L->heap, "")));
+    MS_ASSERT_EQ((long long)i, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  }
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  msVmAssertStringResult(&fixture, "");
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, buildStringRejectsMissingResultSlot) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  fixture.builder.proto.stackSize = 0;
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack overflow") != NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, formatAndBuildStringRecoverAfterUnderflow) {
+  const MsOpCode ops[] = {MS_OP_FORMAT_VALUE, MS_OP_BUILD_STRING};
+  for (size_t i = 0; i < MS_ARRAY_LEN(ops); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, ops[i], 0, 1));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack underflow") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
+MS_TEST(vm, buildStringAllocationFailureRestores) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+      (struct MsObject*)msStringFromCStr(&fixture.L->heap, "text")));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_STRING, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  MS_ASSERT_EQ(MS_OK, msProtoBuild(&fixture.builder, &fixture.proto));
+  msMemSetFailAfter(0);
+  fixture.status = msCallProto(fixture.L, &fixture.co, fixture.proto, 0, NULL, &fixture.result);
+  MS_ASSERT_EQ(MS_ERROR_OOM, fixture.status);
+  MS_ASSERT_TRUE(fixture.result == NULL);
+  MS_ASSERT_EQ(0, fixture.co.frameCount);
+  MS_ASSERT_EQ(0, fixture.co.stackTop);
+  msVmFixtureDestroy(&fixture);
+}
+
 MS_TEST(vm, buildContainersRecoverAfterUnderflow) {
   const MsOpCode ops[] = {MS_OP_BUILD_LIST, MS_OP_BUILD_DICT};
   for (size_t opIndex = 0; opIndex < sizeof(ops) / sizeof(ops[0]); ++opIndex) {
@@ -4074,6 +4219,12 @@ static const MsTestCase msTestCases[] = {
   {"Vm.CallValidationReportsLocationAndRestores", testvmcallValidationReportsLocationAndRestores},
   {"Vm.CallRejectsUnsupportedFunctionKinds", testvmcallRejectsUnsupportedFunctionKinds},
   {"Vm.MultiReturnBuildsList", testvmmultiReturnBuildsList},
+  {"Vm.FormatValueDefaultsAndAppliesSpec", testvmformatValueDefaultsAndAppliesSpec},
+  {"Vm.FormatValueRejectsInvalidSpecAndType", testvmformatValueRejectsInvalidSpecAndType},
+  {"Vm.BuildStringConcatenatesInOrderAndSupportsEmpty", testvmbuildStringConcatenatesInOrderAndSupportsEmpty},
+  {"Vm.BuildStringRejectsMissingResultSlot", testvmbuildStringRejectsMissingResultSlot},
+  {"Vm.FormatAndBuildStringRecoverAfterUnderflow", testvmformatAndBuildStringRecoverAfterUnderflow},
+  {"Vm.BuildStringAllocationFailureRestores", testvmbuildStringAllocationFailureRestores},
   {"Vm.IndexOperationsRejectInvalidOperandsAndRestore", testvmindexOperationsRejectInvalidOperandsAndRestore},
   {"Vm.BuildContainersRecoverAfterUnderflow", testvmbuildContainersRecoverAfterUnderflow},
   {"Vm.AppendExtendsList", testvmappendExtendsList},

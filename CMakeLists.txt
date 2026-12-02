@@ -47,6 +47,7 @@ set(MSLANG_SOURCES
     src/api/ms_module.c
     src/api/ms_state.c
     src/compiler/ms_compiler.c
+    src/compiler/ms_fstring.c
     src/compiler/ms_scope.c
     src/object/ms_class.c
     src/object/ms_ctype.c
@@ -169,6 +170,7 @@ if(MSLANG_BUILD_TESTS)
   mslang_add_c_test(test_c_api)
   mslang_add_c_test(test_gc)
   mslang_add_c_test(test_object)
+  mslang_add_c_test(test_format)
   mslang_add_c_test(test_string)
   mslang_add_c_test(test_common)
   mslang_add_c_test(test_memory)

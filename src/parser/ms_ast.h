@@ -113,7 +113,8 @@ struct MsAst {
     struct { struct MsAst* target; struct MsAst* start; struct MsAst* stop; struct MsAst* step; } slice;
     struct { const char* start; size_t length; struct MsAst* target; } attr;
     struct { struct MsAstList parts; } fstring;                     // FSTRING
-    struct { struct MsAst* expr; const char* fmt; size_t fmtLen; bool hasFmt; } fstringExpr;
+    struct { struct MsAst* expr; const char* fmt; size_t fmtLen; bool hasFmt;
+             uint32_t fmtLine; uint32_t fmtColumn; } fstringExpr;
     struct { struct MsAstList clauses; struct MsAst* elem; struct MsAst* key; } comprehension;
     struct { struct MsAstList targets; struct MsAstList values; } decl;      // DECL, ASSIGN
     struct { struct MsAst* expr; } exprStmt;                        // EXPR_STMT

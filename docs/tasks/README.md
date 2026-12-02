@@ -66,7 +66,7 @@
 | ✅ | 25 | v0.2 | [class 继承与魔术方法](25-class-inheritance.md) |
 | ✅ | 26 | v0.2 | [for-in 迭代协议](26-iteration-protocol.md) |
 | ✅ | 27 | v0.2 | [推导式](27-comprehensions.md) |
-| ⬜ | 28 | v0.2 | [f-string](28-fstring.md) |
+| ✅ | 28 | v0.2 | [f-string](28-fstring.md) |
 | ⬜ | 29 | v0.2 | [with 语句](29-with-statement.md) |
 | ⬜ | 30 | v0.2 | [切片与下标完善](30-slicing.md) |
 | ⬜ | 31 | v0.2 | [任意精度整数（大整数）](31-bigint.md) |

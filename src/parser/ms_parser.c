@@ -965,6 +965,8 @@ static struct MsAst* parseFString(struct MsParser* p, bool canAssign) {
       if (parserCheck(p, MS_TOKEN_FSTRING_FORMAT)) {
         part->as.fstringExpr.fmt = p->current.start;
         part->as.fstringExpr.fmtLen = p->current.length;
+        part->as.fstringExpr.fmtLine = p->current.line;
+        part->as.fstringExpr.fmtColumn = p->current.column;
         part->as.fstringExpr.hasFmt = true;
         parserAdvance(p);
       }

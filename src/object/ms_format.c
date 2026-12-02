@@ -68,6 +68,102 @@ void msFormatSpecInit(struct MsFormatSpec* spec) {
   };
 }
 
+static bool msFormatIsAlign(char value) {
+  return value == '<' || value == '>' || value == '^' || value == '=';
+}
+
+static bool msFormatIsPyType(char value) {
+  return value == 's' || value == 'd' || value == 'b' || value == 'o'
+      || value == 'x' || value == 'X' || value == 'e' || value == 'E'
+      || value == 'f' || value == 'F' || value == 'g' || value == 'G'
+      || value == '%';
+}
+
+static bool msFormatParsePyDecimal(const char* text, size_t len, size_t* offset, int64_t* out) {
+  int64_t value = 0;
+  while (*offset < len && text[*offset] >= '0' && text[*offset] <= '9') {
+    int digit = text[*offset] - '0';
+    if (value > (INT32_MAX - digit) / 10) {
+      return false;
+    }
+    value = value * 10 + digit;
+    ++*offset;
+  }
+  *out = value;
+  return true;
+}
+
+MsResult msFormatParsePySpec(const char* spec, size_t specLen,
+    struct MsFormatSpec* out, size_t* errAt) {
+  if (out == NULL || (spec == NULL && specLen > 0)) {
+    return MS_ERROR_RUNTIME;
+  }
+  if (errAt != NULL) {
+    *errAt = 0;
+  }
+  msFormatSpecInit(out);
+  size_t offset = 0;
+  uint32_t fill = 0;
+  int fillLen = specLen > 0 ? msUtf8DecodeRune(spec, specLen, &fill) : 0;
+  if (fillLen > 0 && (size_t)fillLen < specLen && msFormatIsAlign(spec[fillLen])) {
+    if (fillLen == 1 && msFormatIsAlign(spec[0])) {
+      if (errAt != NULL) {
+        *errAt = 1;
+      }
+      return MS_ERROR_SYNTAX;
+    }
+    out->fill = fill;
+    out->align = spec[fillLen];
+    offset = (size_t)fillLen + 1;
+  } else if (fillLen == 0 && specLen > 1 && msFormatIsAlign(spec[1])) {
+    return MS_ERROR_SYNTAX;
+  } else if (specLen > 0 && msFormatIsAlign(spec[0])) {
+    out->align = spec[0];
+    offset = 1;
+  }
+  if (offset < specLen && (spec[offset] == '+' || spec[offset] == '-' || spec[offset] == ' ')) {
+    out->sign = spec[offset++];
+  }
+  if (offset < specLen && spec[offset] == '#') {
+    out->alternate = true;
+    ++offset;
+  }
+  if (offset < specLen && spec[offset] == '0') {
+    out->zeroPad = true;
+    ++offset;
+  }
+  if (offset < specLen && spec[offset] >= '0' && spec[offset] <= '9') {
+    size_t widthAt = offset;
+    if (!msFormatParsePyDecimal(spec, specLen, &offset, &out->width)) {
+      if (errAt != NULL) {
+        *errAt = widthAt;
+      }
+      return MS_ERROR_SYNTAX;
+    }
+  }
+  if (offset < specLen && spec[offset] == '.') {
+    ++offset;
+    size_t precisionAt = offset;
+    if (offset >= specLen || spec[offset] < '0' || spec[offset] > '9'
+        || !msFormatParsePyDecimal(spec, specLen, &offset, &out->precision)) {
+      if (errAt != NULL) {
+        *errAt = precisionAt;
+      }
+      return MS_ERROR_SYNTAX;
+    }
+  }
+  if (offset < specLen && msFormatIsPyType(spec[offset])) {
+    out->type = spec[offset++];
+  }
+  if (offset != specLen) {
+    if (errAt != NULL) {
+      *errAt = offset;
+    }
+    return MS_ERROR_SYNTAX;
+  }
+  return MS_OK;
+}
+
 static size_t msFormatStringPrecision(const char* data, size_t len, int64_t precision) {
   if (precision < 0) {
     return len;

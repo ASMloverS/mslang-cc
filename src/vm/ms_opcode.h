@@ -45,6 +45,8 @@ typedef enum {
   MS_OP_PRINT_EXPR, MS_OP_NOP,
   // Comprehensions (v0.2; concurrency opcodes arrive with their v0.3 implementations)
   MS_OP_DICT_ADD, MS_OP_SET_ADD,
+  // F-strings (v0.2)
+  MS_OP_FORMAT_VALUE, MS_OP_BUILD_STRING,
   MS_OP_COUNT
 } MsOpCode;
 

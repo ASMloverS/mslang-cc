@@ -900,6 +900,7 @@ static MsResult msLexerScanFstringFormat(struct MsLexer* lexer, struct MsToken* 
   uint32_t line = lexer->line;
   uint32_t column = lexer->column;
   int localDepth = 0;
+  char quote = 0;
   for (;;) {
     char c = msLexerCurrent(lexer);
     if (msLexerIsAtEnd(lexer) || c == '\r' || c == '\n') {
@@ -911,6 +912,35 @@ static MsResult msLexerScanFstringFormat(struct MsLexer* lexer, struct MsToken* 
       }
       msLexerCommitToken(lexer, out);
       return MS_OK;
+    }
+    if (quote != 0) {
+      if (c == quote) {
+        quote = 0;
+      } else if (quote == '"' && c == '\\') {
+        char next = msLexerLookahead(lexer);
+        if (next != '\0' && next != '\r' && next != '\n') {
+          msLexerAdvanceChar(lexer);
+          msLexerAdvanceChar(lexer);
+          continue;
+        }
+      }
+      msLexerAdvanceChar(lexer);
+      continue;
+    }
+    if (localDepth > 0 && (c == '"' || c == '`')) {
+      quote = c;
+      msLexerAdvanceChar(lexer);
+      continue;
+    }
+    if (c == '{' && msLexerLookahead(lexer) == '{') {
+      msLexerAdvanceChar(lexer);
+      msLexerAdvanceChar(lexer);
+      continue;
+    }
+    if (c == '}' && localDepth == 0 && msLexerLookahead(lexer) == '}') {
+      msLexerAdvanceChar(lexer);
+      msLexerAdvanceChar(lexer);
+      continue;
     }
     if (c == '{') {
       ++localDepth;
@@ -1122,10 +1152,6 @@ static MsResult msLexerScanOperator(struct MsLexer* lexer, struct MsToken* out) 
       type = MS_TOKEN_TILDE;
       break;
     case ':':
-      if (msLexerMatch(lexer, '=')) {
-        type = MS_TOKEN_COLON_EQUAL;
-        break;
-      }
       if (lexer->frameCount > 0 && lexer->frames[lexer->frameCount - 1].braceDepth == 1
           && lexer->frames[lexer->frameCount - 1].bracketDepth == 0) {
         // At the top level of an interpolation, ':' opens the format
@@ -1134,6 +1160,10 @@ static MsResult msLexerScanOperator(struct MsLexer* lexer, struct MsToken* out) 
         // brackets (a slice like a[1:2], a lambda body) is a plain COLON.
         lexer->mode = MS_LEXMODE_FSTRING_FORMAT;
         return msLexerScanFstringFormat(lexer, out);
+      }
+      if (msLexerMatch(lexer, '=')) {
+        type = MS_TOKEN_COLON_EQUAL;
+        break;
       }
       type = MS_TOKEN_COLON;
       break;

@@ -12,6 +12,7 @@
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
+#include "object/ms_format.h"
 #include "object/ms_iterator.h"
 #include "object/ms_list.h"
 #include "object/ms_module.h"
@@ -1545,6 +1546,105 @@ static MsResult msVmPrintExpr(MsState* L, struct MsCoroutine* co, int frameIndex
   return result == MS_OK ? MS_OK : msVmPropagatedErrorAt(L, frame);
 }
 
+static MsResult msVmFormatValue(MsState* L, struct MsCoroutine* co, int frameIndex) {
+  struct MsCallFrame* frame = &co->frames[frameIndex];
+  int evaluationBase = frame->baseIndex + frame->proto->localCount;
+  if (co->stackTop - evaluationBase < 2) {
+    return msVmErrorAt(L, frame, "evaluation stack underflow");
+  }
+  struct MsObject* value = co->stack[co->stackTop - 2];
+  struct MsObject* specObject = co->stack[co->stackTop - 1];
+  MS_ASSERT(msObjectTag(specObject) == MS_TYPE_NIL || msObjectTag(specObject) == MS_TYPE_STRING);
+  if (msObjectTag(specObject) != MS_TYPE_NIL && msObjectTag(specObject) != MS_TYPE_STRING) {
+    return msVmErrorAt(L, frame, "format specification must be a string or nil");
+  }
+  struct MsFormatSpec spec;
+  msFormatSpecInit(&spec);
+  if (msObjectTag(specObject) == MS_TYPE_STRING) {
+    struct MsString* text = (struct MsString*)specObject;
+    size_t errAt = 0;
+    if (msFormatParsePySpec(msStringData(text), msStringByteLen(text), &spec, &errAt) != MS_OK) {
+      msRaiseValueError(L, "invalid format specification at byte %zu", errAt);
+      return msVmPropagatedErrorAt(L, frame);
+    }
+  }
+  MsObjTag valueTag = msObjectTag(value);
+  bool numeric = valueTag == MS_TYPE_INT || valueTag == MS_TYPE_BOOL || valueTag == MS_TYPE_FLOAT;
+  if (spec.zeroPad && !numeric) {
+    msRaiseValueError(L, "zero padding is invalid for non-numeric formatting");
+    return msVmPropagatedErrorAt(L, frame);
+  }
+  struct MsStrBuf out;
+  msStrBufInit(&out);
+  MsResult result = msFormatValue(L, value, &spec, &out);
+  frame = &co->frames[co->frameCount - 1];
+  struct MsString* text = NULL;
+  if (result == MS_OK) {
+    text = msStringNew(&L->heap, out.data, out.len);
+    if (text == NULL) {
+      msStateSetOom(L);
+      result = MS_ERROR_OOM;
+    }
+  }
+  msStrBufFree(&out);
+  if (result != MS_OK) {
+    return result == MS_ERROR_OOM ? result : msVmPropagatedErrorAt(L, frame);
+  }
+  co->stackTop -= 2;
+  co->stack[co->stackTop++] = (struct MsObject*)text;
+  return MS_OK;
+}
+
+static MsResult msVmBuildString(MsState* L, struct MsCoroutine* co, int frameIndex, uint16_t count) {
+  struct MsCallFrame* frame = &co->frames[frameIndex];
+  int evaluationBase = frame->baseIndex + frame->proto->localCount;
+  if (co->stackTop - evaluationBase < (int)count) {
+    return msVmErrorAt(L, frame, "evaluation stack underflow");
+  }
+  int windowEnd = evaluationBase + frame->proto->stackSize;
+  if (count == 0 && !msVmCanPush(co, frame, windowEnd)) {
+    return msVmErrorAt(L, frame, "evaluation stack overflow");
+  }
+  int base = co->stackTop - (int)count;
+  size_t total = 0;
+  for (uint16_t i = 0; i < count; ++i) {
+    struct MsObject* part = co->stack[base + i];
+    MS_ASSERT(msObjectTag(part) == MS_TYPE_STRING);
+    if (msObjectTag(part) != MS_TYPE_STRING) {
+      return msVmErrorAt(L, frame, "string join requires string segments");
+    }
+    size_t len = msStringByteLen((struct MsString*)part);
+    if (total > SIZE_MAX - len) {
+      return msVmErrorAt(L, frame, "string join result is too large");
+    }
+    total += len;
+  }
+  char* joined = total > 0 ? (char*)msAlloc(total) : NULL;
+  if (total > 0 && joined == NULL) {
+    msStateSetOom(L);
+    return MS_ERROR_OOM;
+  }
+  size_t offset = 0;
+  for (uint16_t i = 0; i < count; ++i) {
+    struct MsString* part = (struct MsString*)co->stack[base + i];
+    size_t len = msStringByteLen(part);
+    if (len == 0) {
+      continue;
+    }
+    memcpy(joined + offset, msStringData(part), len);
+    offset += len;
+  }
+  struct MsString* result = msStringNew(&L->heap, joined != NULL ? joined : "", total);
+  msFree(joined);
+  if (result == NULL) {
+    msStateSetOom(L);
+    return MS_ERROR_OOM;
+  }
+  co->stackTop = base;
+  co->stack[co->stackTop++] = (struct MsObject*)result;
+  return MS_OK;
+}
+
 static MsResult msVmImport(MsState* L, const struct MsCallFrame* frame, struct MsString* path,
     struct MsObject** outModule) {
   const char* sourceFile = frame->proto->sourceFile == NULL ? NULL : msStringData(frame->proto->sourceFile);
@@ -1954,6 +2054,14 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         break;
       }
+      case MS_OP_FORMAT_VALUE:
+        result = msVmFormatValue(L, co, co->frameCount - 1);
+        frame = &co->frames[co->frameCount - 1];
+        break;
+      case MS_OP_BUILD_STRING:
+        result = msVmBuildString(L, co, co->frameCount - 1, msOpDecodeBx(instr));
+        frame = &co->frames[co->frameCount - 1];
+        break;
       case MS_OP_BUILD_LIST:
       case MS_OP_BUILD_DICT: {
         bool isDict = msOpDecodeOp(instr) == MS_OP_BUILD_DICT;
