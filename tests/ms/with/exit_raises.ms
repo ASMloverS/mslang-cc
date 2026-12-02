@@ -8,6 +8,18 @@ class ReplacingExit {
     }
 }
 
+func returnReplacement() {
+    try {
+        with ReplacingExit() {
+            return "return value"
+        }
+    } except RuntimeError as e {
+        return e.message
+    }
+}
+
+assert(returnReplacement() == "replacement")
+
 original := ValueError("original")
 try {
     with ReplacingExit() {
@@ -38,6 +50,25 @@ class BadArity {
 
 try {
     with BadArity() {
+        pass
+    }
+    assert(false)
+} except TypeError {
+    pass
+}
+
+class BadArityZero {
+    func __enter__(self) {
+        return self
+    }
+
+    func __exit__(self) {
+        return false
+    }
+}
+
+try {
+    with BadArityZero() {
         pass
     }
     assert(false)

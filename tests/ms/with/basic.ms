@@ -38,4 +38,16 @@ with Recorder(events, "plain") {
 }
 assert(events[5] == "plain-body")
 assert(events[6][2] is nil and events[6][3] is nil and events[6][4] is nil)
+
+class InheritedRecorder < Recorder {
+    pass
+}
+
+events = []
+with InheritedRecorder(events, "inherited") {
+    pass
+}
+assert(len(events) == 2)
+assert(events[0] == "enter:inherited")
+assert(events[1][0] == "exit" and events[1][1] == "inherited")
 print("ok: basic")

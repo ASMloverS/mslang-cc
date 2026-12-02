@@ -964,6 +964,10 @@ MS_TEST(compiler, withBasicBytecode) {
       MS_COMPILE_DEFAULT);
   MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
   msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "value := nil; with manager as value { pass }", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  msTestFixtureDestroy(&fix);
 }
 
 MS_TEST(compiler, lambdaAndImplicitReturn) {

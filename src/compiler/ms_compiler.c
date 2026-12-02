@@ -331,12 +331,12 @@ static void msCompilerInitLoopCompletion(struct MsCompiler* c, struct MsControlC
 static void msCompilerCompileBreak(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
-  struct MsTryContext* finallyTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
-  if (finallyTarget != NULL) {
+  struct MsTryContext* cleanupTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
+  if (cleanupTarget != NULL) {
     struct MsControlCompletion completion;
     msCompilerInitLoopCompletion(c, &completion, MS_CONTROL_BREAK, loop->breakScopeDepth);
     completion.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
-    (void)msCompilerQueueCompletion(c, finallyTarget, &completion);
+    (void)msCompilerQueueCompletion(c, cleanupTarget, &completion);
     return;
   }
   msCompilerEmitCloseUpvalsToDepth(c, loop->breakScopeDepth);
@@ -347,12 +347,12 @@ static void msCompilerCompileBreak(struct MsCompiler* c) {
 static void msCompilerCompileContinue(struct MsCompiler* c) {
   MS_ASSERT(c->fn->loopDepth > 0);
   struct MsLoopContext* loop = &c->fn->loops[c->fn->loopDepth - 1];
-  struct MsTryContext* finallyTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
-  if (finallyTarget != NULL) {
+  struct MsTryContext* cleanupTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
+  if (cleanupTarget != NULL) {
     struct MsControlCompletion completion;
     msCompilerInitLoopCompletion(c, &completion, MS_CONTROL_CONTINUE, loop->scopeDepth);
     completion.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
-    (void)msCompilerQueueCompletion(c, finallyTarget, &completion);
+    (void)msCompilerQueueCompletion(c, cleanupTarget, &completion);
     return;
   }
   msCompilerEmitCloseUpvalsToDepth(c, loop->scopeDepth);
@@ -2268,7 +2268,9 @@ static void msCompilerCompileWith(struct MsCompiler* c, const struct MsAst* node
     if (name == NULL) {
       return;
     }
-    if (msScopeHasLocalAtDepth(&c->fn->scope, name)) {
+    bool isDuplicate = msScopeHasLocalAtDepth(&c->fn->scope, name)
+        || (c->fn->isModule && c->fn->scope.scopeDepth == 0 && msScopeIsMarkedGlobal(&c->fn->scope, name));
+    if (isDuplicate) {
       msCompilerFailName(c, node, MS_ERROR_SYNTAX, 307, "name '%s' is already declared", name);
       return;
     }
@@ -2913,15 +2915,15 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
     msCompilerReport(c, node, 312, "more than 255 return values");
     return;
   }
-  struct MsTryContext* finallyTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
-  int valueSlot = finallyTarget != NULL ? finallyTarget->returnSlot : -1;
+  struct MsTryContext* cleanupTarget = msCompilerFindCleanupFrom(c->fn->tryContext);
+  int valueSlot = cleanupTarget != NULL ? cleanupTarget->returnSlot : -1;
   if (count == 0) {
     msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
   } else if (count == 1) {
     const struct MsAst* value = node->as.returnStmt.values.items[0];
     if (value->kind == MS_AST_CALL) {
       if (msCompilerEnterNode(c, value)) {
-        msCompilerCompileCall(c, value, finallyTarget == NULL);
+        msCompilerCompileCall(c, value, cleanupTarget == NULL);
         --c->nodeDepth;
       }
     } else {
@@ -2933,7 +2935,7 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
     }
     msCompilerEmitABC(c, MS_OP_BUILD_LIST, (uint8_t)count, 0, 1 - (int)count);
   }
-  if (finallyTarget != NULL) {
+  if (cleanupTarget != NULL) {
     msCompilerEmitABC(c, MS_OP_STORE_LOCAL, (uint8_t)valueSlot, 0, -1);
     struct MsControlCompletion completion;
     memset(&completion, 0, sizeof(completion));
@@ -2941,7 +2943,7 @@ static void msCompilerCompileReturn(struct MsCompiler* c, const struct MsAst* no
     completion.valueSlot = valueSlot;
     completion.loopIndex = -1;
     completion.jumpPc = msCompilerEmitJumpPlaceholder(c, MS_OP_JUMP);
-    (void)msCompilerQueueCompletion(c, finallyTarget, &completion);
+    (void)msCompilerQueueCompletion(c, cleanupTarget, &completion);
     return;
   }
   msCompilerEmitABC(c, MS_OP_RETURN, 0, 0, -1);

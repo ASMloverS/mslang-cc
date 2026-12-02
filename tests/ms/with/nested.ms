@@ -53,4 +53,38 @@ with Manager(events, "outer", true) {
     }
 }
 assert(events == ["enter:outer", "enter:inner", "exit-exc:inner", "exit-exc:outer"])
+
+class ReplacingInner {
+    func __enter__(self) {
+        return self
+    }
+
+    func __exit__(self, excType, excValue, traceback) {
+        raise RuntimeError("inner replacement")
+    }
+}
+
+class CheckingOuter {
+    func __init__(self, original) {
+        self.original = original
+    }
+
+    func __enter__(self) {
+        return self
+    }
+
+    func __exit__(self, excType, excValue, traceback) {
+        assert(excType is RuntimeError)
+        assert(excValue.message == "inner replacement")
+        assert(excValue.__context__ is self.original)
+        return true
+    }
+}
+
+original := ValueError("nested original")
+with CheckingOuter(original) {
+    with ReplacingInner() {
+        raise original
+    }
+}
 print("ok: nested")

@@ -27,6 +27,12 @@ func returnPath(events) {
     }
 }
 
+func multiReturnPath(events) {
+    with Manager(events, "multi") {
+        return "left", "right"
+    }
+}
+
 func loopPaths(events) {
     for i := 0; i < 4; i++ {
         with Manager(events, f"loop-{i}") {
@@ -54,6 +60,11 @@ func mixedFinally(events) {
 events := []
 assert(returnPath(events) == "returned")
 assert(events == ["enter:return", "exit:return"])
+
+events = []
+first, second := multiReturnPath(events)
+assert(first == "left" and second == "right")
+assert(events == ["enter:multi", "exit:multi"])
 
 events = []
 loopPaths(events)
