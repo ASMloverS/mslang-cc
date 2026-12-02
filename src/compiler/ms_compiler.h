@@ -15,6 +15,8 @@ struct MsObject;
 struct MsProto;
 struct MsState;
 
+#define MS_COMPILER_MAX_NODE_DEPTH 512
+
 typedef enum {
   MS_COMPILE_DEFAULT = 0,
   MS_COMPILE_REPL = 1u << 0

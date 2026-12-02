@@ -912,6 +912,16 @@ static MsResult msLexerScanFstringFormat(struct MsLexer* lexer, struct MsToken* 
       msLexerCommitToken(lexer, out);
       return MS_OK;
     }
+    if (c == '{' && msLexerLookahead(lexer) == '{') {
+      msLexerAdvanceChar(lexer);
+      msLexerAdvanceChar(lexer);
+      continue;
+    }
+    if (c == '}' && localDepth == 0 && msLexerLookahead(lexer) == '}') {
+      msLexerAdvanceChar(lexer);
+      msLexerAdvanceChar(lexer);
+      continue;
+    }
     if (c == '{') {
       ++localDepth;
     } else if (c == '}') {

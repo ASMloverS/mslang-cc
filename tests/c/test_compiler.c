@@ -194,6 +194,66 @@ MS_TEST(compiler, fstringRejectsInvalidStaticSpec) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, fstringNestedFormatBytecode) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := f\"{value:{width}d}\";", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode expected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_GLOBAL, MS_OP_LOAD_NIL, MS_OP_FORMAT_VALUE,
+    MS_OP_LOAD_CONST, MS_OP_BUILD_STRING, MS_OP_FORMAT_VALUE,
+    MS_OP_STORE_GLOBAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, expected, MS_ARRAY_LEN(expected));
+  MS_ASSERT_EQ(2, msOpDecodeBx(msTestCodeAt(fix.proto, 5)));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(3, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, fstringNestedExpressionDiagnostic) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "values := f\"{value:{1 + }d}\";", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(msDiagListCount(&fix.diags) >= 2);
+  if (msDiagListCount(&fix.diags) >= 2) {
+    const struct MsDiag* summary = msDiagListAt(&fix.diags, msDiagListCount(&fix.diags) - 1);
+    MS_ASSERT_EQ(322, (long long)summary->code);
+    MS_ASSERT_EQ(1, (long long)summary->line);
+    MS_ASSERT_TRUE(summary->column >= 16);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
+MS_TEST(compiler, fstringRejectsUnpairedNestedSlice) {
+  MsTestFixture fix;
+  memset(&fix, 0, sizeof(fix));
+  msMemResetStats();
+  msGcInit(&fix.state.gc);
+  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.state, &fix.state.heap));
+  MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
+  msAstArenaInit(&fix.arena);
+  const char* source = "values := f\"{value:{width}d}\";";
+  msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
+  msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
+  msCompilerInit(&fix.compiler, &fix.state.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
+  fix.result = msParserParse(&fix.parser, &fix.root);
+  msLexerDestroy(&fix.lexer);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  struct MsAst* fstring = fix.root->as.block.items[0]->as.decl.values.items[0];
+  struct MsAst* part = fstring->as.fstring.parts.items[0];
+  part->as.fstringExpr.fmt = "{width";
+  part->as.fstringExpr.fmtLen = 6;
+  fix.result = msCompilerCompile(&fix.compiler, fix.root, &fix.proto);
+  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
+  MS_ASSERT_TRUE(fix.proto == NULL);
+  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
+  if (msDiagListCount(&fix.diags) > 0) {
+    MS_ASSERT_EQ(321, (long long)msDiagListAt(&fix.diags, 0)->code);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, listComprehensionBytecode) {
   MsTestFixture fix;
   msTestCompile(&fix, "values := [x * x for x in xs]\n", MS_COMPILE_DEFAULT);
@@ -1815,6 +1875,9 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.FstringStaticBytecode", testcompilerfstringStaticBytecode},
   {"Compiler.FstringSingleTextSkipsJoin", testcompilerfstringSingleTextSkipsJoin},
   {"Compiler.FstringRejectsInvalidStaticSpec", testcompilerfstringRejectsInvalidStaticSpec},
+  {"Compiler.FstringNestedFormatBytecode", testcompilerfstringNestedFormatBytecode},
+  {"Compiler.FstringNestedExpressionDiagnostic", testcompilerfstringNestedExpressionDiagnostic},
+  {"Compiler.FstringRejectsUnpairedNestedSlice", testcompilerfstringRejectsUnpairedNestedSlice},
   {"Compiler.ListComprehensionBytecode", testcompilerlistComprehensionBytecode},
   {"Compiler.ListComprehensionFilterBytecode", testcompilerlistComprehensionFilterBytecode},
   {"Compiler.CascadingComprehensionBytecode", testcompilercascadingComprehensionBytecode},

@@ -20,7 +20,6 @@
 #include "vm/ms_proto.h"
 #include "vm/ms_state_internal.h"
 
-#define MS_COMPILER_MAX_NODE_DEPTH 512
 #define MS_COMPILER_LOOP_INIT_CAP 8
 
 struct MsGlobalDecl {

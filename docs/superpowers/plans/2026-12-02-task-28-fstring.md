@@ -271,11 +271,11 @@ git commit -m "✨ feat(compiler): compile static f-strings"
 - Modify: `src/compiler/ms_fstring.c`
 - Test: `tests/c/test_compiler.c`, `tests/ms/fstring/nested.ms`, `errors_*.ms`
 
-- [ ] **Step 1: Add failing nested compiler tests**
+- [x] **Step 1: Add failing nested compiler tests**
 
 Compile `values := f"{value:{width}d}"` and assert nested expression bytecode is emitted into the same proto before two `FORMAT_VALUE` operations and the inner/outer joins. Add E321 unmatched-brace and E322 invalid-expression cases; assert diagnostic line/column points into the original source rather than a synthetic buffer.
 
-- [ ] **Step 2: Run nested tests red**
+- [x] **Step 2: Run nested tests red**
 
 ```bash
 cmake --build build
@@ -285,7 +285,7 @@ python run_tests.py --mslang build/mslang.exe --filter "fstring/nested.ms"
 
 Expected: dynamic specs are rejected or produce incorrect bytecode before nested expansion is implemented.
 
-- [ ] **Step 3: Implement recursive format-slice emission**
+- [x] **Step 3: Implement recursive format-slice emission**
 
 Write a scanner that tracks brace depth, recognizes doubled braces, emits literal pieces as constants, and records single-field slices. Split each field at its first depth-zero colon. Parse the expression by initializing a child lexer/arena/parser over the slice, setting the child lexer starting line/column, calling `msParserParse`, and requiring:
 
@@ -297,7 +297,7 @@ root != NULL && root->kind == MS_AST_SOURCE_FILE
 
 Compile `root->as.block.items[0]->as.exprStmt.expr` into the current compiler, recursively emit any child spec, and destroy the child arena/lexer after use. Emit nil for a missing child spec and `FORMAT_VALUE` for the nested field. Join the resolved spec with `BUILD_STRING`, then let the outer interpolation emit its own `FORMAT_VALUE`. Report E321/E322 and preserve OOM as the sticky result.
 
-- [ ] **Step 4: Run all f-string tests and full Debug regression**
+- [x] **Step 4: Run all f-string tests and full Debug regression**
 
 ```bash
 cmake --build build
@@ -308,7 +308,7 @@ python run_tests.py --mslang build/mslang.exe
 
 Expected: all f-string fixtures, all CTests, and the complete script suite pass.
 
-- [ ] **Step 5: Commit nested support**
+- [x] **Step 5: Commit nested support**
 
 ```bash
 git add src/compiler/ms_fstring.c tests/c/test_compiler.c tests/ms/fstring

@@ -1085,6 +1085,26 @@ MS_TEST(Lexer, FstringNestedFormat) {
       {MS_TOKEN_SEMICOLON, ""},
   };
   msTestExpectSequence("f\"{n:=8d}\"", equalsAlign, MS_ARRAY_LEN(equalsAlign));
+  static const struct MsTestTokenExpect literalOpen[] = {
+      {MS_TOKEN_FSTRING_START, "f\""},
+      {MS_TOKEN_LEFT_BRACE, "{"},
+      {MS_TOKEN_IDENTIFIER, "n"},
+      {MS_TOKEN_FSTRING_FORMAT, "{{>5"},
+      {MS_TOKEN_RIGHT_BRACE, "}"},
+      {MS_TOKEN_FSTRING_END, "\""},
+      {MS_TOKEN_SEMICOLON, ""},
+  };
+  msTestExpectSequence("f\"{n:{{>5}\"", literalOpen, MS_ARRAY_LEN(literalOpen));
+  static const struct MsTestTokenExpect literalClose[] = {
+      {MS_TOKEN_FSTRING_START, "f\""},
+      {MS_TOKEN_LEFT_BRACE, "{"},
+      {MS_TOKEN_IDENTIFIER, "n"},
+      {MS_TOKEN_FSTRING_FORMAT, "}}>5"},
+      {MS_TOKEN_RIGHT_BRACE, "}"},
+      {MS_TOKEN_FSTRING_END, "\""},
+      {MS_TOKEN_SEMICOLON, ""},
+  };
+  msTestExpectSequence("f\"{n:}}>5}\"", literalClose, MS_ARRAY_LEN(literalClose));
 }
 
 MS_TEST(Lexer, FstringNestedFstring) {
