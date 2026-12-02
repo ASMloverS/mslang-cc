@@ -21,6 +21,8 @@ struct MsFormatSpec {
 };
 
 void msFormatSpecInit(struct MsFormatSpec* spec);
+MsResult msFormatParsePySpec(const char* spec, size_t specLen,
+    struct MsFormatSpec* out, size_t* errAt);
 MsResult msFormatValue(MsState* L, MsObject* value, const struct MsFormatSpec* spec, struct MsStrBuf* out);
 MsResult msFormatGo(MsState* L, const char* fmt, size_t fmtLen,
     int64_t argc, MsObject** args, struct MsStrBuf* out);

@@ -84,7 +84,7 @@ git commit -m "✅ test(fstring): add task 28 acceptance fixtures"
 - Create: `tests/c/test_format.c`
 - Modify: `tests/c/test_opcode.c`, `src/object/ms_format.{c,h}`, `src/vm/ms_opcode.{c,h}`, `CMakeLists.txt`
 
-- [ ] **Step 1: Write failing parser and metadata tests**
+- [x] **Step 1: Write failing parser and metadata tests**
 
 Add `mslang_add_c_test(test_format)` and table-driven tests that call:
 
@@ -104,7 +104,7 @@ MS_ASSERT_EQ('f', spec.type);
 
 Also cover empty input, align without fill, every sign/type, zero width, string precision, invalid trailing bytes, missing precision, overflow, rejected grouping/types, and invalid UTF-8. In `test_opcode.c`, require `MS_OP_COUNT == 79`, include both new opcodes in the v0.2 exclusion list, update 16 exclusions and 63 v0.1 opcodes, and assert both names and `MS_OPFMT_ABC`.
 
-- [ ] **Step 2: Run focused tests red**
+- [x] **Step 2: Run focused tests red**
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -113,7 +113,7 @@ cmake --build build
 
 Expected: compilation fails because `msFormatParsePySpec`, `MS_OP_FORMAT_VALUE`, and `MS_OP_BUILD_STRING` are absent.
 
-- [ ] **Step 3: Implement the pure parser and append metadata**
+- [x] **Step 3: Implement the pure parser and append metadata**
 
 Declare the self-contained API:
 
@@ -137,7 +137,7 @@ Add matching `opInfoTable` entries:
 [MS_OP_BUILD_STRING] = { "MS_OP_BUILD_STRING", MS_OPFMT_ABC },
 ```
 
-- [ ] **Step 4: Run focused and fmt regression tests**
+- [x] **Step 4: Run focused and fmt regression tests**
 
 ```bash
 cmake --build build
@@ -148,7 +148,7 @@ python run_tests.py --mslang build/mslang.exe --filter "stdlib/strings/*.ms"
 
 Expected: all focused tests and existing fmt/strings scripts pass.
 
-- [ ] **Step 5: Commit parser and opcode support**
+- [x] **Step 5: Commit parser and opcode support**
 
 ```bash
 git add CMakeLists.txt src/object/ms_format.c src/object/ms_format.h src/vm/ms_opcode.c src/vm/ms_opcode.h tests/c/test_format.c tests/c/test_opcode.c
