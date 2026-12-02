@@ -35,7 +35,7 @@ Run commands from the worktree root unless a header probe explicitly requires `b
 - Create: `tests/ms/fstring/*.ms`, required `.exit` and `.err` companions
 - Modify: this plan
 
-- [ ] **Step 1: Add basic, escape, format, nested, and parity scripts**
+- [x] **Step 1: Add basic, escape, format, nested, and parity scripts**
 
 Create `basic.ms`, `escape.ms`, `format.ms`, `nested.ms`, and `parity.ms`. Every positive script ends with a distinctive `print("<name> ok")`. Include these exact assertions plus every case listed in `docs/tasks/28-fstring.md`:
 
@@ -59,11 +59,11 @@ assert(f"{3.14159:.2f}" == fmt.sprintf("%.2f", 3.14159))
 
 Add the full type-to-default-str matrix, arbitrary expression forms, Unicode precision/width, nested f-strings, nested fields with their own specs, local shadowing, literal-brace fill, and instance `__str__`/fallback `__repr__` cases.
 
-- [ ] **Step 2: Add static, runtime, and nested-syntax negative scripts**
+- [x] **Step 2: Add static, runtime, and nested-syntax negative scripts**
 
 Split first-failure cases into separate `errors_spec_*.ms` and `errors_nest_*.ms` files. Give each exiting script a `.exit` containing `1`; add `.err` companions where the suite should pin E320, E321, E322, or ValueError text. Add a non-exiting `errors_caught.ms` that catches ValueError and checks its message. Cover `zz`, `.`, width overflow, `,`/`_`/`n`/`c`, wrong type/verb pairs, non-numeric `=`, invalid dynamic specs, unmatched braces, and invalid nested expressions.
 
-- [ ] **Step 3: Run new scripts and verify red behavior**
+- [x] **Step 3: Run new scripts and verify red behavior**
 
 ```bash
 python run_tests.py --mslang build/mslang.exe --filter "fstring/*.ms"
@@ -71,7 +71,7 @@ python run_tests.py --mslang build/mslang.exe --filter "fstring/*.ms"
 
 Expected: every positive script fails at compilation because `MS_AST_FSTRING` is not implemented; each negative case must fail for the documented reason once support exists, not be weakened to match an incidental parser error.
 
-- [ ] **Step 4: Commit acceptance fixtures and plan**
+- [x] **Step 4: Commit acceptance fixtures and plan**
 
 ```bash
 git add docs/superpowers/plans/2026-12-02-task-28-fstring.md docs/superpowers/specs/2026-12-02-task-28-fstring-design.md tests/ms/fstring
