@@ -20,6 +20,8 @@
 
 **Review:** Independent complete-diff review found scanner, empty-join, zero-count stack, diagnostic-location, and Python zero-padding issues. Each received a red regression and a fix in `7f95924`; the follow-up quote-fill boundary was fixed in `d54932e`. Final re-review reported no remaining Critical or Important issues and marked the result ready to merge.
 
+**Merge:** Merge commit `73b36d2` is on `main`; merged `main` passes 21/21 Debug CTests and 369/369 scripts. The task worktree and development branch were deleted.
+
 ---
 
 ## File map
@@ -367,6 +369,6 @@ git add docs src tests CMakeLists.txt
 git commit -m "📝 docs(fstring): complete task 28"
 ```
 
-- [ ] **Step 5: Merge and clean up**
+- [x] **Step 5: Merge and clean up**
 
 Confirm the main worktree is clean, merge with a non-fast-forward commit using `🔧 chore(fstring): merge task 28`, run merged-main Debug CTests and all scripts, record the merge if needed, then remove `.worktrees/task-28-fstring` and delete `task-28-fstring`. Do not push to a remote.
