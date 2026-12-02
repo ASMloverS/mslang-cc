@@ -128,7 +128,7 @@ MsResult msFstringCompile(struct MsCompiler* c, const struct MsAst* node);
 1. **TEXT 段**：`msLexerUnescapeFstringText` 解码（转义展开 + `{{`/`}}` 还原为 `{`/`}`）→ `msProtoAddConst` 入常量池 → `MS_OP_LOAD_CONST`。解码在编译期完成，运行时不重复付出；空文本段（`f"{x}"` 首尾的零长 TEXT）不发射。
 2. **EXPR 段**：`msCompilerCompileExpr` 编译插值表达式（值留在栈上）；随后发射规格：
    - `hasFmt == false`：`MS_OP_LOAD_NIL` 作为规格；
-   - 静态格式说明（无 `{`）：原文切片直接经 `msStringNew` 入常量池（常量对象归 GC 托管，无需额外 NUL 临时拷贝），`MS_OP_LOAD_CONST`；**同时**以 `msFormatParsePySpec` 做编译期校验，失败报 E320（诊断位置 = 节点行列 + `errAt` 列偏移）；
+   - 静态格式说明（无 `{`）：原文切片直接经 `msStringNew` 入常量池（常量对象归 GC 托管，无需额外 NUL 临时拷贝），`MS_OP_LOAD_CONST`；**同时**以 `msFormatParsePySpec` 做编译期校验，失败报 E320（诊断位置 = 格式 token 行列 + `errAt` 字节列偏移）；
    - 含嵌套字段的说明：按 §5 展开为一段「规格字符串求值」代码，结果串留在栈上。
    - 随后发射 `MS_OP_FORMAT_VALUE`：弹规格（栈顶）与值，压入格式化后的 str。
 3. **拼接**：parts 产物全部在栈上后发射 `MS_OP_BUILD_STRING Bx`（`Bx` = 实际发射的段数）；窥孔优化：恰好一段时不发射 `BUILD_STRING`（`f""`、`f"纯文本"` 退化为单条 `LOAD_CONST`）。
@@ -157,7 +157,7 @@ BUILD_STRING 5
 任务 04 把格式说明存为原文切片（如 `{w}d`、`.{p}f`），其中的 `{...}` 是**嵌套替换字段**：说明的一部分要在运行期先求值。编译期处理（`ms_fstring.c` 内 `static` 函数）：
 
 1. **切分**：单遍扫描原文，`{{`/`}}` 归为字面文本（还原为单个 `{`/`}`）；单个 `{` 开始一个嵌套字段，按大括号配对深度收集到匹配的 `}`；配不到对的 `{`/`}` 报 E321。正常源码中的未配对左括号会先由既有 lexer 报 E110，编译器 E321 用于防御直接构造的异常 AST。
-2. **嵌套字段 = 表达式 + 可选子说明**：对字段文本按**顶层**（配对深度 0）首个 `:` 切开；前半是表达式原文，后半是子说明，子说明递归套用本流程（Python 允许 `f"{a:{b:>{w}}"` 式的层层嵌套，递归天然支持）。无 `:` 时无子说明。
+2. **嵌套字段 = 表达式 + 可选子说明**：扫描跳过带转义的双引号字符串与反引号原始字符串，并按 `()`/`[]`/`{}` 配对深度找到顶层首个 `:`；前半是表达式原文，后半是子说明，子说明递归套用本流程（Python 允许 `f"{a:{b:>{w}}"` 式的层层嵌套，递归天然支持）。无 `:` 时无子说明。
 3. **表达式编译**：为表达式原文切片起一个子 `MsLexer` + 子 `MsParser`（复用任务 03/04 管线，共享同一诊断收集器，行列以切片基址加偏移回填），解析**单条表达式**——约定子解析接受表达式后跟一个可选的自动分号再 EOF（子 lexer 的分号自动插入会对行尾补 `;`，属预期）；产出 AST 后直接经 `msCompilerCompileExpr` 编译进**当前** proto（作用域就是 f-string 所在的作用域，嵌套字段里可自由引用局部变量）。表达式解析失败报 E322（子诊断已由共享收集器记录，本条只做定位汇总）。随后若无子说明发 `LOAD_NIL`，否则递归展开子说明，再发 `FORMAT_VALUE` 得到该字段的文本。
 4. **拼装**：字面段（常量）与嵌套字段结果交替发射，最后 `BUILD_STRING` 拼成**已解析规格串**（保证不含 `{`/`}`），留在栈上交给外层 `FORMAT_VALUE`。已解析规格串的运行时合法性由 `FORMAT_VALUE` 内的 `msFormatParsePySpec` 兜底，失败抛 ValueError（见「规范歧义的处理」第 4 条）。
 
@@ -255,7 +255,7 @@ BUILD_STRING 5
 
 ## 实现验证记录
 
-- Windows MSVC static Debug、static Release、shared Debug 均完成构建；三种配置均为 CTest 21/21、`python run_tests.py` 368/368 通过。Debug 使用 `/RTC1`。
-- `tests/ms/fstring/` 共 21 个脚本，覆盖 basic、escape、format、nested、objects、parity、GC 压力及全部静态/运行时负例。C 回归另覆盖 Python spec 纯解析、opcode 元数据、编译栈深、VM 下溢与 OOM。
-- 完整差异检查覆盖 GC 根、失败路径栈恢复、长度溢出、诊断位置和 fmt 向后兼容。评审期新增括号内 lambda 动态字段回归，修正了子说明分隔冒号的括号深度判断。
+- Windows MSVC static Debug、static Release、shared Debug 均完成构建；三种配置均为 CTest 21/21、`python run_tests.py` 369/369 通过。Debug 使用 `/RTC1`。
+- `tests/ms/fstring/` 共 22 个脚本，覆盖 basic、escape、format、nested、objects、parity、GC 压力及全部静态/运行时负例。C 回归另覆盖 Python spec 纯解析、opcode 元数据、编译栈深、VM 下溢与 OOM。
+- 完整差异检查覆盖 GC 根、失败路径栈恢复、长度溢出、诊断位置和 fmt 向后兼容。独立评审后补充括号/字符串扫描、多个空段、零段栈上限、多字节 E320 坐标和非数值零填充回归，并修复对应问题。
 - 5 个变更头文件通过 MSVC `/W4 /WX` 独立包含探针；`python tools/check_build_artifacts.py .`、`git diff --check` 和源码/脚本行宽检查通过。Linux、macOS 与 ASAN 未在当前环境验证，因此跨平台验收项保持未勾选。

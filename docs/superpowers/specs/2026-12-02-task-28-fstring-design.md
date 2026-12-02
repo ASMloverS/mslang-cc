@@ -26,7 +26,7 @@ parser 只公开整源解析入口，因此嵌套字段表达式复用该入口�
 
 `msFormatParsePySpec` 单遍解析 `[ [ fill ] align ] [ sign ] [ "#" ] [ "0" ] [ width ] [ "." precision ] [ type ]`，不分配内存、不访问 `MsState`。fill 必须是一个合法 UTF-8 码点且后随 align；width/precision 只收十进制数字并限制到 `INT32_MAX`。空说明产生全默认值；多余字符、缺失精度数字、非法 UTF-8 fill、`,`、`_`、`n`、`c` 均通过 `errAt` 报告准确字节偏移。
 
-无类型和 `s` 走既有 `str()` 表示协议；数值动词沿用现有 int/bool/float 矩阵。静态说明在编译期完整校验并报告 E320；动态说明由 VM 在运行时解析，失败转换为 ValueError。实例不新增格式化委托，仍经 `__str__`、缺省 `__repr__` 的既有路径。
+无类型和 `s` 走既有 `str()` 表示协议；数值动词沿用现有 int/bool/float 矩阵。Python 的 `FORMAT_VALUE` 入口对非数值 `zeroPad` 抛 ValueError；Go 的 fmt 前端保留既有 `%08s` 兼容行为，共享引擎不变。静态说明在编译期完整校验并报告 E320；动态说明由 VM 在运行时解析，失败转换为 ValueError。实例不新增格式化委托，仍经 `__str__`、缺省 `__repr__` 的既有路径。
 
 ## f-string 编译与栈不变量
 
