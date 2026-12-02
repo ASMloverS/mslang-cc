@@ -20,6 +20,8 @@
 
 **Review:** Complete-diff review added module-global redeclaration coverage, GC pressure, inherited protocols, multi-return and return-replacement paths, nested exit replacement, and zero/two-argument exit arity checks. The exception-path fixture also drove active-exception lookup across call frames so `__exit__` replacement receives the correct implicit context.
 
+**Merge:** Merge commit `faf8069` is on `main`; merged `main` passes 21/21 Debug CTests and 380/380 scripts. The task worktree and development branch were deleted.
+
 ---
 
 ## File map
@@ -380,6 +382,6 @@ git add docs src tests
 git commit -m "📝 docs(with): complete task 29"
 ```
 
-- [ ] **Step 5: Merge and clean up**
+- [x] **Step 5: Merge and clean up**
 
 Confirm the main worktree is clean, merge with a non-fast-forward commit using `🔧 chore(with): merge task 29`, run merged-main Debug CTests and all scripts, record the merge if needed, then remove `.worktrees/task-29-with-statement` and delete `task-29-with-statement`. Do not push to a remote.
