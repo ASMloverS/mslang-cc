@@ -2152,7 +2152,7 @@ static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node)
       continue;
     }
     if (target->kind != MS_AST_ATTR) {
-      msCompilerReport(c, target, 307, "only attribute and index deletion are implemented");
+      msCompilerReport(c, target, 307, "only attribute, index and slice deletion are implemented");
       continue;
     }
     msCompilerCompileExpr(c, target->as.attr.target);

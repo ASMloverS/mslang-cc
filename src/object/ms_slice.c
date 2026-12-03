@@ -173,7 +173,7 @@ MsResult msListSetSlice(MsState* L, struct MsList* list, const struct MsSliceRan
     if (items->len != range->length) {
       msRaiseValueError(L, "attempt to assign sequence of size %lld to extended slice of size %lld",
           (long long)items->len, (long long)range->length);
-      result = MS_ERROR_RUNTIME;
+      result = msStateErrorResult(L);
     } else {
       int64_t index = range->start;
       for (int64_t i = 0; i < items->len; ++i) {
