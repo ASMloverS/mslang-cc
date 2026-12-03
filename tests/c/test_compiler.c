@@ -1386,6 +1386,45 @@ MS_TEST(compiler, indexReadAndWriteShapes) {
   msTestFixtureDestroy(&fix);
 }
 
+MS_TEST(compiler, sliceReadWriteAndDeleteShapes) {
+  MsTestFixture fix;
+  msTestCompile(&fix, "xs[1::2];", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode readExpected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_CONST, MS_OP_LOAD_NIL, MS_OP_LOAD_CONST,
+    MS_OP_SLICE, MS_OP_STORE_LOCAL, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, readExpected, MS_ARRAY_LEN(readExpected));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "xs[:] = ys;", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode writeExpected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_GLOBAL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL,
+    MS_OP_LOAD_NIL, MS_OP_SET_SLICE, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, writeExpected, MS_ARRAY_LEN(writeExpected));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(5, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+
+  msTestCompile(&fix, "del xs[::-1];", MS_COMPILE_DEFAULT);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  static const MsOpCode deleteExpected[] = {
+    MS_OP_LOAD_GLOBAL, MS_OP_LOAD_NIL, MS_OP_LOAD_NIL, MS_OP_LOAD_CONST,
+    MS_OP_DEL_SLICE, MS_OP_LOAD_NIL, MS_OP_RETURN
+  };
+  msTestAssertOps(fix.proto, deleteExpected, MS_ARRAY_LEN(deleteExpected));
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
+  msTestFixtureDestroy(&fix);
+}
+
 MS_TEST(compiler, indexedAugAssignReusesHiddenLocals) {
   enum { statementCount = 90 };
   char source[statementCount * 14 + 1];
@@ -1406,21 +1445,7 @@ MS_TEST(compiler, indexedAugAssignReusesHiddenLocals) {
 
 MS_TEST(compiler, unsupportedAugAssignTargetDiagnostic) {
   MsTestFixture fix;
-  memset(&fix, 0, sizeof(fix));
-  msMemResetStats();
-  msGcInit(&fix.state.gc);
-  MS_ASSERT_EQ(MS_OK, msHeapInit(&fix.state, &fix.state.heap));
-  MS_ASSERT_EQ(MS_OK, msDiagListInit(&fix.diags, "test.ms"));
-  msAstArenaInit(&fix.arena);
-  const char* source = "xs[0] += 1;";
-  msLexerInit(&fix.lexer, source, strlen(source), "test.ms", &fix.diags);
-  msParserInit(&fix.parser, &fix.lexer, &fix.arena, &fix.diags);
-  msCompilerInit(&fix.compiler, &fix.state.heap, &fix.diags, "test.ms", MS_COMPILE_DEFAULT);
-  fix.result = msParserParse(&fix.parser, &fix.root);
-  msLexerDestroy(&fix.lexer);
-  MS_ASSERT_EQ(MS_OK, fix.result);
-  fix.root->as.block.items[0]->as.augAssign.target->kind = MS_AST_SLICE;
-  fix.result = msCompilerCompile(&fix.compiler, fix.root, &fix.proto);
+  msTestCompile(&fix, "xs[:] += ys;", MS_COMPILE_DEFAULT);
   MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
   MS_ASSERT_TRUE(fix.proto == NULL);
   MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
@@ -2014,6 +2039,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.ReplPrintsOnlyLastExpression", testcompilerreplPrintsOnlyLastExpression},
   {"Compiler.AssignmentUsesResolvedStore", testcompilerassignmentUsesResolvedStore},
   {"Compiler.IndexReadAndWriteShapes", testcompilerindexReadAndWriteShapes},
+  {"Compiler.SliceReadWriteAndDeleteShapes", testcompilersliceReadWriteAndDeleteShapes},
   {"Compiler.IndexedAugAssignReusesHiddenLocals", testcompilerindexedAugAssignReusesHiddenLocals},
   {"Compiler.UnsupportedAugAssignTargetDiagnostic", testcompilerunsupportedAugAssignTargetDiagnostic},
   {"Compiler.LineTableFollowsStatements", testcompilerlineTableFollowsStatements},

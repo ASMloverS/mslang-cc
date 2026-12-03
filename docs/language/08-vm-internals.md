@@ -60,7 +60,7 @@ struct MsProto {
 | 算术 | `MS_OP_ADD` `MS_OP_SUB` `MS_OP_MUL` `MS_OP_DIV` `MS_OP_FLOORDIV` `MS_OP_MOD` `MS_OP_POW` `MS_OP_NEG` `MS_OP_NOT` `MS_OP_BITAND/OR/XOR/SHL/SHR/INVERT` |
 | 比较 | `MS_OP_EQ` `MS_OP_NE` `MS_OP_LT` `MS_OP_LE` `MS_OP_GT` `MS_OP_GE` `MS_OP_IS` `MS_OP_IN` `MS_OP_CMP_CHAIN` |
 | 跳转 | `MS_OP_JUMP` `MS_OP_JUMP_IF_FALSE` `MS_OP_JUMP_IF_TRUE` `MS_OP_JUMP_IF_NIL` |
-| 容器 | `MS_OP_BUILD_LIST` `MS_OP_BUILD_TUPLE` `MS_OP_BUILD_DICT` `MS_OP_BUILD_SET` `MS_OP_INDEX` `MS_OP_SET_INDEX` `MS_OP_DEL_INDEX` `MS_OP_SLICE` `MS_OP_APPEND` |
+| 容器 | `MS_OP_BUILD_LIST` `MS_OP_BUILD_TUPLE` `MS_OP_BUILD_DICT` `MS_OP_BUILD_SET` `MS_OP_INDEX` `MS_OP_SET_INDEX` `MS_OP_DEL_INDEX` `MS_OP_SLICE` `MS_OP_SET_SLICE` `MS_OP_DEL_SLICE` `MS_OP_APPEND` |
 | 调用 | `MS_OP_CALL` `MS_OP_CALL_KW` `MS_OP_TAIL_CALL` `MS_OP_RETURN` `MS_OP_LOAD_METHOD` `MS_OP_CALL_METHOD` |
 | 函数/类 | `MS_OP_MAKE_FUNCTION` `MS_OP_MAKE_CLASS` `MS_OP_MAKE_LAMBDA` |
 | 属性 | `MS_OP_GET_ATTR` `MS_OP_SET_ATTR` `MS_OP_DEL_ATTR` |
@@ -69,7 +69,7 @@ struct MsProto {
 | 并发 | `MS_OP_SPAWN`（async 调用） `MS_OP_AWAIT` `MS_OP_CHAN_NEW` `MS_OP_CHAN_SEND` `MS_OP_CHAN_RECV` `MS_OP_CHAN_TRY_RECV` `MS_OP_SELECT_BEGIN/ADD_RECV/ADD_SEND/EXEC` |
 | 其他 | `MS_OP_PRINT_EXPR`（REPL 用） `MS_OP_NOP` |
 
-目标指令数控制在 80 条以内。分派方式：首版 `switch` 分派；`computed goto`（GCC/Clang 扩展）作为非 MSVC 平台的编译期可选优化，经 CMake 构建选项选择分派实现源文件，不在 VM 代码中散布 `#ifdef`（见 [10-c-style.md](10-c-style.md) §9）。
+指令编码硬上限为 8 位 opcode 的 256 条；任务 30 后当前全集为 82 条，不再使用 80 条软预算。分派方式：首版 `switch` 分派；`computed goto`（GCC/Clang 扩展）作为非 MSVC 平台的编译期可选优化，经 CMake 构建选项选择分派实现源文件，不在 VM 代码中散布 `#ifdef`（见 [10-c-style.md](10-c-style.md) §9）。
 
 ## 3. 对象模型
 

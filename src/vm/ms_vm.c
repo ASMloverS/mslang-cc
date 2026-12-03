@@ -17,6 +17,7 @@
 #include "object/ms_list.h"
 #include "object/ms_module.h"
 #include "object/ms_operator.h"
+#include "object/ms_slice.h"
 #include "object/ms_str_op.h"
 #include "object/ms_string.h"
 #include "module/ms_module.h"
@@ -1344,16 +1345,7 @@ static struct MsObject* msVmStringGet(MsState* L, struct MsString* string, int64
     msRaiseRuntimeError(L, "IndexError: string index out of range");
     return NULL;
   }
-  size_t offset = 0;
-  for (int64_t i = 0; i < normalized; ++i) {
-    uint32_t rune = 0;
-    int consumed = msUtf8DecodeRune(msStringData(string) + offset, msStringByteLen(string) - offset, &rune);
-    if (consumed <= 0) {
-      msRaiseRuntimeError(L, "invalid UTF-8 in string index");
-      return NULL;
-    }
-    offset += (size_t)consumed;
-  }
+  size_t offset = msUtf8RuneToByteIndex(msStringData(string), msStringByteLen(string), (size_t)normalized);
   uint32_t rune = 0;
   int consumed = msUtf8DecodeRune(msStringData(string) + offset, msStringByteLen(string) - offset, &rune);
   if (consumed <= 0) {
@@ -2108,6 +2100,79 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
         }
         co->stackTop = base;
         co->stack[co->stackTop++] = container;
+        break;
+      }
+      case MS_OP_SLICE:
+      case MS_OP_SET_SLICE:
+      case MS_OP_DEL_SLICE: {
+        MsOpCode op = msOpDecodeOp(instr);
+        int evaluationBase = frame->baseIndex + frame->proto->localCount;
+        int required = op == MS_OP_SET_SLICE ? 5 : 4;
+        if (co->stackTop - evaluationBase < required) {
+          result = msVmErrorAt(L, frame, "evaluation stack underflow");
+          break;
+        }
+        int base = co->stackTop - required;
+        if (op != MS_OP_SLICE) {
+          int targetOffset = op == MS_OP_SET_SLICE ? 1 : 0;
+          struct MsObject* target = co->stack[base + targetOffset];
+          if (msObjectTag(target) != MS_TYPE_LIST) {
+            msRaiseTypeError(L, "not subscriptable with slice");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsList* list = (struct MsList*)target;
+          int componentBase = base + targetOffset + 1;
+          struct MsSliceRange range;
+          bool unpacked = msSliceUnpack(L, list->len, co->stack[componentBase],
+              co->stack[componentBase + 1], co->stack[componentBase + 2], &range);
+          frame = &co->frames[co->frameCount - 1];
+          if (!unpacked) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          result = op == MS_OP_SET_SLICE
+              ? msListSetSlice(L, list, &range, co->stack[base])
+              : msListDelSlice(L, list, &range);
+          frame = &co->frames[co->frameCount - 1];
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stackTop = base;
+          break;
+        }
+        struct MsObject* target = co->stack[base];
+        MsObjTag tag = msObjectTag(target);
+        int64_t length = 0;
+        if (tag == MS_TYPE_LIST) {
+          length = msListLen((struct MsList*)target);
+        } else if (tag == MS_TYPE_STRING) {
+          struct MsString* string = (struct MsString*)target;
+          length = (int64_t)msUtf8RuneCount(msStringData(string), msStringByteLen(string));
+        } else {
+          msRaiseTypeError(L, "not subscriptable with slice");
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        struct MsSliceRange range;
+        bool unpacked = msSliceUnpack(L, length, co->stack[base + 1], co->stack[base + 2],
+            co->stack[base + 3], &range);
+        frame = &co->frames[co->frameCount - 1];
+        if (!unpacked) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        struct MsObject* value = tag == MS_TYPE_LIST
+            ? msListSlice(L, (struct MsList*)target, &range)
+            : msStrSlice(L, (struct MsString*)target, &range);
+        frame = &co->frames[co->frameCount - 1];
+        if (value == NULL) {
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
+        co->stackTop = base;
+        co->stack[co->stackTop++] = value;
         break;
       }
       case MS_OP_INDEX:

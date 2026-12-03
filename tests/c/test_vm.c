@@ -15,6 +15,7 @@
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_operator.h"
+#include "object/ms_slice.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_opcode.h"
@@ -3088,6 +3089,104 @@ static void msVmAssertStringResult(struct MsVmFixture* fixture, const char* expe
   MS_ASSERT_TRUE(strcmp(msStringData(text), expected) == 0);
 }
 
+MS_TEST(vm, sliceMutationErrorsPreserveOom) {
+  bool sawOom = false;
+  bool sawMismatch = false;
+  for (int64_t failAfter = 0; failAfter < 12; ++failAfter) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    struct MsList* target = (struct MsList*)msNewList(fixture.L, 4);
+    struct MsList* source = (struct MsList*)msNewList(fixture.L, 1);
+    MS_ASSERT_TRUE(target != NULL && source != NULL);
+    for (int i = 0; i < 4; ++i) {
+      MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, target, msVmFixtureTestInt(&fixture, i)));
+    }
+    MS_ASSERT_EQ(MS_OK, msListAppendValue(fixture.L, source, msVmFixtureTestInt(&fixture, 9)));
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(fixture.L, (struct MsObject*)target));
+    MS_ASSERT_EQ(MS_OK, msVmRootPush(fixture.L, (struct MsObject*)source));
+    struct MsSliceRange range = {.start = 0, .stop = 4, .step = 2, .length = 2};
+    msMemSetFailAfter(failAfter);
+    MsResult result = msListSetSlice(fixture.L, target, &range, (struct MsObject*)source);
+    msMemSetFailAfter(-1);
+    MS_ASSERT_EQ(msStateErrorResult(fixture.L), result);
+    if (result == MS_ERROR_OOM) {
+      sawOom = true;
+    } else {
+      MS_ASSERT_EQ(MS_ERROR_RUNTIME, result);
+      const char* message = msStateErrorMessage(fixture.L);
+      MS_ASSERT_TRUE(message != NULL);
+      if (message != NULL) {
+        MS_ASSERT_TRUE(strstr(message, "extended slice of size 2") != NULL);
+      }
+      sawMismatch = true;
+    }
+    msVmRootPop(fixture.L);
+    msVmRootPop(fixture.L);
+    msVmFixtureDestroy(&fixture);
+  }
+  MS_ASSERT_TRUE(sawOom);
+  MS_ASSERT_TRUE(sawMismatch);
+}
+
+MS_TEST(vm, sliceReadsListAndString) {
+  struct MsVmFixture fixture;
+  msVmFixtureInit(&fixture);
+  for (int i = 0; i < 4; ++i) {
+    MS_ASSERT_EQ(i, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, i)));
+    MS_ASSERT_EQ(i, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, (uint16_t)i));
+  }
+  MS_ASSERT_EQ(4, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, -1)));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_BUILD_LIST, 4, 0));
+  MS_ASSERT_EQ(5, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(6, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(7, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 4));
+  MS_ASSERT_EQ(8, msProtoEmitABC(&fixture.builder, MS_OP_SLICE, 0, 0));
+  MS_ASSERT_EQ(9, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_EQ(MS_TYPE_LIST, msObjectTag(fixture.result));
+  struct MsList* list = (struct MsList*)fixture.result;
+  MS_ASSERT_EQ(4, msListLen(list));
+  if (msListLen(list) == 4) {
+    for (int i = 0; i < 4; ++i) {
+      MS_ASSERT_EQ(3 - i, msIntWordValue(list->items[i]));
+    }
+  }
+  msVmFixtureDestroy(&fixture);
+
+  msVmFixtureInit(&fixture);
+  MS_ASSERT_EQ(0, msProtoAddConst(&fixture.builder,
+      (struct MsObject*)msStringFromCStr(&fixture.L->heap, "h\xc3\xa9llo")));
+  MS_ASSERT_EQ(1, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 1)));
+  MS_ASSERT_EQ(2, msProtoAddConst(&fixture.builder, msVmFixtureTestInt(&fixture, 3)));
+  MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 0));
+  MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 1));
+  MS_ASSERT_EQ(2, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_CONST, 0, 2));
+  MS_ASSERT_EQ(3, msProtoEmitABC(&fixture.builder, MS_OP_LOAD_NIL, 0, 0));
+  MS_ASSERT_EQ(4, msProtoEmitABC(&fixture.builder, MS_OP_SLICE, 0, 0));
+  MS_ASSERT_EQ(5, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+  msVmFixtureRun(&fixture);
+  msVmAssertStringResult(&fixture, "\xc3\xa9l");
+  msVmFixtureDestroy(&fixture);
+}
+
+MS_TEST(vm, sliceOpcodesRejectUnderflow) {
+  const MsOpCode ops[] = {MS_OP_SLICE, MS_OP_SET_SLICE, MS_OP_DEL_SLICE};
+  for (size_t i = 0; i < MS_ARRAY_LEN(ops); ++i) {
+    struct MsVmFixture fixture;
+    msVmFixtureInit(&fixture);
+    MS_ASSERT_EQ(0, msProtoEmitABC(&fixture.builder, ops[i], 0, 0));
+    MS_ASSERT_EQ(1, msProtoEmitABC(&fixture.builder, MS_OP_RETURN, 0, 0));
+    msVmFixtureRun(&fixture);
+    MS_ASSERT_EQ(MS_ERROR_RUNTIME, fixture.status);
+    MS_ASSERT_TRUE(fixture.result == NULL);
+    MS_ASSERT_TRUE(strstr(msStateErrorMessage(fixture.L), "evaluation stack underflow") != NULL);
+    MS_ASSERT_EQ(0, fixture.co.frameCount);
+    MS_ASSERT_EQ(0, fixture.co.stackTop);
+    msVmFixtureDestroy(&fixture);
+  }
+}
+
 MS_TEST(vm, formatValueDefaultsAndAppliesSpec) {
   static const char* specs[] = {NULL, "08d", "\xe4\xb8\xad>3"};
   static const char* expected[] = {"42", "00000042", "\xe4\xb8\xad" "42"};
@@ -4289,6 +4388,9 @@ static const MsTestCase msTestCases[] = {
   {"Vm.FormatAndBuildStringRecoverAfterUnderflow", testvmformatAndBuildStringRecoverAfterUnderflow},
   {"Vm.BuildStringAllocationFailureRestores", testvmbuildStringAllocationFailureRestores},
   {"Vm.IndexOperationsRejectInvalidOperandsAndRestore", testvmindexOperationsRejectInvalidOperandsAndRestore},
+  {"Vm.SliceMutationErrorsPreserveOom", testvmsliceMutationErrorsPreserveOom},
+  {"Vm.SliceReadsListAndString", testvmsliceReadsListAndString},
+  {"Vm.SliceOpcodesRejectUnderflow", testvmsliceOpcodesRejectUnderflow},
   {"Vm.BuildContainersRecoverAfterUnderflow", testvmbuildContainersRecoverAfterUnderflow},
   {"Vm.AppendExtendsList", testvmappendExtendsList},
   {"Vm.AppendUsesDepthTwoTarget", testvmappendUsesDepthTwoTarget},

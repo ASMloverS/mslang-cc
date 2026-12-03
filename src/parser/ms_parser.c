@@ -1037,14 +1037,15 @@ static void parserErrorAtNode(struct MsParser* p, const struct MsAst* node, uint
   parserErrorAt(p, &at, code, "%s", message);
 }
 
-// True for the assignment target forms: plain identifiers, subscripts, and
-// attribute accesses.
+// True for the assignment target forms: plain identifiers, subscripts, slices,
+// and attribute accesses.
 static bool astIsAssignableTarget(const struct MsAst* node) {
-  return node->kind == MS_AST_IDENT || node->kind == MS_AST_INDEX || node->kind == MS_AST_ATTR;
+  return node->kind == MS_AST_IDENT || node->kind == MS_AST_INDEX || node->kind == MS_AST_SLICE
+      || node->kind == MS_AST_ATTR;
 }
 
-// Validates an assignment/declaration target list (E205/E212): IDENT, INDEX
-// and ATTR are assignable; a '*' unpack target is legal only when allowUnpack
+// Validates an assignment/declaration target list (E205/E212): IDENT, INDEX,
+// SLICE and ATTR are assignable; a '*' unpack target is legal only when allowUnpack
 // (':=' declarations and for-in) and at most once per list.
 static void validateAssignTargets(struct MsParser* p, const struct MsAstList* targets, bool allowUnpack) {
   size_t starCount = 0;

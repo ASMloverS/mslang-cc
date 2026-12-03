@@ -777,6 +777,21 @@ MS_TEST(parser, assignTargetsAttrIndex) {
       "    MS_AST_INT \"2\"\n");
 }
 
+MS_TEST(parser, assignAndDeleteSliceTargets) {
+  msTestExpectDump("xs[1:] = ys\ndel xs[::-1]",
+      "MS_AST_SOURCE_FILE\n"
+      "  MS_AST_ASSIGN\n"
+      "    MS_AST_SLICE parts=start\n"
+      "      MS_AST_IDENT \"xs\"\n"
+      "      MS_AST_INT \"1\"\n"
+      "    MS_AST_IDENT \"ys\"\n"
+      "  MS_AST_DEL\n"
+      "    MS_AST_SLICE parts=step\n"
+      "      MS_AST_IDENT \"xs\"\n"
+      "      MS_AST_UNARY op=MS_TOKEN_MINUS\n"
+      "        MS_AST_INT \"1\"\n");
+}
+
 MS_TEST(parser, augAssignOps) {
   static const struct { const char* source; const char* op; } cases[] = {
     { "a += 1", "MS_TOKEN_PLUS_EQUAL" },
@@ -1498,6 +1513,7 @@ static const MsTestCase msTests[] = {
     {"parser.swapAssign", testparserswapAssign},
     {"parser.unpackDecl", testparserunpackDecl},
     {"parser.assignTargetsAttrIndex", testparserassignTargetsAttrIndex},
+    {"parser.assignAndDeleteSliceTargets", testparserassignAndDeleteSliceTargets},
     {"parser.augAssignOps", testparseraugAssignOps},
     {"parser.augAssignMultiTarget", testparseraugAssignMultiTarget},
     {"parser.badAssignTarget", testparserbadAssignTarget},

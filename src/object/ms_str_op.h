@@ -26,6 +26,7 @@ MsResult msStrBufPutRune(struct MsStrBuf* buf, uint32_t rune);
 int msUtf8DecodeRune(const char* p, size_t len, uint32_t* runeOut);
 int msUtf8EncodeRune(uint32_t rune, char* out);
 size_t msUtf8RuneCount(const char* s, size_t len);
+size_t msUtf8RuneToByteIndex(const char* s, size_t len, size_t runeIndex);
 size_t msUtf8ByteToRuneIndex(const char* s, size_t len, size_t byteOff);
 
 uint32_t msUnicodeToUpperRune(uint32_t rune);
