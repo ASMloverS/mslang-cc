@@ -20,6 +20,8 @@
 
 **Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 21/21 CTests and 389/389 scripts. Standalone `/W4 /WX` probes pass for the four changed internal headers. Artifact, UTF-8/LF, whitespace, and C/MS line-width checks pass. Linux, macOS, and ASAN remain unverified.
 
+**Merge:** Merge commit `116489c` is on `main`; merged `main` passes 21/21 Debug CTests and 389/389 scripts. The task worktree and development branch were deleted.
+
 ---
 
 ## File map
@@ -366,7 +368,7 @@ git add docs src tests CMakeLists.txt
 git commit -m "📝 docs(slicing): complete task 30"
 ```
 
-- [ ] **Step 5: Merge, verify main, and clean up**
+- [x] **Step 5: Merge, verify main, and clean up**
 
 Confirm the main worktree is clean and still at the expected base. From the main worktree:
 
