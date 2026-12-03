@@ -2,7 +2,7 @@
 
 | 阶段 | 状态 | 依赖任务 |
 |---|---|---|
-| v0.2 | ⬜ | [06 对象模型基础](06-object-model.md) |
+| v0.2 | ✅ | [06 对象模型基础](06-object-model.md) |
 
 ## 任务目标
 
@@ -15,7 +15,7 @@
 - 接入既有慢路径：任务 08 的 `msObjectBinaryOp`/`msObjectUnaryOp` 对 int×int 组合改调本任务接口（替换 v0.1 的溢出占位行为）；任务 07 编译器的整数字面量求值改经本任务解析入口；任务 10 的 `str(int)`/`hex`/`oct`/`bin`/`abs`/`pow`/`int(float)`/`int(str)` 走统一接口。
 - 落地 09-c-api §5 的公开 API `msNewIntFromString`（任务 18 已明确推迟至本任务），供嵌入方与任务 35（strconv）使用。
 
-完成后脚本可透明使用任意精度：`2 ** 100`、`50` 的阶乘、百位级十进制字面量、大整数的位运算与哈希（作 dict 键）均按值语义工作。本任务只交付设计文档；实现与测试代码随实现任务编写。
+完成后脚本可透明使用任意精度：`2 ** 100`、`50` 的阶乘、百位级十进制字面量、大整数的位运算与哈希（作 dict 键）均按值语义工作。设计、实现与测试代码均随本任务交付。
 
 ## 设计依据
 
@@ -254,7 +254,7 @@ MsResult msBigintFormat(const struct MsObject* obj, int base, struct MsStrBuf* o
 
 ## 测试方案
 
-本任务编号 ≥ 09，一律用 ms 脚本测试（`tests/ms/bigint/`），由仓库根 `run_tests.py` 驱动。任务 40（testing 模块）之前断言用内建 `assert` + `print`，成功脚本末尾 `print("ok: <用例名>")`；负向用例经 `try/except`（任务 23 已落地）在正向脚本内断言异常类型。已知值以预先计算的十进制/十六进制常量字符串经 `str()`/`hex()` 比对锁定。本任务只交付方案与清单，测试实体随实现步骤编写。
+本任务编号 ≥ 09，一律用 ms 脚本测试（`tests/ms/bigint/`），由仓库根 `run_tests.py` 驱动。任务 40（testing 模块）之前断言用内建 `assert` + `print`，成功脚本末尾 `print("ok: <用例名>")`；负向用例经 `try/except`（任务 23 已落地）在正向脚本内断言异常类型。已知值以预先计算的十进制/十六进制常量字符串经 `str()`/`hex()` 比对锁定；公开 C API、编译器常量和分配注入另由既有 C 测试覆盖。
 
 测试文件清单与覆盖点：
 
@@ -265,16 +265,18 @@ MsResult msBigintFormat(const struct MsObject* obj, int base, struct MsStrBuf* o
 - `parse_format.ms`：各进制字面量（`0x`/`0o`/`0b`）超出 int64 的解析；百位级十进制字面量；`str(big)` 对常量字符串精确比对；`hex/oct/bin` 大整数输出（如 `hex(2**100)` 为 `"0x1"` 后随 25 个 `0`）；`int(str(big))` 与 `int("0x...", 16)` 风格不可用时以 `strconv` 之外的既有入口（`int(s)` 十进制）做往返；负值格式化带 `-`。
 - `error_semantics.ms`：big 操作数除零/模零抛 `ZeroDivisionError`；负移位抛 `ValueError`；`int(inf)`/`int(-inf)` 抛 `OverflowError`、`int(nan)` 抛 `ValueError`（`math.inf`/`math.nan` 可用，任务 21）；`2 ** (2**63)` 抛 `OverflowError`；`int("12x")` 抛 `ValueError`（经任务 10 内建路径）。
 - `float_mix.ms`：`int op float` 提升为 float（`(2**70) + 0.5`、`(2**70) * 1.0`）；big int 转 double 的舍入与上溢（`(2**2000) * 1.0 == math.inf`）；`int(1e300)` 精确截断回 big（与 `10**300 div (10**0)` 构造值比较其数量级与末位特征——精确黄金值以常量字符串经 `str()` 比对）。
+- `narrowing_errors.ms`：big 作为 list/range/slice 索引或 `__len__` 结果时抛 `OverflowError`，不得触发 machine-word 断言。
+- `gc_pressure.ms`：list/dict 持有的 big 在持续分配与 GC 后保持值、字符串和键语义；重复幂运算覆盖中间对象根纪律。
 
 ## 验收标准
 
-- [ ] `src/object/ms_bigint.{h,c}` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_BIGINT_H_`，头文件自包含；对 `src/object/ms_object.h` 的修改仅限 `MsIntRepr` 与 `struct MsInt` 追加字段；全部代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsBigInt` 不 typedef、枚举值 `MS_` 大写蛇形、堆分配只经 `msAlloc/msRealloc/msFree`）。
-- [ ] 表示不变量成立：word/big 共用 `MS_TYPE_INT` 标签、`repr` 同偏移判别、任何可容纳 int64 的值恒为 word（每个运算出口规范化）、`0` 恒为 word、big 最高 limb 非零；小整数驻留缓存行为不回退。
-- [ ] 四则/位运算/移位/幂覆盖任意精度且语义正确：`div`/`%` 为 floor 语义、位运算为无限补码语义、`>>` 算术移位、负指数幂得 float；双 word 不溢出路径无大整数分配（任务 02 分配统计可证）。
-- [ ] 机器字 ↔ 大整数自动升降级对脚本透明：溢出无错误、回落无残留表示差异（值相等、哈希一致、可比较）；int64 全部边界值（`INT64_MIN`/`INT64_MAX` 邻域）行为正确。
-- [ ] 解析与格式化按本文边界落地：编译器字面量任意精度、`msNewIntFromString` 符合 09-c-api §5 契约、`msBigintFormat` 覆盖 2–36 进制；任务 35 假定的 `msIntIsBig`/`msIntAsInt64`/`msBigintFormat`/`msNewIntFromString` 四接口以本文定稿形态存在。
-- [ ] 相等/比较/哈希满足一致性不变量：跨表示、跨 int/float（含超出 int64 的精确比较与哈希一致，`hash(2**70) == hash(float(2**70))`），dict 数值键行为正确。
-- [ ] 错误语义表逐项落实（`ZeroDivisionError`/`ValueError`/`OverflowError` 各情形）；OOM 路径返回 `NULL` + 错误状态，无部分构造对象泄漏。
-- [ ] `tests/ms/bigint/` 覆盖「测试方案」全部清单项，`python run_tests.py` 全绿；任务 06/08/10 既有测试不回退；构建产物只落在 `build/`。
-- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过，Debug 构建（ASAN / `/RTC`）无内存错误与泄漏报告。
-- [ ] 无 TBD/TODO 占位；对任务 06/07/08/10/17/18/20/23 的接口引用在实现时已按对应任务文档对齐定名；「设计依据」五条显式处理（repr 字段、算术右移、移位计数放开、`int(inf/nan)`、无位数上限）在实现与评审记录中可查。
+- [x] `src/object/ms_bigint.{h,c}` 存在，guard 为 `MSLANG_SRC_OBJECT_MS_BIGINT_H_`，头文件自包含；对 `src/object/ms_object.h` 的修改仅限 `MsIntRepr` 与 `struct MsInt` 追加字段；全部代码通过 10-c-style 检查（2 空格缩进、120 列、K&R、星号贴类型、`struct MsBigInt` 不 typedef、枚举值 `MS_` 大写蛇形、堆分配只经 `msAlloc/msRealloc/msFree`）。
+- [x] 表示不变量成立：word/big 共用 `MS_TYPE_INT` 标签、`repr` 同偏移判别、任何可容纳 int64 的值恒为 word（每个运算出口规范化）、`0` 恒为 word、big 最高 limb 非零；小整数驻留缓存行为不回退。
+- [x] 四则/位运算/移位/幂覆盖任意精度且语义正确：`div`/`%` 为 floor 语义、位运算为无限补码语义、`>>` 算术移位、负指数幂得 float；双 word 不溢出路径无大整数分配（任务 02 分配统计可证）。
+- [x] 机器字 ↔ 大整数自动升降级对脚本透明：溢出无错误、回落无残留表示差异（值相等、哈希一致、可比较）；int64 全部边界值（`INT64_MIN`/`INT64_MAX` 邻域）行为正确。
+- [x] 解析与格式化按本文边界落地：编译器字面量任意精度、`msNewIntFromString` 符合 09-c-api §5 契约、`msBigintFormat` 覆盖 2–36 进制；任务 35 假定的 `msIntIsBig`/`msIntAsInt64`/`msBigintFormat`/`msNewIntFromString` 四接口以本文定稿形态存在。
+- [x] 相等/比较/哈希满足一致性不变量：跨表示、跨 int/float（含超出 int64 的精确比较与哈希一致，`hash(2**70) == hash(float(2**70))`），dict 数值键行为正确。
+- [x] 错误语义表逐项落实（`ZeroDivisionError`/`ValueError`/`OverflowError` 各情形）；OOM 路径返回 `NULL` + 错误状态，无部分构造对象泄漏。
+- [x] `tests/ms/bigint/` 覆盖「测试方案」全部清单项，`python run_tests.py` 全绿；任务 06/08/10 既有测试不回退；构建产物只落在 `build/`。
+- [ ] Win/Linux/macOS 三平台 Debug/Release 构建通过。（Windows MSVC static Debug、static Release、shared Debug 已验证；Linux/macOS 与 ASAN 未在本机验证。）
+- [x] 无 TBD/TODO 占位；对任务 06/07/08/10/17/18/20/23 的接口引用在实现时已按对应任务文档对齐定名；「设计依据」五条显式处理（repr 字段、算术右移、移位计数放开、`int(inf/nan)`、无位数上限）在实现与评审记录中可查。

@@ -66,7 +66,8 @@ MS_API bool msIsInstance(MsState* L, MsObject* obj, MsObject* classObj);
 // Returns obj's language truth value. Invalid input returns false and reports an error through L.
 MS_API bool msAsBool(MsState* L, MsObject* obj);
 
-// Converts obj to int64_t. Inconvertible input raises TypeError, big-int overflow raises OverflowError; returns 0 on error.
+// Converts obj to int64_t. Inconvertible input raises TypeError, big-int overflow raises OverflowError;
+// returns 0 on error.
 MS_API int64_t msAsInt(MsState* L, MsObject* obj);
 
 // Converts obj to double. Inconvertible input raises TypeError and returns 0.0; check L's error state.
