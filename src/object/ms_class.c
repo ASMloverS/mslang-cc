@@ -1,3 +1,4 @@
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 
 #include <limits.h>
@@ -79,7 +80,11 @@ MsResult msObjectLength(MsState* L, struct MsObject* obj, int64_t* out) {
     msRaiseTypeError(L, "__len__() must return int");
     return msStateErrorResult(L);
   }
-  int64_t value = msIntWordValue(length);
+  int64_t value = 0;
+  if (!msIntToInt64Checked(length, &value)) {
+    msRaiseRuntimeError(L, "OverflowError: __len__() result does not fit int64");
+    return msStateErrorResult(L);
+  }
   if (value < 0) {
     msRaiseValueError(L, "__len__() must return a non-negative int");
     return msStateErrorResult(L);
@@ -200,7 +205,7 @@ MsResult msObjectHashValue(MsState* L, struct MsObject* obj, uint32_t* out) {
       msRaiseTypeError(L, "__hash__() must return int");
       return msStateErrorResult(L);
     }
-    *out = msObjectHashMix64((uint64_t)msIntWordValue(hash));
+    *out = msIntHash(hash);
     return MS_OK;
   }
   return msObjectHash(L, obj, out) ? MS_OK : msStateErrorResult(L);

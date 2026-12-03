@@ -8,11 +8,20 @@
 
 #include "core/ms_memory.h"
 #include "gc/ms_gc.h"
+#include "object/ms_bigint.h"
 #include "object/ms_ctype.h"
 #include "object/ms_list.h"
 #include "object/ms_str_op.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
+
+static bool stringsInt64(MsState* L, const struct MsObject* value, int64_t* out) {
+  if (msIntToInt64Checked(value, out)) {
+    return true;
+  }
+  msRaiseRuntimeError(L, "OverflowError: integer argument does not fit int64");
+  return false;
+}
 
 static struct MsObject* stringsBoxBuffer(MsState* L, struct MsStrBuf* buffer) {
   struct MsObject* result = msNewStringN(L, buffer->data, buffer->len);
@@ -206,7 +215,10 @@ static struct MsObject* stringsSplitCommon(MsState* L, int64_t argc, struct MsOb
   const struct MsString* text = (const struct MsString*)argv[0];
   const char* sep = fields ? NULL : msStringData((const struct MsString*)argv[1]);
   size_t sepLen = fields ? 0 : msStringByteLen((const struct MsString*)argv[1]);
-  int64_t maxPieces = limited ? msIntWordValue(argv[2]) : -1;
+  int64_t maxPieces = -1;
+  if (limited && !stringsInt64(L, argv[2], &maxPieces)) {
+    return NULL;
+  }
   struct MsStrSlice* slices = NULL;
   size_t count = 0;
   MsResult status = fields
@@ -277,7 +289,10 @@ static struct MsObject* stringsReplace(MsState* L, int64_t argc, struct MsObject
   const struct MsString* text = (const struct MsString*)argv[0];
   const struct MsString* oldString = (const struct MsString*)argv[1];
   const struct MsString* newString = (const struct MsString*)argv[2];
-  int64_t count = argc == 4 ? msIntWordValue(argv[3]) : -1;
+  int64_t count = -1;
+  if (argc == 4 && !stringsInt64(L, argv[3], &count)) {
+    return NULL;
+  }
   struct MsStrBuf buffer;
   msStrBufInit(&buffer);
   MsResult status = msStrOpReplace(msStringData(text), msStringByteLen(text),
@@ -347,7 +362,10 @@ static struct MsObject* stringsRepeat(MsState* L, int64_t argc, struct MsObject*
     msRaiseTypeError(L, "strings.repeat() requires a str and int count");
     return NULL;
   }
-  int64_t count = msIntWordValue(argv[1]);
+  int64_t count = 0;
+  if (!stringsInt64(L, argv[1], &count)) {
+    return NULL;
+  }
   if (count < 0) {
     msRaiseValueError(L, "strings.repeat() count must be non-negative");
     return NULL;
@@ -385,7 +403,10 @@ static struct MsObject* stringsPad(MsState* L, int64_t argc, struct MsObject** a
     msRaiseValueError(L, "strings.%s() pad must contain exactly one code point", name);
     return NULL;
   }
-  int64_t width = msIntWordValue(argv[1]);
+  int64_t width = 0;
+  if (!stringsInt64(L, argv[1], &width)) {
+    return NULL;
+  }
   struct MsStrBuf buffer;
   msStrBufInit(&buffer);
   MsResult status = left

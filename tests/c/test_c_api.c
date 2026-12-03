@@ -43,6 +43,37 @@ MS_TEST(cApi, evalAndGlobals) {
   msCloseState(L);
 }
 
+MS_TEST(cApi, bigIntFromString) {
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  MsObject* big = msNewIntFromString(L, "1267650600228229401496703205376", 10);
+  MS_ASSERT_TRUE(big != NULL);
+  msRootPush(L, big);
+  MS_ASSERT_EQ(MS_TYPE_INT, msTypeOf(big));
+  MS_ASSERT_TRUE(msAsFloat(L, big) == 1267650600228229401496703205376.0);
+  MS_ASSERT_EQ(0, msAsInt(L, big));
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  msSetGlobal(L, "big", big);
+  msRootPop(L);
+  MS_ASSERT_EQ(MS_OK, msEvalString(L, "assert(str(big) == \"1267650600228229401496703205376\")"));
+
+  MsObject* negative = msNewIntFromString(L, "-8000000000000000", 16);
+  MS_ASSERT_TRUE(negative != NULL);
+  msRootPush(L, negative);
+  MS_ASSERT_EQ(INT64_MIN, msAsInt(L, negative));
+  msRootPop(L);
+  MsObject* base36 = msNewIntFromString(L, "zz", 36);
+  MS_ASSERT_TRUE(base36 != NULL);
+  MS_ASSERT_EQ(1295, msAsInt(L, base36));
+  MS_ASSERT_TRUE(msNewIntFromString(L, "12x", 10) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msNewIntFromString(L, "10", 1) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  MS_ASSERT_TRUE(msNewIntFromString(L, "", 10) == NULL);
+  MS_ASSERT_TRUE(msErrorGet(L) != NULL);
+  msCloseState(L);
+}
+
 MS_TEST(cApi, syntaxAndRuntimeResults) {
   MsState* L = msNewState();
   MS_ASSERT_TRUE(L != NULL);

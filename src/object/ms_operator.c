@@ -5,17 +5,13 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_string.h"
 #include "vm/ms_state_internal.h"
 
 static void msObjectSetOom(MsState* L) {
   L->error = NULL;
   L->errorResult = MS_ERROR_OOM;
-}
-
-static struct MsObject* msObjectIntegerOverflow(MsState* L) {
-  msRaiseRuntimeError(L, "integer overflow");
-  return NULL;
 }
 
 static struct MsObject* msObjectDivisionByZero(MsState* L) {
@@ -39,9 +35,11 @@ static bool msObjectIsNumeric(const struct MsObject* value) {
 }
 
 static double msObjectNumericValue(const struct MsObject* value) {
-  return msObjectTag(value) == MS_TYPE_INT
-      ? (double)msIntWordValue(value)
-      : msFloatValue(value);
+  if (msObjectTag(value) == MS_TYPE_INT) {
+    bool overflow = false;
+    return msIntToDouble(value, &overflow);
+  }
+  return msFloatValue(value);
 }
 
 static int msStringCompare(const struct MsString* lhs, const struct MsString* rhs) {
@@ -61,39 +59,11 @@ static int msStringCompare(const struct MsString* lhs, const struct MsString* rh
   return 0;
 }
 
-static int msObjectCompareIntFloat(int64_t intValue, double floatValue) {
-  if (isnan(floatValue)) {
-    return MS_OBJECT_COMPARE_UNORDERED;
-  }
-  if (isinf(floatValue)) {
-    return floatValue > 0.0 ? -1 : 1;
-  }
-  if (floatValue >= 9223372036854775808.0) {
-    return -1;
-  }
-  if (floatValue < -9223372036854775808.0) {
-    return 1;
-  }
-  int64_t truncated = (int64_t)floatValue;
-  if (intValue < truncated) {
-    return -1;
-  }
-  if (intValue > truncated) {
-    return 1;
-  }
-  if ((double)truncated == floatValue) {
-    return 0;
-  }
-  return floatValue > 0.0 ? -1 : 1;
-}
-
 bool msObjectCompare(const struct MsObject* lhs, const struct MsObject* rhs, int* order) {
   MsObjTag lhsTag = msObjectTag(lhs);
   MsObjTag rhsTag = msObjectTag(rhs);
   if (lhsTag == MS_TYPE_INT && rhsTag == MS_TYPE_INT) {
-    int64_t lhsValue = msIntWordValue(lhs);
-    int64_t rhsValue = msIntWordValue(rhs);
-    *order = lhsValue < rhsValue ? -1 : lhsValue > rhsValue ? 1 : 0;
+    *order = msIntCompare(lhs, rhs);
     return true;
   }
   if ((lhsTag == MS_TYPE_INT || lhsTag == MS_TYPE_FLOAT)
@@ -106,10 +76,13 @@ bool msObjectCompare(const struct MsObject* lhs, const struct MsObject* rhs, int
           : lhsValue == rhsValue ? 0
           : MS_OBJECT_COMPARE_UNORDERED;
     } else if (lhsTag == MS_TYPE_INT) {
-      *order = msObjectCompareIntFloat(msIntWordValue(lhs), msFloatValue(rhs));
+      if (!msIntCompareDouble(lhs, msFloatValue(rhs), order)) {
+        *order = MS_OBJECT_COMPARE_UNORDERED;
+      }
     } else {
-      *order = msObjectCompareIntFloat(msIntWordValue(rhs), msFloatValue(lhs));
-      if (*order != MS_OBJECT_COMPARE_UNORDERED) {
+      if (!msIntCompareDouble(rhs, msFloatValue(lhs), order)) {
+        *order = MS_OBJECT_COMPARE_UNORDERED;
+      } else {
         *order = -*order;
       }
     }
@@ -176,43 +149,39 @@ static struct MsObject* msObjectStringBinaryOp(MsState* L, MsOpCode op, struct M
 
 static struct MsObject* msObjectIntBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs,
     struct MsObject* rhs) {
-  int64_t lhsValue = msIntWordValue(lhs);
-  int64_t rhsValue = msIntWordValue(rhs);
   switch (op) {
     case MS_OP_ADD:
+      return msIntAdd(L, lhs, rhs);
     case MS_OP_SUB:
+      return msIntSub(L, lhs, rhs);
     case MS_OP_MUL:
+      return msIntMul(L, lhs, rhs);
     case MS_OP_POW:
+      return msIntPow(L, lhs, rhs);
     case MS_OP_SHL:
-      return msObjectIntegerOverflow(L);
-    case MS_OP_DIV:
-      if (rhsValue == 0) {
+      return msIntShl(L, lhs, rhs);
+    case MS_OP_DIV: {
+      bool lhsOverflow = false;
+      bool rhsOverflow = false;
+      double lhsValue = msIntToDouble(lhs, &lhsOverflow);
+      double rhsValue = msIntToDouble(rhs, &rhsOverflow);
+      if (rhsValue == 0.0) {
         return msObjectDivisionByZero(L);
       }
-      return msNewFloat(L, (double)lhsValue / (double)rhsValue);
-    case MS_OP_FLOORDIV:
-    case MS_OP_MOD:
-      if (rhsValue == 0) {
-        return msObjectDivisionByZero(L);
-      }
-      return msObjectIntegerOverflow(L);
-    case MS_OP_BITAND:
-      return msNewInt(L, lhsValue & rhsValue);
-    case MS_OP_BITOR:
-      return msNewInt(L, lhsValue | rhsValue);
-    case MS_OP_BITXOR:
-      return msNewInt(L, lhsValue ^ rhsValue);
-    case MS_OP_SHR: {
-      if (rhsValue < 0 || rhsValue >= 64) {
-        msRaiseRuntimeError(L, "invalid shift count");
-        return NULL;
-      }
-      unsigned int count = (unsigned int)rhsValue;
-      int64_t shifted = lhsValue >= 0
-          ? (int64_t)((uint64_t)lhsValue >> count)
-          : -1 - (int64_t)((~(uint64_t)lhsValue) >> count);
-      return msNewInt(L, shifted);
+      return msNewFloat(L, lhsValue / rhsValue);
     }
+    case MS_OP_FLOORDIV:
+      return msIntFloorDiv(L, lhs, rhs);
+    case MS_OP_MOD:
+      return msIntMod(L, lhs, rhs);
+    case MS_OP_BITAND:
+      return msIntBitAnd(L, lhs, rhs);
+    case MS_OP_BITOR:
+      return msIntBitOr(L, lhs, rhs);
+    case MS_OP_BITXOR:
+      return msIntBitXor(L, lhs, rhs);
+    case MS_OP_SHR:
+      return msIntShr(L, lhs, rhs);
     default:
       return msObjectBinaryTypeError(L);
   }
@@ -375,10 +344,10 @@ struct MsObject* msObjectUnaryOp(MsState* L, MsOpCode op, struct MsObject* value
   }
   if (msObjectTag(value) == MS_TYPE_INT) {
     if (op == MS_OP_NEG) {
-      return msObjectIntegerOverflow(L);
+      return msIntNeg(L, value);
     }
     if (op == MS_OP_INVERT) {
-      return msNewInt(L, ~msIntWordValue(value));
+      return msIntInvert(L, value);
     }
   }
   return msObjectUnaryTypeError(L);

@@ -69,7 +69,7 @@
 | ✅ | 28 | v0.2 | [f-string](28-fstring.md) |
 | ✅ | 29 | v0.2 | [with 语句](29-with-statement.md) |
 | ✅ | 30 | v0.2 | [切片与下标完善](30-slicing.md) |
-| ⬜ | 31 | v0.2 | [任意精度整数（大整数）](31-bigint.md) |
+| ✅ | 31 | v0.2 | [任意精度整数（大整数）](31-bigint.md) |
 | ⬜ | 32 | v0.2 | [bytes、tuple 与 set 类型](32-bytes-tuple-set.md) |
 | ⬜ | 33 | v0.2 | [C 扩展与自定义类型](33-c-extension.md) |
 | ⬜ | 34 | v0.2 | [mslang test 子命令](34-cli-test-command.md) |

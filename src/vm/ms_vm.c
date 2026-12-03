@@ -9,6 +9,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
@@ -1131,8 +1132,7 @@ struct MsObject* msVmBinaryOp(MsState* L, MsOpCode op, struct MsObject* lhs, str
       case MS_OP_SHL:
       case MS_OP_SHR:
         if (rhsValue < 0 || rhsValue >= 64) {
-          msRaiseRuntimeError(L, "invalid shift count");
-          return NULL;
+          break;
         }
         if (op == MS_OP_SHR) {
           unsigned int count = (unsigned int)rhsValue;
@@ -1306,7 +1306,9 @@ static MsResult msVmCompare(MsState* L, struct MsCoroutine* co, const struct MsC
     *out = lhs == rhs;
     return MS_OK;
   }
-  if (op >= MS_OP_EQ && op <= MS_OP_GE && msVmIsNumeric(lhs) && msVmIsNumeric(rhs)) {
+  bool lhsNumeric = msObjectTag(lhs) == MS_TYPE_INT || msObjectTag(lhs) == MS_TYPE_FLOAT;
+  bool rhsNumeric = msObjectTag(rhs) == MS_TYPE_INT || msObjectTag(rhs) == MS_TYPE_FLOAT;
+  if (op >= MS_OP_EQ && op <= MS_OP_GE && lhsNumeric && rhsNumeric) {
     co->stackTop -= 2;
     *out = msVmCompareNumeric(op, lhs, rhs);
     return MS_OK;
@@ -2267,7 +2269,13 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }
-          struct MsObject* value = msRangeGet(L, (const struct MsRange*)target, msIntWordValue(indexObject));
+          int64_t index = 0;
+          if (!msIntToInt64Checked(indexObject, &index)) {
+            msRaiseRuntimeError(L, "OverflowError: range index does not fit int64");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsObject* value = msRangeGet(L, (const struct MsRange*)target, index);
           if (value == NULL) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
@@ -2283,7 +2291,13 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
           }
-          struct MsObject* value = msVmStringGet(L, (struct MsString*)target, msIntWordValue(indexObject));
+          int64_t index = 0;
+          if (!msIntToInt64Checked(indexObject, &index)) {
+            msRaiseRuntimeError(L, "OverflowError: string index does not fit int64");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsObject* value = msVmStringGet(L, (struct MsString*)target, index);
           if (value == NULL) {
             result = msVmPropagatedErrorAt(L, frame);
             break;
@@ -2313,7 +2327,12 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           result = msVmPropagatedErrorAt(L, frame);
           break;
         }
-        int64_t index = msIntWordValue(indexObject);
+        int64_t index = 0;
+        if (!msIntToInt64Checked(indexObject, &index)) {
+          msRaiseRuntimeError(L, "OverflowError: list index does not fit int64");
+          result = msVmPropagatedErrorAt(L, frame);
+          break;
+        }
         if (op == MS_OP_INDEX) {
           struct MsObject* value = msListGetValue(L, list, index);
           if (value == NULL) {
@@ -2502,7 +2521,11 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           result = msVmErrorAt(L, frame, "invalid class static count");
           break;
         }
-        int64_t staticCount = msIntWordValue(co->stack[co->stackTop - 1]);
+        int64_t staticCount = 0;
+        if (!msIntToInt64Checked(co->stack[co->stackTop - 1], &staticCount)) {
+          result = msVmErrorAt(L, frame, "invalid class stack");
+          break;
+        }
         int64_t availableSlots = co->stackTop - evaluationBase;
         if (availableSlots < 2) {
           result = msVmErrorAt(L, frame, "invalid class stack");

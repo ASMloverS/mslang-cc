@@ -1,0 +1,30 @@
+import "math"
+
+bigValue := 2 ** 70
+assert(42 < bigValue)
+assert(42 <= bigValue)
+assert(bigValue > 42)
+assert(bigValue >= 42)
+assert(bigValue == 1180591620717411303424)
+assert(bigValue != 1180591620717411303425)
+assert(-bigValue < -42)
+assert(-bigValue <= -42)
+assert(-42 > -bigValue)
+assert(-42 >= -bigValue)
+assert(2 ** 53 + 1 > float(2 ** 53))
+assert(2 ** 53 + 1 != float(2 ** 53))
+assert(bigValue == float(bigValue))
+assert(-bigValue == float(-bigValue))
+assert(not (bigValue == math.nan))
+assert(not (bigValue < math.nan))
+assert(not (bigValue > math.nan))
+
+numbers := {bigValue: "big"}
+assert(numbers[float(bigValue)] == "big")
+assert(numbers[1180591620717411303424] == "big")
+assert(hash(bigValue) == hash(float(bigValue)))
+assert(hash(42) == hash(42.0))
+assert(bool(bigValue))
+assert(bool(-bigValue))
+assert(not bool(bigValue - bigValue))
+print("ok: bigint compare and hash")

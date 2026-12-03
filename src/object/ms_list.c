@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_string.h"
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
@@ -179,7 +180,12 @@ static struct MsObject* msListInsertMethod(MsState* L, int64_t argc, struct MsOb
     msRaiseTypeError(L, "list.insert() index must be int");
     return NULL;
   }
-  if (msListInsert(L, list, msIntWordValue(argv[1]), argv[2]) != MS_OK) {
+  int64_t index = 0;
+  if (!msIntToInt64Checked(argv[1], &index)) {
+    msRaiseRuntimeError(L, "OverflowError: list.insert() index does not fit int64");
+    return NULL;
+  }
+  if (msListInsert(L, list, index, argv[2]) != MS_OK) {
     return NULL;
   }
   return msNewNil(L);

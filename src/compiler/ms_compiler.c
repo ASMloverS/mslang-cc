@@ -12,6 +12,7 @@
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
 #include "lexer/ms_lexer.h"
+#include "object/ms_bigint.h"
 #include "object/ms_list.h"
 #include "object/ms_object.h"
 #include "object/ms_string.h"
@@ -495,15 +496,33 @@ void msCompilerEmitConstObject(struct MsCompiler* c, struct MsObject* value) {
 }
 
 static void msCompilerEmitIntLiteral(struct MsCompiler* c, const struct MsAst* node) {
-  int64_t value;
-  if (!msCompilerParseInt(c, node, false, &value)) {
+  char* clean = msCompilerCleanNumber(c, node);
+  if (clean == NULL) {
+    return;
+  }
+  int base = 10;
+  char* digits = clean;
+  if (clean[0] == '0' && (clean[1] == 'x' || clean[1] == 'X')) {
+    base = 16;
+    digits += 2;
+  } else if (clean[0] == '0' && (clean[1] == 'o' || clean[1] == 'O')) {
+    base = 8;
+    digits += 2;
+  } else if (clean[0] == '0' && (clean[1] == 'b' || clean[1] == 'B')) {
+    base = 2;
+    digits += 2;
+  }
+  struct MsObject* value = NULL;
+  MsResult result = msBigintParseDigits(c->heap->state, digits, strlen(digits), base, false, &value);
+  msFree(clean);
+  if (result != MS_OK) {
     if (c->sticky == MS_OK) {
-      msCompilerReport(c, node, 308, "integer literal exceeds int64");
-      msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+      msCompilerFail(c, node, result, result == MS_ERROR_OOM ? 0 : 308,
+          result == MS_ERROR_OOM ? "out of memory" : "invalid integer literal");
     }
     return;
   }
-  msCompilerEmitConstObject(c, (struct MsObject*)msIntNew(c->heap, value));
+  msCompilerEmitConstObject(c, value);
 }
 
 static void msCompilerEmitFloatLiteral(struct MsCompiler* c, const struct MsAst* node) {

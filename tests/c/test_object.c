@@ -8,6 +8,7 @@
 
 #include "core/ms_memory.h"
 #include "ms_test.h"
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
@@ -1651,6 +1652,41 @@ MS_TEST(object, rangeArithmeticAndNativeListIteration) {
   MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
 }
 
+MS_TEST(object, bigIntAllocationFailuresDoNotLeak) {
+  msMemResetStats();
+  MsState* L = msNewState();
+  MS_ASSERT_TRUE(L != NULL);
+  if (L == NULL) {
+    return;
+  }
+  struct MsObject* a = msNewIntFromString(L, "1267650600228229401496703205376", 10);
+  MS_ASSERT_TRUE(a != NULL && msGcRootPush(L, a) == MS_OK);
+  struct MsObject* b = msNewInt(L, 3);
+  MS_ASSERT_TRUE(b != NULL && msGcRootPush(L, b) == MS_OK);
+  struct MsObject* (*const operations[])(MsState*, struct MsObject*, struct MsObject*) = {
+    msIntAdd, msIntMul, msIntFloorDiv, msIntMod, msIntPow, msIntBitAnd, msIntShl,
+  };
+  for (size_t i = 0; i < MS_ARRAY_LEN(operations); ++i) {
+    for (int64_t failAfter = 0; failAfter < 8; ++failAfter) {
+      msStateClearError(L);
+      msMemSetFailAfter(failAfter);
+      struct MsObject* result = operations[i](L, a, b);
+      msMemSetFailAfter(-1);
+      if (result == NULL) {
+        MS_ASSERT_TRUE(msStateErrorResult(L) != MS_OK);
+      }
+    }
+  }
+  msMemSetFailAfter(-1);
+  msStateClearError(L);
+  msGcRootPop(L);
+  msGcRootPop(L);
+  msCloseState(L);
+  struct MsMemStats stats;
+  msMemGetStats(&stats);
+  MS_ASSERT_EQ(0, (long long)stats.liveBlocks);
+}
+
 static const MsTestCase msTestCases[] = {
   {"object.typeTagCountIs21", testobjecttypeTagCountIs21},
   {"object.typeTagNamesCompleteDistinctOrdered", testobjecttypeTagNamesCompleteDistinctOrdered},
@@ -1696,6 +1732,7 @@ static const MsTestCase msTestCases[] = {
   {"object.classMroVersionsAndHomeClass", testobjectclassMroVersionsAndHomeClass},
   {"object.exceptionHierarchyAndExtendedLayout", testobjectexceptionHierarchyAndExtendedLayout},
   {"object.rangeArithmeticAndNativeListIteration", testobjectrangeArithmeticAndNativeListIteration},
+  {"object.bigIntAllocationFailuresDoNotLeak", testobjectbigIntAllocationFailuresDoNotLeak},
 };
 
 MS_TEST_MAIN(msTestCases)

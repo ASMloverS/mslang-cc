@@ -34,6 +34,10 @@ MS_API MsObject* msNewBool(MsState* L, bool v);
 // Boxes v as an int. Root the result before subsequent allocation; NULL reports allocation failure through L.
 MS_API MsObject* msNewInt(MsState* L, int64_t v);
 
+// Parses an optional leading '-' followed by digits in base 2..36, without a prefix, underscores, or whitespace.
+// Root the result; malformed input raises ValueError, and OOM returns NULL through L.
+MS_API MsObject* msNewIntFromString(MsState* L, const char* text, int64_t base);
+
 // Boxes v as a float. Root the result before subsequent allocation; NULL reports allocation failure through L.
 MS_API MsObject* msNewFloat(MsState* L, double v);
 
@@ -62,7 +66,8 @@ MS_API bool msIsInstance(MsState* L, MsObject* obj, MsObject* classObj);
 // Returns obj's language truth value. Invalid input returns false and reports an error through L.
 MS_API bool msAsBool(MsState* L, MsObject* obj);
 
-// Converts obj to int64_t. Inconvertible input raises TypeError and returns 0; check L's error state.
+// Converts obj to int64_t. Inconvertible input raises TypeError, big-int overflow raises OverflowError;
+// returns 0 on error.
 MS_API int64_t msAsInt(MsState* L, MsObject* obj);
 
 // Converts obj to double. Inconvertible input raises TypeError and returns 0.0; check L's error state.
