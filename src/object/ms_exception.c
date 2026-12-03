@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/ms_common.h"
+#include "object/ms_bigint.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
 #include "object/ms_str_op.h"
@@ -198,19 +199,20 @@ struct MsObject* msExceptionStr(MsState* L, struct MsException* exception) {
   size_t typeLen = msStringByteLen(typeName);
   size_t messageLen = 0;
   const char* messageData = NULL;
-  char intBuffer[32];
+  struct MsStrBuf intText;
+  msStrBufInit(&intText);
   if (msObjectTag(exception->message) == MS_TYPE_STRING) {
     messageData = msStringData((const struct MsString*)exception->message);
     messageLen = msStringByteLen((const struct MsString*)exception->message);
   } else if (msObjectTag(exception->message) == MS_TYPE_INT) {
-    int written = snprintf(intBuffer, sizeof(intBuffer), "%lld",
-        (long long)msIntWordValue(exception->message));
-    if (written < 0) {
+    MsResult formatResult = msBigintFormat(exception->message, 10, &intText);
+    if (formatResult != MS_OK) {
+      msStrBufFree(&intText);
       msStateSetOom(L);
       return NULL;
     }
-    messageData = intBuffer;
-    messageLen = (size_t)written;
+    messageData = intText.data;
+    messageLen = intText.len;
   }
   struct MsStrBuf text;
   msStrBufInit(&text);
@@ -221,6 +223,7 @@ struct MsObject* msExceptionStr(MsState* L, struct MsException* exception) {
   if (result == MS_OK) {
     result = msStrBufPut(&text, messageData, messageLen);
   }
+  msStrBufFree(&intText);
   if (result != MS_OK) {
     msStrBufFree(&text);
     msStateSetOom(L);
@@ -467,7 +470,12 @@ bool msExceptionSystemExitCode(MsState* L, struct MsObject* object, FILE* out, i
   }
   struct MsException* exception = msExceptionFromObject(L, object);
   if (msObjectTag(exception->message) == MS_TYPE_INT) {
-    *exitCode = (int)msIntWordValue(exception->message);
+    int64_t value = 0;
+    if (msIntToInt64Checked(exception->message, &value)) {
+      *exitCode = (int)value;
+    } else {
+      *exitCode = 1;
+    }
   } else if (msObjectTag(exception->message) == MS_TYPE_STRING) {
     struct MsString* message = (struct MsString*)exception->message;
     if (out != NULL) {

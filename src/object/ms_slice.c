@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_iterator.h"
 #include "object/ms_str_op.h"
 #include "vm/ms_state_internal.h"
@@ -12,7 +13,10 @@ static bool msSliceComponent(MsState* L, struct MsObject* value, int64_t* out) {
     msRaiseTypeError(L, "slice indices must be integers or nil");
     return false;
   }
-  *out = msIntWordValue(value);
+  if (!msIntToInt64Checked(value, out)) {
+    msRaiseRuntimeError(L, "OverflowError: slice index does not fit int64");
+    return false;
+  }
   return true;
 }
 

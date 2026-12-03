@@ -17,6 +17,7 @@
 #define MS_TYPE_INSTANCE MS_INTERNAL_TYPE_INSTANCE
 #define MS_TYPE_C_FUNCTION MS_INTERNAL_TYPE_C_FUNCTION
 #define MS_TYPE_MODULE MS_INTERNAL_TYPE_MODULE
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_list.h"
@@ -207,7 +208,12 @@ int64_t msAsInt(MsState* L, MsObject* obj) {
     return 0;
   }
   if (obj != NULL && msObjectTag(obj) == MS_INTERNAL_TYPE_INT) {
-    return msIntWordValue(obj);
+    int64_t value = 0;
+    if (msIntToInt64Checked(obj, &value)) {
+      return value;
+    }
+    msRaiseRuntimeError(L, "OverflowError: int does not fit int64");
+    return 0;
   }
   if (obj != NULL && msObjectTag(obj) == MS_INTERNAL_TYPE_FLOAT) {
     double value = msFloatValue(obj);
@@ -224,7 +230,8 @@ double msAsFloat(MsState* L, MsObject* obj) {
     return 0.0;
   }
   if (obj != NULL && msObjectTag(obj) == MS_INTERNAL_TYPE_INT) {
-    return (double)msIntWordValue(obj);
+    bool overflow = false;
+    return msIntToDouble(obj, &overflow);
   }
   if (obj != NULL && msObjectTag(obj) == MS_INTERNAL_TYPE_FLOAT) {
     return msFloatValue(obj);

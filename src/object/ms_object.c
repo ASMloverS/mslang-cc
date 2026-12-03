@@ -1,8 +1,10 @@
 #include "object/ms_object.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
@@ -238,6 +240,10 @@ size_t msObjSize(MsState* L, const struct MsObject* obj) {
     case MS_TYPE_BOOL:
       return sizeof(struct MsBool);
     case MS_TYPE_INT:
+      if (msIntIsBig(obj)) {
+        const struct MsBigInt* big = (const struct MsBigInt*)obj;
+        return sizeof(struct MsBigInt) + big->cap * sizeof(uint32_t);
+      }
       return sizeof(struct MsInt);
     case MS_TYPE_FLOAT:
       return sizeof(struct MsFloat);
@@ -373,6 +379,7 @@ MsResult msHeapInit(MsState* L, struct MsHeap* heap) {
     heap->intCache[i].header.tag = MS_TYPE_INT;
     heap->intCache[i].header.markColor = MS_GC_BLACK;
     heap->intCache[i].header.gcNext = NULL;
+    heap->intCache[i].repr = MS_INT_WORD;
     heap->intCache[i].value = (int64_t)MS_INT_CACHE_MIN + (int64_t)i;
   }
   return MS_OK;
@@ -399,6 +406,7 @@ struct MsInt* msIntNew(struct MsHeap* heap, int64_t value) {
   if (obj == NULL) {
     return NULL;
   }
+  obj->repr = MS_INT_WORD;
   obj->value = value;
   return obj;
 }
@@ -416,8 +424,7 @@ struct MsFloat* msFloatNew(struct MsHeap* heap, double value) {
 
 bool msIntIsWord(const struct MsObject* obj) {
   MS_ASSERT(obj != NULL && obj->header.tag == MS_TYPE_INT);
-  MS_UNUSED(obj);                // Release (NDEBUG): the assert compiles out
-  return true;                   // v0.1 ints are always machine-word; task 31 changes this
+  return ((const struct MsInt*)obj)->repr == MS_INT_WORD;
 }
 
 int64_t msIntWordValue(const struct MsObject* obj) {
@@ -471,32 +478,28 @@ bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsOb
     }
     if (boolSide != NULL) {
       if (other->header.tag == MS_TYPE_INT) {
-        return (boolSide->value ? 1 : 0) == ((const struct MsInt*)other)->value;
+        int comparison = 0;
+        return msIntCompareDouble(other, boolSide->value ? 1.0 : 0.0, &comparison)
+            && comparison == 0;
       }
       if (other->header.tag == MS_TYPE_FLOAT) {
         return (boolSide->value ? 1.0 : 0.0) == ((const struct MsFloat*)other)->value;
       }
       return false;
     }
-    const struct MsInt* intSide;
+    const struct MsObject* intSide;
     const struct MsFloat* floatSide;
     if (a->header.tag == MS_TYPE_INT && b->header.tag == MS_TYPE_FLOAT) {
-      intSide = (const struct MsInt*)a;
+      intSide = a;
       floatSide = (const struct MsFloat*)b;
     } else if (a->header.tag == MS_TYPE_FLOAT && b->header.tag == MS_TYPE_INT) {
-      intSide = (const struct MsInt*)b;
+      intSide = b;
       floatSide = (const struct MsFloat*)a;
     } else {
       return false;
     }
-    double dv = floatSide->value;
-    if (dv >= -9223372036854775808.0 && dv < 9223372036854775808.0) {
-      int64_t fiv = (int64_t)dv;
-      if ((double)fiv == dv) {
-        return fiv == intSide->value;
-      }
-    }
-    return false;
+    int comparison = 0;
+    return msIntCompareDouble(intSide, floatSide->value, &comparison) && comparison == 0;
   }
   switch (a->header.tag) {
     case MS_TYPE_NIL:
@@ -504,7 +507,7 @@ bool msObjectValueEquals(MsState* L, const struct MsObject* a, const struct MsOb
     case MS_TYPE_BOOL:
       return ((const struct MsBool*)a)->value == ((const struct MsBool*)b)->value;
     case MS_TYPE_INT:
-      return ((const struct MsInt*)a)->value == ((const struct MsInt*)b)->value;
+      return msIntCompare(a, b) == 0;
     case MS_TYPE_FLOAT:
       return ((const struct MsFloat*)a)->value == ((const struct MsFloat*)b)->value;
     case MS_TYPE_STRING:
@@ -528,7 +531,7 @@ bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out) {
       *out = msObjectHashMix64(((const struct MsBool*)obj)->value ? 1u : 0u);
       return true;
     case MS_TYPE_INT:
-      *out = msObjectHashMix64((uint64_t)((const struct MsInt*)obj)->value);
+      *out = msIntHash(obj);
       return true;
     case MS_TYPE_FLOAT: {
       double v = ((const struct MsFloat*)obj)->value;
@@ -538,6 +541,18 @@ bool msObjectHash(MsState* L, const struct MsObject* obj, uint32_t* out) {
           *out = msObjectHashMix64((uint64_t)iv);
           return true;
         }
+      }
+      if (isfinite(v) && trunc(v) == v) {
+        int exponent = 0;
+        double fraction = frexp(fabs(v), &exponent);
+        uint64_t significand = (uint64_t)ldexp(fraction, 53);
+        int shift = exponent - 53;
+        uint64_t low = shift >= 64 ? 0 : significand << shift;
+        if (signbit(v)) {
+          low = 0 - low;
+        }
+        *out = msObjectHashMix64(low);
+        return true;
       }
       uint64_t bits;
       memcpy(&bits, &v, sizeof(bits));
@@ -567,7 +582,7 @@ bool msObjectIsTruthy(const struct MsObject* obj) {
     case MS_TYPE_BOOL:
       return ((const struct MsBool*)obj)->value;
     case MS_TYPE_INT:
-      return ((const struct MsInt*)obj)->value != 0;
+      return msIntIsBig(obj) || ((const struct MsInt*)obj)->value != 0;
     case MS_TYPE_FLOAT:
       return ((const struct MsFloat*)obj)->value != 0.0;
     case MS_TYPE_STRING:

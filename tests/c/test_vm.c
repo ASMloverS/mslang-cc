@@ -8,6 +8,7 @@
 #include <mslang/gc.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 #include "object/ms_dict.h"
 #include "object/ms_exception.h"
@@ -586,10 +587,13 @@ MS_TEST(vm, slowOperatorSemantics) {
   }
   struct MsObject* result = msObjectBinaryOp(L, MS_OP_ADD,
       msNewInt(L, INT64_MAX), msNewInt(L, 1));
-  MS_ASSERT_TRUE(result == NULL);
-  MS_ASSERT_EQ(MS_ERROR_RUNTIME, msStateErrorResult(L));
-  MS_ASSERT_EQ(0, strcmp(msStateErrorMessage(L), "integer overflow"));
-  msStateClearError(L);
+  MS_ASSERT_TRUE(result != NULL && msIntIsBig(result));
+  MS_ASSERT_EQ(MS_OK, msStateErrorResult(L));
+  if (result != NULL) {
+    int comparison = 0;
+    MS_ASSERT_TRUE(msIntCompareDouble(result, 9223372036854775808.0, &comparison));
+    MS_ASSERT_EQ(0, comparison);
+  }
 
   result = msObjectBinaryOp(L, MS_OP_ADD,
       (struct MsObject*)msStringFromCStr(&L->heap, "ab"),
@@ -1384,17 +1388,8 @@ MS_TEST(vm, arithmeticErrorsRestoreCoroutine) {
     {MS_OP_DIV, 1, 0, "division by zero"},
     {MS_OP_FLOORDIV, 1, 0, "division by zero"},
     {MS_OP_MOD, 1, 0, "division by zero"},
-    {MS_OP_SHL, 1, -1, "invalid shift count"},
-    {MS_OP_SHR, 1, 64, "invalid shift count"},
-    {MS_OP_ADD, INT64_MAX, 1, "integer overflow"},
-    {MS_OP_ADD, INT64_MIN, -1, "integer overflow"},
-    {MS_OP_SUB, INT64_MIN, 1, "integer overflow"},
-    {MS_OP_MUL, INT64_MIN, -1, "integer overflow"},
-    {MS_OP_FLOORDIV, INT64_MIN, -1, "integer overflow"},
-    {MS_OP_MOD, INT64_MIN, -1, "integer overflow"},
-    {MS_OP_POW, 2, 63, "integer overflow"},
-    {MS_OP_SHL, 1, 63, "integer overflow"},
-    {MS_OP_SHL, -2, 63, "integer overflow"}
+    {MS_OP_SHL, 1, -1, "negative shift count"},
+    {MS_OP_SHR, 1, -1, "negative shift count"}
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
     struct MsVmFixture fixture;
@@ -1490,7 +1485,13 @@ MS_TEST(vm, unaryArithmeticAndTruthiness) {
 
   msVmFixtureInit(&fixture);
   msVmFixtureRunUnary(&fixture, MS_OP_NEG, msVmFixtureTestInt(&fixture, INT64_MIN));
-  msVmFixtureAssertError(&fixture, "integer overflow");
+  MS_ASSERT_EQ(MS_OK, fixture.status);
+  MS_ASSERT_TRUE(fixture.result != NULL && msIntIsBig(fixture.result));
+  if (fixture.result != NULL) {
+    int comparison = 0;
+    MS_ASSERT_TRUE(msIntCompareDouble(fixture.result, 9223372036854775808.0, &comparison));
+    MS_ASSERT_EQ(0, comparison);
+  }
   msVmFixtureDestroy(&fixture);
 
   msVmFixtureInit(&fixture);

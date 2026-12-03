@@ -1,3 +1,4 @@
+#include "object/ms_bigint.h"
 #include "object/ms_format.h"
 
 #include <inttypes.h>
@@ -392,9 +393,10 @@ static MsResult msFormatIntegerValue(MsState* L, MsObject* value, const struct M
     msRaiseValueError(L, "integer format requires an int or bool");
     return MS_ERROR_RUNTIME;
   }
-  int64_t number = tag == MS_TYPE_BOOL ? (msBoolValue(value) ? 1 : 0) : msIntWordValue(value);
-  bool negative = number < 0;
-  uint64_t magnitude = negative ? (uint64_t)(-(number + 1)) + 1 : (uint64_t)number;
+  bool isBig = tag == MS_TYPE_INT && msIntIsBig(value);
+  int64_t number = isBig ? 0 : tag == MS_TYPE_BOOL ? (msBoolValue(value) ? 1 : 0) : msIntWordValue(value);
+  bool negative = isBig ? ((const struct MsBigInt*)value)->sign < 0 : number < 0;
+  uint64_t magnitude = !isBig && negative ? (uint64_t)(-(number + 1)) + 1 : (uint64_t)number;
   unsigned int base = 10;
   const char* prefix = NULL;
   size_t prefixLen = 0;
@@ -426,15 +428,43 @@ static MsResult msFormatIntegerValue(MsState* L, MsObject* value, const struct M
     prefixLen = 2;
   }
   char digits[64];
+  struct MsStrBuf bigDigits;
+  msStrBufInit(&bigDigits);
+  const char* body = digits;
+  size_t bodyLen = 0;
+  if (isBig) {
+    MsResult result = msBigintFormat(value, (int)base, &bigDigits);
+    if (result != MS_OK) {
+      msStrBufFree(&bigDigits);
+      if (result == MS_ERROR_OOM) {
+        msStateSetOom(L);
+      }
+      return result;
+    }
+    size_t offset = negative ? 1 : 0;
+    body = bigDigits.data + offset;
+    bodyLen = bigDigits.len - offset;
+    if (spec->type == 'X') {
+      for (size_t i = offset; i < bigDigits.len; ++i) {
+        if (bigDigits.data[i] >= 'a' && bigDigits.data[i] <= 'f') {
+          bigDigits.data[i] = (char)(bigDigits.data[i] - 'a' + 'A');
+        }
+      }
+    }
+  } else {
+    bodyLen = msFormatIntegerMagnitude(digits, magnitude, base, spec->type == 'X');
+  }
   struct MsFormatParts parts = {
     .sign = msFormatNumericSign(negative, spec->sign),
     .prefix = prefix,
     .prefixLen = prefixLen,
-    .body = digits,
-    .bodyLen = msFormatIntegerMagnitude(digits, magnitude, base, spec->type == 'X'),
+    .body = body,
+    .bodyLen = bodyLen,
     .suffix = 0,
   };
-  return msFormatWriteField(L, &parts, spec, true, out);
+  MsResult result = msFormatWriteField(L, &parts, spec, true, out);
+  msStrBufFree(&bigDigits);
+  return result;
 }
 
 static MsResult msFormatFloatValue(MsState* L, MsObject* value, const struct MsFormatSpec* spec,
@@ -448,7 +478,8 @@ static MsResult msFormatFloatValue(MsState* L, MsObject* value, const struct MsF
   if (tag == MS_TYPE_FLOAT) {
     number = msFloatValue(value);
   } else if (tag == MS_TYPE_INT) {
-    number = (double)msIntWordValue(value);
+    bool overflow = false;
+    number = msIntToDouble(value, &overflow);
   } else {
     number = msBoolValue(value) ? 1.0 : 0.0;
   }

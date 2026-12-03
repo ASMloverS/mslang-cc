@@ -6,6 +6,7 @@
 
 #include "core/ms_memory.h"
 #include "lexer/ms_lexer.h"
+#include "object/ms_bigint.h"
 #include "object/ms_list.h"
 #include "object/ms_string.h"
 #include "parser/ms_ast.h"
@@ -533,21 +534,20 @@ MS_TEST(compiler, stringLiteralDecoding) {
   msTestFixtureDestroy(&fix);
 }
 
-MS_TEST(compiler, integerOverflowReportsE308) {
+MS_TEST(compiler, bigIntegerLiteralCompiles) {
   MsTestFixture fix;
   msTestCompile(&fix, "9223372036854775808;", MS_COMPILE_DEFAULT);
-  MS_ASSERT_EQ(MS_ERROR_SYNTAX, fix.result);
-  MS_ASSERT_TRUE(fix.proto == NULL);
-  MS_ASSERT_EQ(1, (long long)msDiagListCount(&fix.diags));
-  const struct MsDiag* diag = NULL;
-  if (msDiagListCount(&fix.diags) > 0) {
-    diag = msDiagListAt(&fix.diags, 0);
-  }
-  MS_ASSERT_TRUE(diag != NULL);
-  if (diag != NULL) {
-    MS_ASSERT_EQ(308, (long long)diag->code);
-    MS_ASSERT_EQ(1, (long long)diag->line);
-    MS_ASSERT_EQ(1, (long long)diag->column);
+  MS_ASSERT_EQ(MS_OK, fix.result);
+  MS_ASSERT_TRUE(fix.proto != NULL);
+  MS_ASSERT_EQ(0, (long long)msDiagListCount(&fix.diags));
+  if (fix.proto != NULL) {
+    const struct MsObject* value = msTestConstAt(fix.proto, 0, MS_TYPE_INT);
+    MS_ASSERT_TRUE(value != NULL && msIntIsBig(value));
+    if (value != NULL) {
+      int comparison = 0;
+      MS_ASSERT_TRUE(msIntCompareDouble(value, 9223372036854775808.0, &comparison));
+      MS_ASSERT_EQ(0, comparison);
+    }
   }
   msTestFixtureDestroy(&fix);
 }
@@ -2007,7 +2007,7 @@ static const MsTestCase msTestCases[] = {
   {"Compiler.ScalarLiteralsAndDedup", testcompilerscalarLiteralsAndDedup},
   {"Compiler.NumericLiteralBasesAndUnderscores", testcompilernumericLiteralBasesAndUnderscores},
   {"Compiler.StringLiteralDecoding", testcompilerstringLiteralDecoding},
-  {"Compiler.IntegerOverflowReportsE308", testcompilerintegerOverflowReportsE308},
+  {"Compiler.BigIntegerLiteralCompiles", testcompilerbigIntegerLiteralCompiles},
   {"Compiler.ModuleDeclarationUsesGlobal", testcompilermoduleDeclarationUsesGlobal},
   {"Compiler.SiblingBlocksReuseSlots", testcompilersiblingBlocksReuseSlots},
   {"Compiler.LongIdentifierResolvesByContent", testcompilerlongIdentifierResolvesByContent},

@@ -11,7 +11,7 @@ assert(bigValue ^ bigValue == 0)
 assert((-7) & 3 == 1)
 assert((-7) | 3 == -5)
 assert((-7) ^ 3 == -6)
-assert((-bigValue) & bigValue == 0)
+assert((-bigValue) & bigValue == bigValue)
 
 assert(1 << 100 == bigValue)
 assert((bigValue << 70) >> 70 == bigValue)

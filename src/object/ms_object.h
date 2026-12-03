@@ -42,9 +42,15 @@ struct MsBool {
   bool value;
 };
 
+typedef enum {
+  MS_INT_WORD,
+  MS_INT_BIG
+} MsIntRepr;
+
 struct MsInt {
   struct MsObjectHeader header;
-  int64_t value;             // machine-word inline storage; bigint promotion is task 31
+  MsIntRepr repr;
+  int64_t value;             // machine-word inline storage
 };
 
 struct MsFloat {
@@ -125,7 +131,7 @@ struct MsFloat* msFloatNew(struct MsHeap* heap, double value);
 
 // Accessors take the boxed base pointer so the VM fast path (task 08) needs
 // no downcast. Wrong-tag input is a programming error (MS_ASSERT in debug).
-bool msIntIsWord(const struct MsObject* obj);        // machine-word int form; always true in v0.1
+bool msIntIsWord(const struct MsObject* obj);        // machine-word int form
 int64_t msIntWordValue(const struct MsObject* obj);  // valid only when msIntIsWord holds
 double msFloatValue(const struct MsObject* obj);
 bool msBoolValue(const struct MsObject* obj);

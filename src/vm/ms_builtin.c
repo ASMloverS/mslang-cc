@@ -10,6 +10,7 @@
 
 #include "core/ms_common.h"
 #include "core/ms_memory.h"
+#include "object/ms_bigint.h"
 #include "object/ms_class.h"
 #include "object/ms_ctype.h"
 #include "object/ms_dict.h"
@@ -196,9 +197,13 @@ static bool msBuiltinWriteValue(MsState* L, struct MsStrBuf* buffer,
       }
       return msBuiltinBufferAppend(L, buffer, "false", 5);
     case MS_TYPE_INT: {
-      char text[32];
-      int len = snprintf(text, sizeof(text), "%lld", (long long)msIntWordValue(value));
-      return msBuiltinBufferAppend(L, buffer, text, (size_t)len);
+      MsResult result = msBigintFormat(value, 10, buffer);
+      if (result == MS_ERROR_OOM) {
+        msStateSetOom(L);
+      } else if (result != MS_OK) {
+        msRaiseRuntimeError(L, "failed to format int");
+      }
+      return result == MS_OK;
     }
     case MS_TYPE_FLOAT:
       return msBuiltinWriteFloat(L, buffer, msFloatValue(value));
@@ -524,22 +529,20 @@ static struct MsObject* msBuiltinRange(MsState* L, int64_t argc, struct MsObject
   if (!msBuiltinCheckArgc(L, "range", argc, 1, 3)) {
     return NULL;
   }
+  int64_t parts[3] = {0, 0, 1};
   for (int64_t i = 0; i < argc; ++i) {
     if (msObjectTag(argv[i]) != MS_TYPE_INT) {
       msRaiseTypeError(L, "range() arguments must be int");
       return NULL;
     }
+    if (!msIntToInt64Checked(argv[i], &parts[i])) {
+      msRaiseRuntimeError(L, "OverflowError: range() argument does not fit int64");
+      return NULL;
+    }
   }
-  int64_t start = 0;
-  int64_t stop = msIntWordValue(argv[0]);
-  int64_t step = 1;
-  if (argc >= 2) {
-    start = msIntWordValue(argv[0]);
-    stop = msIntWordValue(argv[1]);
-  }
-  if (argc == 3) {
-    step = msIntWordValue(argv[2]);
-  }
+  int64_t start = argc >= 2 ? parts[0] : 0;
+  int64_t stop = argc >= 2 ? parts[1] : parts[0];
+  int64_t step = parts[2];
   if (step == 0) {
     msRaiseValueError(L, "range() step must not be zero");
     return NULL;
@@ -713,9 +716,12 @@ static struct MsObject* msBuiltinInt(MsState* L, int64_t argc, struct MsObject**
       msRaiseTypeError(L, "int() base must be int");
       return NULL;
     }
-    base = msIntWordValue(argv[1]);
-    if (base != 2 && base != 8 && base != 10 && base != 16) {
-      msRaiseValueError(L, "int() base must be 2, 8, 10, or 16");
+    if (!msIntToInt64Checked(argv[1], &base)) {
+      msRaiseValueError(L, "int() base must fit int64");
+      return NULL;
+    }
+    if (base < 2 || base > 36) {
+      msRaiseValueError(L, "int() base must be between 2 and 36");
       return NULL;
     }
   }
@@ -738,12 +744,8 @@ static struct MsObject* msBuiltinInt(MsState* L, int64_t argc, struct MsObject**
     case MS_TYPE_BOOL:
       return msNewInt(L, msBoolValue(argv[0]) ? 1 : 0);
     case MS_TYPE_FLOAT: {
-      double value = msFloatValue(argv[0]);
-      if (!isfinite(value) || value < -9223372036854775808.0 || value >= 9223372036854775808.0) {
-        msRaiseValueError(L, "cannot convert float to int");
-        return NULL;
-      }
-      return msNewInt(L, (int64_t)value);
+      struct MsObject* converted = NULL;
+      return msIntFromDouble(L, msFloatValue(argv[0]), &converted) == MS_OK ? converted : NULL;
     }
     case MS_TYPE_STRING:
       break;
@@ -753,26 +755,41 @@ static struct MsObject* msBuiltinInt(MsState* L, int64_t argc, struct MsObject**
       return NULL;
   }
   const struct MsString* string = (const struct MsString*)argv[0];
-  size_t len = msStringByteLen(string);
   char* text = msBuiltinCopyString(L, string);
   if (text == NULL) {
     return NULL;
   }
-  char* end = NULL;
-  errno = 0;
-  long long value = strtoll(text, &end, (int)base);
-  bool isOverflow = errno == ERANGE || value < (long long)INT64_MIN || value > (long long)INT64_MAX;
-  bool isValid = end != text && *end == '\0' && (size_t)(end - text) == len;
-  msFree(text);
-  if (isOverflow) {
-    msRaiseValueError(L, "int() overflow");
-    return NULL;
+  char* digits = text;
+  if (*digits == '+') {
+    ++digits;
   }
-  if (!isValid) {
+  bool negative = *digits == '-';
+  if (negative) {
+    ++digits;
+  }
+  if (base == 16 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
+    digits += 2;
+  }
+  size_t digitsLen = strlen(digits);
+  for (size_t i = 0; i < digitsLen; ++i) {
+    char digit = digits[i];
+    int value = digit >= '0' && digit <= '9' ? digit - '0'
+        : digit >= 'a' && digit <= 'z' ? digit - 'a' + 10
+        : digit >= 'A' && digit <= 'Z' ? digit - 'A' + 10 : -1;
+    if (value < 0 || value >= base) {
+      msRaiseValueError(L, "invalid literal for int()");
+      msFree(text);
+      return NULL;
+    }
+  }
+  struct MsObject* value = NULL;
+  MsResult result = digitsLen == 0 ? MS_ERROR_RUNTIME
+      : msBigintParseDigits(L, digits, digitsLen, (int)base, negative, &value);
+  if (digitsLen == 0) {
     msRaiseValueError(L, "invalid literal for int()");
-    return NULL;
   }
-  return msNewInt(L, (int64_t)value);
+  msFree(text);
+  return result == MS_OK ? value : NULL;
 }
 
 static struct MsObject* msBuiltinFloat(MsState* L, int64_t argc, struct MsObject** argv) {
@@ -795,8 +812,10 @@ static struct MsObject* msBuiltinFloat(MsState* L, int64_t argc, struct MsObject
   switch (msObjectTag(argv[0])) {
     case MS_TYPE_FLOAT:
       return argv[0];
-    case MS_TYPE_INT:
-      return msNewFloat(L, (double)msIntWordValue(argv[0]));
+    case MS_TYPE_INT: {
+      bool overflow = false;
+      return msNewFloat(L, msIntToDouble(argv[0], &overflow));
+    }
     case MS_TYPE_BOOL:
       return msNewFloat(L, msBoolValue(argv[0]) ? 1.0 : 0.0);
     case MS_TYPE_STRING:
@@ -851,6 +870,51 @@ static struct MsObject* msBuiltinRepr(MsState* L, int64_t argc, struct MsObject*
   return msObjectRepr(L, argv[0]);
 }
 
+static struct MsObject* msBuiltinBaseString(MsState* L, int64_t argc, struct MsObject** argv,
+    int base, const char* name, const char* prefix) {
+  if (!msBuiltinCheckArgc(L, name, argc, 1, 1)) {
+    return NULL;
+  }
+  if (msObjectTag(argv[0]) != MS_TYPE_INT) {
+    msRaiseTypeError(L, "%s() argument must be int", name);
+    return NULL;
+  }
+  struct MsStrBuf digits;
+  msStrBufInit(&digits);
+  MsResult result = msBigintFormat(argv[0], base, &digits);
+  if (result != MS_OK) {
+    msStrBufFree(&digits);
+    if (result == MS_ERROR_OOM) {
+      msStateSetOom(L);
+    }
+    return NULL;
+  }
+  struct MsStrBuf text;
+  msStrBufInit(&text);
+  size_t offset = digits.len > 0 && digits.data[0] == '-' ? 1 : 0;
+  bool success = (offset == 0 || msBuiltinBufferAppend(L, &text, "-", 1))
+      && msBuiltinBufferAppend(L, &text, prefix, 2)
+      && msBuiltinBufferAppend(L, &text, digits.data + offset, digits.len - offset);
+  msStrBufFree(&digits);
+  if (!success) {
+    msStrBufFree(&text);
+    return NULL;
+  }
+  return (struct MsObject*)msBuiltinBufferFinish(L, &text);
+}
+
+static struct MsObject* msBuiltinHex(MsState* L, int64_t argc, struct MsObject** argv) {
+  return msBuiltinBaseString(L, argc, argv, 16, "hex", "0x");
+}
+
+static struct MsObject* msBuiltinOct(MsState* L, int64_t argc, struct MsObject** argv) {
+  return msBuiltinBaseString(L, argc, argv, 8, "oct", "0o");
+}
+
+static struct MsObject* msBuiltinBin(MsState* L, int64_t argc, struct MsObject** argv) {
+  return msBuiltinBaseString(L, argc, argv, 2, "bin", "0b");
+}
+
 static struct MsObject* msBuiltinHash(MsState* L, int64_t argc, struct MsObject** argv) {
   if (!msBuiltinCheckArgc(L, "hash", argc, 1, 1)) {
     return NULL;
@@ -885,15 +949,7 @@ static struct MsObject* msBuiltinAbs(MsState* L, int64_t argc, struct MsObject**
     return NULL;
   }
   if (msObjectTag(argv[0]) == MS_TYPE_INT) {
-    int64_t value = msIntWordValue(argv[0]);
-    if (value >= 0) {
-      return argv[0];
-    }
-    if (value == INT64_MIN) {
-      msRaiseValueError(L, "abs() overflow");
-      return NULL;
-    }
-    return msNewInt(L, -value);
+    return msIntAbs(L, argv[0]);
   }
   if (msObjectTag(argv[0]) == MS_TYPE_FLOAT) {
     return msNewFloat(L, fabs(msFloatValue(argv[0])));
@@ -1011,7 +1067,10 @@ static struct MsObject* msBuiltinEnumerate(MsState* L, int64_t argc, struct MsOb
       msRaiseTypeError(L, "enumerate() start must be int");
       return NULL;
     }
-    start = msIntWordValue(startObject);
+    if (!msIntToInt64Checked(startObject, &start)) {
+      msRaiseRuntimeError(L, "OverflowError: enumerate() start does not fit int64");
+      return NULL;
+    }
   }
   struct MsObject* inner = NULL;
   if (msIterGetIter(L, argv[0], &inner) != MS_OK) {
@@ -1366,6 +1425,9 @@ static const struct MsBuiltinEntry msBuiltinTable[] = {
   {"bool", msBuiltinBool},
   {"str", msBuiltinStr},
   {"repr", msBuiltinRepr},
+  {"hex", msBuiltinHex},
+  {"oct", msBuiltinOct},
+  {"bin", msBuiltinBin},
   {"hash", msBuiltinHash},
   {"callable", msBuiltinCallable},
   {"pow", msBuiltinPow},
