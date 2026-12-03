@@ -18,7 +18,7 @@
 - `docs/language/08-vm-internals.md`
   - §1：每个函数（含模块顶层）编译为一个 `MsProto`；嵌套函数是外层 Proto 常量池中的子 Proto。
   - §2.1：栈式 VM、定长 4 字节指令、两种操作数格式、`MsProto` 布局、异常表元素 `{pcStart, pcEnd, handlerPc, finallyPc}`。
-  - §2.2：指令集分类代表清单、`MS_OP_` 前缀命名、目标指令数控制在 80 条以内、首版 switch 分派。
+  - §2.2：指令集分类代表清单、`MS_OP_` 前缀命名、8 位 opcode 的 256 条硬上限、首版 switch 分派。
 - `docs/language/10-c-style.md`：§1 文件组织与 include guard、§2 格式化、§3 命名（枚举值 `MS_` 大写蛇形、全局唯一）、§4 typedef 规则（内部结构体不 typedef、枚举允许 typedef）、§5 错误处理（`MsResult` + 输出参数置尾）、§6 内存纪律（堆分配只经 `msAlloc/msRealloc/msFree`）、§8 断言（内部不变量用 `MS_ASSERT`）。
 - `docs/language/11-project-layout.md`：§1 `src/vm/` 目录位置；§4 `tests/c/` 用自研 `ms_test.h` 做模块单元测试（框架由任务 01 交付）。
 - 任务 02 核心基础设施提供：`msAlloc/msRealloc/msFree`、`MsResult`（`MS_OK`/`MS_ERROR_OOM`/`MS_ERROR_SYNTAX`）、`MS_ASSERT`、分配统计接口（用于泄漏断言）。本文假定其接口名；若任务 02 文档定名不同，以实现时对齐为准。
@@ -31,7 +31,7 @@
 3. **任务 14 增补 upvalue 描述符。** `MsProto` 后续追加 `upvalueDescs` / `upvalueCount`；每个描述符以 `inStack` 区分捕获外层局部槽与转发外层 upvalue，以 `index` 记录对应下标。数组由 Proto 拥有并随构建器定稿移交、由 `msProtoFree` 释放，详见 [14 闭包与 upvalue](14-closures.md)。
 4. **任务 17 增补共享所有权与标记纪元。** `refcount` 由父常量池、函数对象和活动求值共同持有，`msProtoRef` 保留、`msProtoFree` 释放一个引用，最后引用才释放本体；函数跨多次求值存活时其子 Proto 因而保持有效。`markGeneration` 与 GC 纪元配合，去重同一轮的非递归标记。
 
-另注：§2.2 的代表性清单按类别展开为 82 条（算术类的 `BITAND/OR/XOR/SHL/SHR/INVERT` 展开为 6 条），略超「80 条以内」的目标。本任务以枚举为唯一事实源：v0.1 子集 63 条为硬约束；全集以 ≤80 为 v1.0 冻结前的软目标，若超限优先合并 `MS_OP_SELECT_ADD_RECV/ADD_SEND` 或下封 `MS_OP_CMP_CHAIN`（见「v0.1 指令子集」）。
+另注：§2.2 的代表性清单按类别展开时，算术类的 `BITAND/OR/XOR/SHL/SHR/INVERT` 需计为 6 条。v0.1 子集 63 条为硬约束；任务 30 增加 `SET_SLICE`/`DEL_SLICE` 后当前全集为 82 条，原先 ≤80 的软预算不再适用，唯一硬上限是 8 位 opcode 的 256 条。
 
 ## 详细设计
 
@@ -100,9 +100,10 @@ typedef enum {
   MS_OP_EQ, MS_OP_NE, MS_OP_LT, MS_OP_LE, MS_OP_GT, MS_OP_GE, MS_OP_IS, MS_OP_IN, MS_OP_CMP_CHAIN,
   // Jumps (v0.1)
   MS_OP_JUMP, MS_OP_JUMP_IF_FALSE, MS_OP_JUMP_IF_TRUE, MS_OP_JUMP_IF_NIL,
-  // Containers (LIST/DICT/INDEX/SET_INDEX/DEL_INDEX/APPEND: v0.1; TUPLE/SET/SLICE: v0.2)
+  // Containers (LIST/DICT/INDEX/SET_INDEX/DEL_INDEX/APPEND: v0.1; other operations: v0.2)
   MS_OP_BUILD_LIST, MS_OP_BUILD_TUPLE, MS_OP_BUILD_DICT, MS_OP_BUILD_SET,
-  MS_OP_INDEX, MS_OP_SET_INDEX, MS_OP_DEL_INDEX, MS_OP_SLICE, MS_OP_APPEND,
+  MS_OP_INDEX, MS_OP_SET_INDEX, MS_OP_DEL_INDEX, MS_OP_SLICE, MS_OP_SET_SLICE, MS_OP_DEL_SLICE,
+  MS_OP_APPEND,
   // Calls (v0.1)
   MS_OP_CALL, MS_OP_CALL_KW, MS_OP_TAIL_CALL, MS_OP_RETURN, MS_OP_LOAD_METHOD, MS_OP_CALL_METHOD,
   // Functions and classes (v0.1)
@@ -145,6 +146,9 @@ v0.1 子集共 63 条（枚举中标注 v0.1 的全部条目），格式与操�
 | 跳转 | `JUMP` `JUMP_IF_FALSE` `JUMP_IF_TRUE` `JUMP_IF_NIL` | sAx | 相对偏移；条件跳转弹栈顶测试 |
 | 容器 | `BUILD_LIST` `BUILD_DICT` | ABC | `Bx` = 元素数（dict 为键值对数），自栈弹出 |
 | | `INDEX` `SET_INDEX` `DEL_INDEX` | ABC | 无（容器与下标自栈弹出） |
+| | `SLICE` | ABC | 无（弹 `target start stop step`，压切片结果；净栈效应 -3） |
+| | `SET_SLICE` | ABC | 无（弹 `value target start stop step`；净栈效应 -5） |
+| | `DEL_SLICE` | ABC | 无（弹 `target start stop step`；净栈效应 -4） |
 | | `APPEND` | ABC | 无（弹值追加到栈次顶 list，供构建/推导式用） |
 | 调用 | `CALL` `TAIL_CALL` `CALL_METHOD` | ABC | `A` = 位置参数个数 |
 | | `CALL_KW` | ABC | `A` = 位置参数个数，`Bx` = 关键字名表的常量池下标 |
@@ -161,7 +165,7 @@ v0.1 子集共 63 条（枚举中标注 v0.1 的全部条目），格式与操�
 
 任务 15 定稿类与方法栈形：`MAKE_CLASS` 执行前自底向上为 `name_0, fn_0, …, 静态名_0, 静态函数_0, …, INT(静态方法数)`；`A` 给出实例方法数，VM 依次装配静态方法表与实例方法表并压入类对象。`LOAD_METHOD` 把 `[obj]` 变为 `[recvSlot, callable]`，实例方法保留接收者，字段/静态方法/类方法以 `nil` 占位；`CALL_METHOD A` 消费该二元组及 `A` 个位置实参，仅在接收者非 `nil` 时插入 `self`。关键字调用与尾调用使用 `GET_ATTR` 加通用调用指令，保持绑定语义。
 
-v0.2 启用：`IMPORT` `IMPORT_FROM`（`Bx` = 模块名常量下标）、`BUILD_TUPLE` `BUILD_SET`（同 `BUILD_LIST`）、`SLICE`、`SETUP_TRY`（`Bx` = `tryBlocks` 下标，运行时装配异常处理器）、`POP_TRY`、`RAISE`、`RERAISE`。v0.3 启用：并发类 10 条。这些条目本任务只定枚举、格式与元数据，不定义语义细节（由对应阶段任务文档定稿）。
+v0.2 启用：`IMPORT` `IMPORT_FROM`（`Bx` = 模块名常量下标）、`BUILD_TUPLE` `BUILD_SET`（同 `BUILD_LIST`）、`SLICE`、`SET_SLICE`、`DEL_SLICE`、`SETUP_TRY`（`Bx` = `tryBlocks` 下标，运行时装配异常处理器）、`POP_TRY`、`RAISE`、`RERAISE`。v0.3 启用：并发类指令。切片三条指令的栈形已在上方操作数表中定稿；其余后续指令由对应阶段任务文档定稿。
 
 ### MsProto 结构（ms_proto.h）
 
@@ -328,7 +332,7 @@ void msProtoDump(const struct MsProto* proto, FILE* out);
 - 编码/解码往返：对 `MS_OP_COUNT` 逐一枚举值，分别以 `A`/`Bx` 边界组合（0/1/255、0/1/65535）编码 ABC 再解码还原；以 sAx 边界（0、±1、8388607、-8388608）编码 SAX 再解码还原（含符号扩展正确性）。
 - 越界防御：`msOpEncodeSAx` 越界入参在 debug 构建触发 `MS_ASSERT`（以编译期 `_Static_assert` + 断言路径说明，不做运行期死亡测试）。
 - 元数据表：表长 = `MS_OP_COUNT`；`msOpName` 全量非空、互不相同；`msOpFormatOf` 对 `JUMP`/`JUMP_IF_FALSE`/`JUMP_IF_TRUE`/`JUMP_IF_NIL`/`ITER_NEXT` 返回 `MS_OPFMT_SAX`，对其余返回 `MS_OPFMT_ABC`。
-- 子集清点：遍历枚举断言 v0.1 子集恰为 63 条、全集恰为 82 条且 ≤ 256（80 条软目标在评审时人工核对）。
+- 子集清点：遍历枚举断言 v0.1 子集恰为 63 条、全集恰为 82 条且 ≤ 256；v0.2 的 `SET_SLICE`/`DEL_SLICE` 计入非 v0.1 清单。
 
 `tests/c/test_proto.c` 覆盖：
 

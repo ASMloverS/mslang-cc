@@ -14,6 +14,12 @@
 
 **Starting point:** `e1ac1b9`; the untouched parent `8c0fae2` passed 21/21 CTests and 380/380 scripts.
 
+**Execution record:** Acceptance fixtures were committed in `c7ce2a9`, shared read slicing in `3f49d8f`, and list mutation in `f5611ee`. The final review added integer-extreme slices and allocation-injection coverage for mismatch errors.
+
+**Review:** The read-stage string crash exposed and fixed negative-step output bounds. The mutation review exposed and fixed OOM being replaced by `MS_ERROR_RUNTIME` when creating an extended-slice mismatch exception. Fixture corrections aligned `BUILD_LIST` with its A operand, compile failures with exit code 2, and the custom countdown with its actual three yielded values.
+
+**Final verification:** Windows MSVC static Debug, static Release, and shared Debug each pass 21/21 CTests and 389/389 scripts. Standalone `/W4 /WX` probes pass for the four changed internal headers. Artifact, UTF-8/LF, whitespace, and C/MS line-width checks pass. Linux, macOS, and ASAN remain unverified.
+
 ---
 
 ## File map
@@ -37,7 +43,7 @@ Run commands from the worktree root. Keep generated files below `build/`; run ma
 - Create: `tests/ms/slicing/*.ms` and required companions
 - Modify: this plan
 
-- [ ] **Step 1: Add list and string slice acceptance scripts**
+- [x] **Step 1: Add list and string slice acceptance scripts**
 
 Create `list_basic.ms`, `list_negative_step.ms`, and `str_slice.ms`. Use only declared local lists, built-in `assert`, and a final distinctive print. Include these exact representative assertions and every boundary listed in the task document:
 
@@ -60,7 +66,7 @@ print("ok: slicing basics")
 
 Use separate final prints matching each filename. Cover omitted components, empty inputs, empty ranges, positive and negative out-of-range bounds, negative steps, and nested list element sharing.
 
-- [ ] **Step 2: Add mutation, error, compiler-form, and GC scripts**
+- [x] **Step 2: Add mutation, error, compiler-form, and GC scripts**
 
 Create `slice_assign.ms`, `slice_assign_step.ms`, `errors.ms`, `compile_forms.ms`, and `gc_pressure.ms`. Pin shrinking, equal-length and growing replacement, insertion at an empty range, clearing, self-assignment, `range` and custom-iterator right-hand sides, contiguous and stepped deletion, reverse assignment, both extended-size mismatches, zero step, every non-int component, dict/instance/range slice reads, str slice mutation/deletion, and list/str index exceptions.
 
@@ -82,7 +88,7 @@ In `compile_forms.ms`, use functions returning the target and each component to 
 
 Add `compile_augmented.ms` with `xs := [1, 2]` followed by `xs[:] += [3]`, a `.exit` containing `2`, and a `.err` containing `unsupported augmented assignment target`.
 
-- [ ] **Step 3: Add failing parser, opcode, and compiler tests**
+- [x] **Step 3: Add failing parser, opcode, and compiler tests**
 
 In `test_parser.c`, compile ordinary assignment and deletion of `xs[1:]` and assert an `MS_AST_SLICE` target; keep augmented assignment rejection in the compiler suite. In `test_opcode.c`, change the expected totals to 82 opcodes and 19 non-v0.1 entries, retain the 63-entry v0.1 subset, and assert both new names and ABC formats:
 
@@ -93,9 +99,9 @@ MS_ASSERT_EQ(0, strcmp(msOpName(MS_OP_DEL_SLICE), "MS_OP_DEL_SLICE"));
 MS_ASSERT_EQ(MS_OPFMT_ABC, msOpFormatOf(MS_OP_DEL_SLICE));
 ```
 
-In `test_compiler.c`, compile `xs[1::2];`, `xs[:] = ys;`, and `del xs[::-1]`. Assert operand order, three `LOAD_NIL` instructions for `xs[:]`, and terminal `SLICE`/`SET_SLICE`/`DEL_SLICE` instructions with respective stack deltas `-3`, `-5`, and `-4`. Assert `xs[:] += ys` produces `MS_ERROR_SYNTAX` and diagnostic code 307.
+In `test_compiler.c`, compile `xs[1::2];`, `xs[:] = ys;`, and `del xs[::-1]`. Assert operand order, three `LOAD_NIL` instructions for `xs[:]`, terminal `SLICE`/`SET_SLICE`/`DEL_SLICE` instructions, and maximum stack depths 4, 5, and 4; the emitted operations use respective deltas `-3`, `-5`, and `-4`. Assert `xs[:] += ys` produces `MS_ERROR_SYNTAX` and diagnostic code 307.
 
-- [ ] **Step 4: Run the new tests red**
+- [x] **Step 4: Run the new tests red**
 
 ```bash
 cmake --build build
@@ -105,7 +111,7 @@ python run_tests.py --mslang build/mslang.exe --filter "slicing/*.ms"
 
 Expected: C compilation fails because the two opcodes are absent. If only the script run is possible first, every positive slicing script fails at the generic unsupported-expression diagnostic, and the augmented fixture passes only after the new compiler rejection is wired correctly.
 
-- [ ] **Step 5: Commit the red acceptance tests and plan**
+- [x] **Step 5: Commit the red acceptance tests and plan**
 
 ```bash
 git add docs/superpowers/plans/2026-12-03-task-30-slicing.md tests/c/test_parser.c tests/c/test_opcode.c tests/c/test_compiler.c tests/ms/slicing
@@ -120,7 +126,7 @@ git commit -m "✅ test(slicing): add task 30 acceptance coverage"
 - Modify: `src/vm/ms_opcode.{c,h}`, `src/vm/ms_vm.c`, `src/compiler/ms_compiler.c`
 - Test: `tests/c/test_vm.c`, `tests/ms/slicing/{list_basic,list_negative_step,str_slice}.ms`
 
-- [ ] **Step 1: Add failing VM read-slice tests**
+- [x] **Step 1: Add failing VM read-slice tests**
 
 In `test_vm.c`, add hand-built protos that execute list and Unicode string slices and return the selected value. Include `nil` components and negative steps. Add malformed-stack cases for all three slice opcodes and assert `MS_ERROR_RUNTIME` without writing outside the frame. Run:
 
@@ -131,7 +137,7 @@ ctest --test-dir build -R test_vm --output-on-failure
 
 Expected: compilation fails until the opcode and VM branches exist; existing tests must remain unchanged and green once the new cases compile.
 
-- [ ] **Step 2: Implement normalization with exact boundary formulas**
+- [x] **Step 2: Implement normalization with exact boundary formulas**
 
 Add the self-contained header:
 
@@ -154,7 +160,7 @@ struct MsObject* msStrSlice(MsState* L, struct MsString* string, const struct Ms
 
 Use `msObjectTag(component) == MS_TYPE_NIL` for omitted values and `MS_TYPE_INT` plus `msIntWordValue` for explicit values. Raise exactly `slice indices must be integers or nil` and `slice step cannot be zero`. For positive steps, normalize negatives by adding `len`, clamp to `[0, len]`, and compute `(stop - start + step - 1) / step` only when `stop > start`. For negative steps, distinguish omitted stop from explicit `-1`, clamp explicit bounds to `[-1, len - 1]`, and compute `(start - stop - step - 1) / (-step)` only when `stop < start`. Assert `len >= 0`, non-null output, and the selected-index invariant.
 
-- [ ] **Step 3: Implement list and Unicode string read operations**
+- [x] **Step 3: Implement list and Unicode string read operations**
 
 Extract this capacity helper from `msListAppendValue` without changing its growth policy:
 
@@ -174,7 +180,7 @@ It decodes until the requested code point and returns `len` when the index is at
 
 Add `src/object/ms_slice.c` to `MSLANG_SOURCES` immediately after `ms_list.c`.
 
-- [ ] **Step 4: Connect read bytecode and VM execution**
+- [x] **Step 4: Connect read bytecode and VM execution**
 
 Insert `MS_OP_SET_SLICE` and `MS_OP_DEL_SLICE` immediately after `MS_OP_SLICE`, with matching ABC metadata entries. Add a compiler helper with this exact emission behavior:
 
@@ -194,20 +200,20 @@ static void msCompilerCompileSliceParts(struct MsCompiler* c, const struct MsAst
 
 Call it from `MS_AST_SLICE` and emit `MS_OP_SLICE` with delta `-3`. In the VM, require four evaluation values, unpack against list length or string code-point count, call the matching object function, refresh `frame` after allocations, propagate errors, and replace the four inputs with one result. All other target types raise `not subscriptable with slice` as TypeError.
 
-- [ ] **Step 5: Run focused read tests and regression suites**
+- [x] **Step 5: Run focused read tests and regression suites**
 
 ```bash
 cmake --build build
-ctest --test-dir build -R "test_(parser|opcode|compiler|vm)" --output-on-failure
+ctest --test-dir build -R "test_(opcode|vm)" --output-on-failure
 python run_tests.py --mslang build/mslang.exe --filter "slicing/list_*.ms"
 python run_tests.py --mslang build/mslang.exe --filter "slicing/str_slice.ms"
 python run_tests.py --mslang build/mslang.exe --filter "containers/*.ms"
 python run_tests.py --mslang build/mslang.exe --filter "iteration/*.ms"
 ```
 
-Expected: all executed tests pass. Mutation-only slicing fixtures remain red until Task 3.
+Expected: opcode, VM, read-only slicing, container, and iteration tests pass. Parser/compiler target-shape and mutation-only fixtures remain red until Task 3.
 
-- [ ] **Step 6: Commit read slicing**
+- [x] **Step 6: Commit read slicing**
 
 ```bash
 git add CMakeLists.txt src tests/c/test_vm.c tests/ms/slicing
@@ -220,7 +226,7 @@ git commit -m "✨ feat(slicing): implement list and string slice reads"
 - Modify: `src/object/ms_slice.c`, `src/parser/ms_parser.c`, `src/compiler/ms_compiler.c`, `src/vm/ms_vm.c`
 - Test: `tests/c/test_compiler.c`, `tests/c/test_vm.c`, `tests/ms/slicing/`
 
-- [ ] **Step 1: Confirm mutation and grammar tests fail for the intended reason**
+- [x] **Step 1: Confirm mutation and grammar tests fail for the intended reason**
 
 ```bash
 cmake --build build
@@ -231,7 +237,7 @@ python run_tests.py --mslang build/mslang.exe --filter "slicing/errors.ms"
 
 Expected: ordinary slice assignment/deletion fail at parser target validation or missing compiler/VM mutation paths; read-only and wrong-type assertions remain valid. Do not change expected exception types to make a failure disappear.
 
-- [ ] **Step 2: Collect arbitrary iterables before touching the destination**
+- [x] **Step 2: Collect arbitrary iterables before touching the destination**
 
 Implement a file-static collector in `ms_slice.c` using this root pattern:
 
@@ -266,7 +272,7 @@ while (L->gc.rootCount > rootDepth) {
 
 Return the rooted temporary list only after successful complete collection; on failure return `NULL` with the original exception intact. This snapshot is mandatory for `xs[:] = xs` and for custom iterators that mutate their source.
 
-- [ ] **Step 3: Implement contiguous and extended mutation algorithms**
+- [x] **Step 3: Implement contiguous and extended mutation algorithms**
 
 For `step == 1`, let `oldLen = range->length` and `newLen = items->len`. Reserve `list->len - oldLen + newLen` before moving data, move the tail from `range->start + oldLen` to `range->start + newLen`, copy all collected items into the selected range, null newly unused tail slots on shrink, and update `list->len` exactly once.
 
@@ -281,7 +287,7 @@ Otherwise assign `items->items[i]` to `list->items[range->start + i * range->ste
 
 For deletion, use `memmove` for step 1. For other steps, scan source indices from 0 to the old length, advance a separate selected-index cursor, copy survivors to a monotonically increasing write index, then null the old tail and reduce `len` by `range->length`. No mutation function may shrink capacity or free element objects.
 
-- [ ] **Step 4: Connect assignment and deletion grammar, bytecode, and VM**
+- [x] **Step 4: Connect assignment and deletion grammar, bytecode, and VM**
 
 Extend the parser predicate to:
 
@@ -294,7 +300,7 @@ Add a single-target `MS_AST_SLICE` assignment branch beside indexed assignment. 
 
 In the VM, `SET_SLICE` requires five values with value at `stackTop - 5`; `DEL_SLICE` requires four with target at `stackTop - 4`. Only a list target is legal. Unpack against the list length before collection, invoke the corresponding mutation, refresh `frame`, propagate exceptions, and remove all five or four inputs on success. Other targets raise TypeError and leave normal unwinding to the VM.
 
-- [ ] **Step 5: Run the full slicing suite and Debug regression**
+- [x] **Step 5: Run the full slicing suite and Debug regression**
 
 ```bash
 cmake --build build
@@ -305,7 +311,7 @@ python run_tests.py --mslang build/mslang.exe
 
 Expected: all slicing fixtures, all 21 CTests, and all existing scripts pass. Record exact totals in this plan.
 
-- [ ] **Step 6: Commit mutation support**
+- [x] **Step 6: Commit mutation support**
 
 ```bash
 git add src/object/ms_slice.c src/parser/ms_parser.c src/compiler/ms_compiler.c src/vm/ms_vm.c tests
@@ -317,7 +323,7 @@ git commit -m "✨ feat(slicing): support list slice mutation"
 **Files:**
 - Modify: `docs/tasks/05-bytecode-proto.md`, `docs/language/08-vm-internals.md`, `docs/tasks/30-slicing.md`, `docs/tasks/README.md`, design, plan, and any code with confirmed review findings
 
-- [ ] **Step 1: Review the complete diff and add red regressions for confirmed defects**
+- [x] **Step 1: Review the complete diff and add red regressions for confirmed defects**
 
 ```bash
 git diff --check main...HEAD
@@ -329,7 +335,7 @@ Check every task bullet against a concrete test. Inspect arithmetic overflow, em
 
 Check all changed files for UTF-8 without BOM, LF endings, trailing whitespace, 120-column C/MS lines, include guards, and generated files outside `build/`. Compile each new or changed public-internal header standalone from `build/` with `/W4 /WX`, `/Fo` under `build/`, and `/Fdbuild\vc140.pdb`.
 
-- [ ] **Step 2: Verify static Release**
+- [x] **Step 2: Verify static Release**
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -340,7 +346,7 @@ python run_tests.py --mslang build/release/mslang.exe
 
 Expected: all CTests and scripts pass, including the artifact guard.
 
-- [ ] **Step 3: Verify shared Debug**
+- [x] **Step 3: Verify shared Debug**
 
 ```bash
 cmake -S . -B build/shared -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMSLANG_BUILD_SHARED=ON
@@ -351,7 +357,7 @@ python run_tests.py --mslang build/shared/mslang.exe
 
 Expected: all CTests and scripts pass, including shared-library consumers.
 
-- [ ] **Step 4: Update verified acceptance records and commit**
+- [x] **Step 4: Update verified acceptance records and commit**
 
 Update the opcode contract to 82 entries, document the three stack shapes in task 05, add the two instructions to the VM internals list, and replace the obsolete 80-entry soft budget with the explicit 256-entry encoding limit. Mark task 30 and its index complete only for implemented behavior; leave Linux, macOS, and ASAN visibly unverified in the execution record. Record exact Debug, Release, and shared CTest/script totals and every review-only coverage addition.
 
