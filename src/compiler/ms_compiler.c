@@ -1445,6 +1445,8 @@ static int msCompilerStarTarget(const struct MsAstList* targets) {
   return -1;
 }
 
+static void msCompilerCompileSliceParts(struct MsCompiler* c, const struct MsAst* node);
+
 static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsAst* node) {
   const struct MsAstList* targets = &node->as.decl.targets;
   const struct MsAstList* values = &node->as.decl.values;
@@ -1472,6 +1474,17 @@ static void msCompilerCompileDeclOrAssign(struct MsCompiler* c, const struct MsA
     msCompilerCompileExpr(c, target->as.index.index);
     msCompilerCompileExpr(c, values->items[0]);
     msCompilerEmitABC(c, MS_OP_SET_INDEX, 0, 0, -3);
+    return;
+  }
+  if (node->kind == MS_AST_ASSIGN && targets->count == 1 && targets->items[0]->kind == MS_AST_SLICE) {
+    const struct MsAst* target = targets->items[0];
+    if (values->count != 1) {
+      msCompilerReport(c, node, 307, "slice assignment requires one value");
+      return;
+    }
+    msCompilerCompileExpr(c, values->items[0]);
+    msCompilerCompileSliceParts(c, target);
+    msCompilerEmitABC(c, MS_OP_SET_SLICE, 0, 0, -5);
     return;
   }
   int starIndex = msCompilerStarTarget(targets);
@@ -2131,6 +2144,11 @@ static void msCompilerCompileDel(struct MsCompiler* c, const struct MsAst* node)
       msCompilerCompileExpr(c, target->as.index.target);
       msCompilerCompileExpr(c, target->as.index.index);
       msCompilerEmitABC(c, MS_OP_DEL_INDEX, 0, 0, -2);
+      continue;
+    }
+    if (target->kind == MS_AST_SLICE) {
+      msCompilerCompileSliceParts(c, target);
+      msCompilerEmitABC(c, MS_OP_DEL_SLICE, 0, 0, -4);
       continue;
     }
     if (target->kind != MS_AST_ATTR) {

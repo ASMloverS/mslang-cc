@@ -2112,12 +2112,36 @@ MsResult msVmRun(MsState* L, struct MsCoroutine* co, int stopAt) {
           result = msVmErrorAt(L, frame, "evaluation stack underflow");
           break;
         }
+        int base = co->stackTop - required;
         if (op != MS_OP_SLICE) {
-          msRaiseTypeError(L, "not subscriptable with slice");
-          result = msVmPropagatedErrorAt(L, frame);
+          int targetOffset = op == MS_OP_SET_SLICE ? 1 : 0;
+          struct MsObject* target = co->stack[base + targetOffset];
+          if (msObjectTag(target) != MS_TYPE_LIST) {
+            msRaiseTypeError(L, "not subscriptable with slice");
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          struct MsList* list = (struct MsList*)target;
+          int componentBase = base + targetOffset + 1;
+          struct MsSliceRange range;
+          bool unpacked = msSliceUnpack(L, list->len, co->stack[componentBase],
+              co->stack[componentBase + 1], co->stack[componentBase + 2], &range);
+          frame = &co->frames[co->frameCount - 1];
+          if (!unpacked) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          result = op == MS_OP_SET_SLICE
+              ? msListSetSlice(L, list, &range, co->stack[base])
+              : msListDelSlice(L, list, &range);
+          frame = &co->frames[co->frameCount - 1];
+          if (result != MS_OK) {
+            result = msVmPropagatedErrorAt(L, frame);
+            break;
+          }
+          co->stackTop = base;
           break;
         }
-        int base = co->stackTop - 4;
         struct MsObject* target = co->stack[base];
         MsObjTag tag = msObjectTag(target);
         int64_t length = 0;

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/ms_memory.h"
+#include "object/ms_iterator.h"
 #include "object/ms_str_op.h"
 #include "vm/ms_state_internal.h"
 
@@ -35,10 +36,34 @@ static int64_t msSliceClampNegative(int64_t value, int64_t len) {
   return value >= len ? len - 1 : value;
 }
 
+static uint64_t msSliceStepMagnitude(int64_t step) {
+  MS_ASSERT(step != 0);
+  return step > 0 ? (uint64_t)step : (uint64_t)(-(step + 1)) + 1;
+}
+
 static int64_t msSliceLength(int64_t distance, int64_t step) {
   MS_ASSERT(distance > 0 && step != 0);
-  uint64_t magnitude = step > 0 ? (uint64_t)step : (uint64_t)(-(step + 1)) + 1;
+  uint64_t magnitude = msSliceStepMagnitude(step);
   return (int64_t)(((uint64_t)distance - 1) / magnitude + 1);
+}
+
+static bool msSlicePosition(const struct MsSliceRange* range, int64_t index, uint64_t* out) {
+  bool inRange = range->step > 0 ? index >= range->start : index <= range->start;
+  if (!inRange) {
+    return false;
+  }
+  uint64_t distance = range->step > 0 ? (uint64_t)(index - range->start)
+      : (uint64_t)(range->start - index);
+  uint64_t magnitude = msSliceStepMagnitude(range->step);
+  if (distance % magnitude != 0) {
+    return false;
+  }
+  uint64_t position = distance / magnitude;
+  if (position >= (uint64_t)range->length) {
+    return false;
+  }
+  *out = position;
+  return true;
 }
 
 bool msSliceUnpack(MsState* L, int64_t len, struct MsObject* start, struct MsObject* stop,
@@ -97,6 +122,124 @@ struct MsObject* msListSlice(MsState* L, struct MsList* list, const struct MsSli
   return (struct MsObject*)result;
 }
 
+static void msSliceRestoreRoots(MsState* L, size_t rootDepth) {
+  while (L->gc.rootCount > rootDepth) {
+    msVmRootPop(L);
+  }
+}
+
+static MsResult msSliceCollect(MsState* L, struct MsObject* src, struct MsList** out) {
+  MS_ASSERT(L != NULL && src != NULL && out != NULL);
+  *out = NULL;
+  struct MsObject* items = msNewList(L, 0);
+  MsResult result = items == NULL ? MS_ERROR_OOM : msVmRootPush(L, items);
+  struct MsObject* iterator = NULL;
+  if (result == MS_OK) {
+    result = msIterGetIter(L, src, &iterator);
+  }
+  if (result == MS_OK) {
+    result = msVmRootPush(L, iterator);
+  }
+  while (result == MS_OK) {
+    struct MsObject* value = NULL;
+    bool hasValue = false;
+    result = msIterNext(L, iterator, &value, &hasValue);
+    if (result != MS_OK || !hasValue) {
+      break;
+    }
+    result = msVmRootPush(L, value);
+    if (result == MS_OK) {
+      result = msListAppendValue(L, (struct MsList*)items, value);
+      msVmRootPop(L);
+    }
+  }
+  if (result == MS_OK) {
+    *out = (struct MsList*)items;
+  }
+  return result;
+}
+
+MsResult msListSetSlice(MsState* L, struct MsList* list, const struct MsSliceRange* range,
+    struct MsObject* src) {
+  MS_ASSERT(L != NULL && list != NULL && range != NULL && range->length >= 0 && src != NULL);
+  size_t rootDepth = L->gc.rootCount;
+  struct MsList* items = NULL;
+  MsResult result = msSliceCollect(L, src, &items);
+  if (result != MS_OK) {
+    msSliceRestoreRoots(L, rootDepth);
+    return result;
+  }
+  if (range->step != 1) {
+    if (items->len != range->length) {
+      msRaiseValueError(L, "attempt to assign sequence of size %lld to extended slice of size %lld",
+          (long long)items->len, (long long)range->length);
+      result = MS_ERROR_RUNTIME;
+    } else {
+      int64_t index = range->start;
+      for (int64_t i = 0; i < items->len; ++i) {
+        list->items[index] = items->items[i];
+        index += range->step;
+      }
+    }
+    msSliceRestoreRoots(L, rootDepth);
+    return result;
+  }
+  int64_t oldLen = range->length;
+  int64_t newLen = items->len;
+  int64_t retained = list->len - oldLen;
+  if (newLen > INT64_MAX - retained) {
+    msSliceRestoreRoots(L, rootDepth);
+    msStateSetOom(L);
+    return MS_ERROR_OOM;
+  }
+  int64_t resultLen = retained + newLen;
+  result = msListReserve(L, list, resultLen);
+  if (result == MS_OK) {
+    int64_t tail = list->len - range->start - oldLen;
+    if (tail > 0) {
+      memmove(list->items + range->start + newLen, list->items + range->start + oldLen,
+          (size_t)tail * sizeof(*list->items));
+    }
+    if (newLen > 0) {
+      memcpy(list->items + range->start, items->items, (size_t)newLen * sizeof(*list->items));
+    }
+    for (int64_t i = resultLen; i < list->len; ++i) {
+      list->items[i] = NULL;
+    }
+    list->len = resultLen;
+  }
+  msSliceRestoreRoots(L, rootDepth);
+  return result;
+}
+
+MsResult msListDelSlice(MsState* L, struct MsList* list, const struct MsSliceRange* range) {
+  MS_ASSERT(L != NULL && list != NULL && range != NULL && range->length >= 0);
+  MS_UNUSED(L);
+  int64_t oldLen = list->len;
+  if (range->step == 1) {
+    int64_t tail = oldLen - range->start - range->length;
+    if (tail > 0) {
+      memmove(list->items + range->start, list->items + range->start + range->length,
+          (size_t)tail * sizeof(*list->items));
+    }
+    list->len = oldLen - range->length;
+  } else {
+    int64_t write = 0;
+    for (int64_t read = 0; read < oldLen; ++read) {
+      uint64_t position = 0;
+      if (!msSlicePosition(range, read, &position)) {
+        list->items[write++] = list->items[read];
+      }
+    }
+    MS_ASSERT(write == oldLen - range->length);
+    list->len = write;
+  }
+  for (int64_t i = list->len; i < oldLen; ++i) {
+    list->items[i] = NULL;
+  }
+  return MS_OK;
+}
+
 struct MsObject* msStrSlice(MsState* L, struct MsString* string, const struct MsSliceRange* range) {
   MS_ASSERT(L != NULL && string != NULL && range != NULL && range->length >= 0);
   const char* data = msStringData(string);
@@ -126,8 +269,6 @@ struct MsObject* msStrSlice(MsState* L, struct MsString* string, const struct Ms
   size_t resultLen = 0;
   int64_t runeIndex = 0;
   int64_t found = 0;
-  uint64_t magnitude = range->step > 0
-      ? (uint64_t)range->step : (uint64_t)(-(range->step + 1)) + 1;
   while (offset < byteLen && found < range->length
       && (range->step > 0 || runeIndex <= range->start)) {
     uint32_t rune = 0;
@@ -137,20 +278,15 @@ struct MsObject* msStrSlice(MsState* L, struct MsString* string, const struct Ms
       msRaiseRuntimeError(L, "invalid UTF-8 in string slice");
       return NULL;
     }
-    uint64_t distance = range->step > 0 ? (uint64_t)(runeIndex - range->start)
-        : (uint64_t)(range->start - runeIndex);
-    bool inRange = range->step > 0 ? runeIndex >= range->start : runeIndex <= range->start;
-    if (inRange && distance % magnitude == 0) {
-      uint64_t outputIndex = distance / magnitude;
-      if (outputIndex < (uint64_t)range->length) {
-        parts[outputIndex].data = data + offset;
-        parts[outputIndex].len = (size_t)consumed;
-        ++found;
-        if (!msStateAddSize(resultLen, (size_t)consumed, &resultLen)) {
-          msFree(parts);
-          msStateSetOom(L);
-          return NULL;
-        }
+    uint64_t outputIndex = 0;
+    if (msSlicePosition(range, runeIndex, &outputIndex)) {
+      parts[outputIndex].data = data + offset;
+      parts[outputIndex].len = (size_t)consumed;
+      ++found;
+      if (!msStateAddSize(resultLen, (size_t)consumed, &resultLen)) {
+        msFree(parts);
+        msStateSetOom(L);
+        return NULL;
       }
     }
     offset += (size_t)consumed;

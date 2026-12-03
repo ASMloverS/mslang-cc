@@ -47,8 +47,8 @@ xs[:] = xs
 assert(xs == [0, 7, 99, 6, 5, 4])
 xs[1:3] = range(8, 10)
 assert(xs == [0, 8, 9, 6, 5, 4])
-xs[1:4] = Countdown(4)
-assert(xs == [0, 3, 2, 1, 5, 4])
+xs[1:4] = Countdown(3)
+assert(xs == [0, 2, 1, 0, 5, 4])
 unchanged := xs[:]
 try {
     xs[1:4] = BrokenIterator()

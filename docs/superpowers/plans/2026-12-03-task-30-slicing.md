@@ -80,7 +80,7 @@ func rejectsZeroStep() {
 
 In `compile_forms.ms`, use functions returning the target and each component to assert exactly-once evaluation and the specified assignment order: right-hand side, target, start, stop, step. Include `m["k"][1:3]`, `f()[::2]`, and `xs[f():g():h()]`. In `gc_pressure.ms`, repeatedly slice and self-assign lists containing newly allocated long strings, then verify all elements after forced allocations.
 
-Add `compile_augmented.ms` with `xs := [1, 2]` followed by `xs[:] += [3]`, a `.exit` containing `1`, and a `.err` containing `unsupported augmented assignment target`.
+Add `compile_augmented.ms` with `xs := [1, 2]` followed by `xs[:] += [3]`, a `.exit` containing `2`, and a `.err` containing `unsupported augmented assignment target`.
 
 - [ ] **Step 3: Add failing parser, opcode, and compiler tests**
 

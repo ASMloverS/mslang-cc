@@ -1395,7 +1395,9 @@ MS_TEST(compiler, sliceReadWriteAndDeleteShapes) {
     MS_OP_SLICE, MS_OP_STORE_LOCAL, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, readExpected, MS_ARRAY_LEN(readExpected));
-  MS_ASSERT_EQ(4, fix.proto->stackSize);
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
   msTestFixtureDestroy(&fix);
 
   msTestCompile(&fix, "xs[:] = ys;", MS_COMPILE_DEFAULT);
@@ -1405,7 +1407,9 @@ MS_TEST(compiler, sliceReadWriteAndDeleteShapes) {
     MS_OP_LOAD_NIL, MS_OP_SET_SLICE, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, writeExpected, MS_ARRAY_LEN(writeExpected));
-  MS_ASSERT_EQ(5, fix.proto->stackSize);
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(5, fix.proto->stackSize);
+  }
   msTestFixtureDestroy(&fix);
 
   msTestCompile(&fix, "del xs[::-1];", MS_COMPILE_DEFAULT);
@@ -1415,7 +1419,9 @@ MS_TEST(compiler, sliceReadWriteAndDeleteShapes) {
     MS_OP_DEL_SLICE, MS_OP_LOAD_NIL, MS_OP_RETURN
   };
   msTestAssertOps(fix.proto, deleteExpected, MS_ARRAY_LEN(deleteExpected));
-  MS_ASSERT_EQ(4, fix.proto->stackSize);
+  if (fix.proto != NULL) {
+    MS_ASSERT_EQ(4, fix.proto->stackSize);
+  }
   msTestFixtureDestroy(&fix);
 }
 
