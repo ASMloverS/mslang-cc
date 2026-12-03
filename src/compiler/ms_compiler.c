@@ -1834,6 +1834,18 @@ static void msCompilerCompileContainer(struct MsCompiler* c, const struct MsAst*
   msCompilerEmitABC(c, isDict ? MS_OP_BUILD_DICT : MS_OP_BUILD_LIST, (uint8_t)items, 0, 1 - (int)count);
 }
 
+static void msCompilerCompileSliceParts(struct MsCompiler* c, const struct MsAst* node) {
+  msCompilerCompileExpr(c, node->as.slice.target);
+  const struct MsAst* parts[] = {node->as.slice.start, node->as.slice.stop, node->as.slice.step};
+  for (size_t i = 0; i < MS_ARRAY_LEN(parts); ++i) {
+    if (parts[i] == NULL) {
+      msCompilerEmitABC(c, MS_OP_LOAD_NIL, 0, 0, 1);
+    } else {
+      msCompilerCompileExpr(c, parts[i]);
+    }
+  }
+}
+
 void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node) {
   if (!msCompilerEnterNode(c, node)) {
     return;
@@ -1921,6 +1933,10 @@ void msCompilerCompileExpr(struct MsCompiler* c, const struct MsAst* node) {
       msCompilerCompileExpr(c, node->as.index.target);
       msCompilerCompileExpr(c, node->as.index.index);
       msCompilerEmitABC(c, MS_OP_INDEX, 0, 0, -1);
+      break;
+    case MS_AST_SLICE:
+      msCompilerCompileSliceParts(c, node);
+      msCompilerEmitABC(c, MS_OP_SLICE, 0, 0, -3);
       break;
     case MS_AST_LAMBDA:
       msCompilerCompileFunction(c, node);

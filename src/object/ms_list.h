@@ -16,6 +16,7 @@ struct MsList {
 };
 
 struct MsObject* msNewList(MsState* L, int64_t capacity);
+MsResult msListReserve(MsState* L, struct MsList* list, int64_t capacity);
 bool msListNormalizeIndex(int64_t len, int64_t index, int64_t* out);
 struct MsObject* msListGetValue(MsState* L, struct MsList* list, int64_t index);
 MsResult msListSetValue(MsState* L, struct MsList* list, int64_t index, struct MsObject* value);

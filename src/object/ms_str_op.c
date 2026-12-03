@@ -163,6 +163,21 @@ size_t msUtf8RuneCount(const char* s, size_t len) {
   return count;
 }
 
+size_t msUtf8RuneToByteIndex(const char* s, size_t len, size_t runeIndex) {
+  size_t offset = 0;
+  size_t count = 0;
+  while (offset < len && count < runeIndex) {
+    uint32_t rune = 0;
+    int consumed = msUtf8DecodeRune(s + offset, len - offset, &rune);
+    if (consumed <= 0) {
+      return len;
+    }
+    offset += (size_t)consumed;
+    ++count;
+  }
+  return offset;
+}
+
 size_t msUtf8ByteToRuneIndex(const char* s, size_t len, size_t byteOff) {
   if (byteOff > len) {
     byteOff = len;

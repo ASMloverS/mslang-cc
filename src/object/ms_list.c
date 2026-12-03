@@ -7,28 +7,51 @@
 #include "vm/ms_function.h"
 #include "vm/ms_state_internal.h"
 
+MsResult msListReserve(MsState* L, struct MsList* list, int64_t capacity) {
+  MS_ASSERT(list != NULL);
+  if (capacity < 0) {
+    msRaiseValueError(L, "list capacity must be non-negative");
+    return MS_ERROR_RUNTIME;
+  }
+  if (capacity <= list->capacity) {
+    return MS_OK;
+  }
+  int64_t newCapacity = list->capacity == 0 ? 4 : list->capacity;
+  while (newCapacity < capacity) {
+    if (newCapacity > INT64_MAX / 2) {
+      newCapacity = capacity;
+      break;
+    }
+    newCapacity *= 2;
+  }
+  if ((uint64_t)newCapacity > SIZE_MAX / sizeof(*list->items)) {
+    msStateSetOom(L);
+    return MS_ERROR_OOM;
+  }
+  struct MsObject** items = (struct MsObject**)msRealloc(list->items,
+      (size_t)newCapacity * sizeof(*items));
+  if (items == NULL) {
+    msStateSetOom(L);
+    return MS_ERROR_OOM;
+  }
+  list->items = items;
+  msGcAccountAlloc(&L->gc, (size_t)(newCapacity - list->capacity) * sizeof(*items));
+  list->capacity = newCapacity;
+  return MS_OK;
+}
+
 MsResult msListAppendValue(MsState* L, struct MsList* list, struct MsObject* value) {
   MS_ASSERT(list != NULL);
   MS_ASSERT(value != NULL);
+  if (list->len == INT64_MAX) {
+    msStateSetOom(L);
+    return MS_ERROR_OOM;
+  }
   if (list->len == list->capacity) {
-    if (list->capacity > INT64_MAX / 2) {
-      msStateSetOom(L);
-      return MS_ERROR_OOM;
+    MsResult result = msListReserve(L, list, list->len + 1);
+    if (result != MS_OK) {
+      return result;
     }
-    int64_t newCapacity = list->capacity == 0 ? 4 : list->capacity * 2;
-    if ((uint64_t)newCapacity > SIZE_MAX / sizeof(*list->items)) {
-      msStateSetOom(L);
-      return MS_ERROR_OOM;
-    }
-    struct MsObject** items = (struct MsObject**)msRealloc(list->items,
-        (size_t)newCapacity * sizeof(*items));
-    if (items == NULL) {
-      msStateSetOom(L);
-      return MS_ERROR_OOM;
-    }
-    list->items = items;
-    msGcAccountAlloc(&L->gc, (size_t)(newCapacity - list->capacity) * sizeof(*items));
-    list->capacity = newCapacity;
   }
   list->items[list->len++] = value;
   return MS_OK;
